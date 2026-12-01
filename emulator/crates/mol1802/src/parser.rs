@@ -9,14 +9,16 @@
 //! structurally to that form and so never fall through to the generic
 //! `Imm` catch-all.
 
+use crate::alias::AliasTable;
 use crate::ast::{
-    Adjust, BranchLength, Half, Operand, RegRef, StackDirection, StackElement, Statement,
-    CONDITION_TOKENS,
+    Adjust, AluOp, AluStep, BranchLength, BranchTest, CallArgs, Condition, Half, Operand, RegRef,
+    Skip, StackDirection, StackElement, Statement, CONDITION_TOKENS,
 };
 
-/// Parse one operand token (already split out of its chain/statement by
-/// the caller).
-pub(crate) fn parse_operand(token: &str) -> Result<Operand, String> {
+/// Parse one operand token with no alias resolution (the core matcher).
+/// Used directly where aliases cannot apply (alias right-hand-side
+/// validation) and by [`parse_operand`] / [`parse_operand_in`].
+pub(crate) fn parse_operand_raw(token: &str) -> Result<Operand, String> {
     let token = token.trim();
     if token.is_empty() {
         return Err("empty operand".to_string());
@@ -48,6 +50,50 @@ pub(crate) fn parse_operand(token: &str) -> Result<Operand, String> {
     }
 
     Ok(Operand::Imm(token.to_string()))
+}
+
+/// Parse one operand token with no aliases in scope (equivalent to an empty
+/// alias table). Kept for callers and tests that do not use aliases.
+pub(crate) fn parse_operand(token: &str) -> Result<Operand, String> {
+    parse_operand_raw(token)
+}
+
+/// Parse one operand token, resolving any register alias first (Requirement
+/// 2). The alias's bound text is substituted, then matched by the core
+/// grammar. A memory operand `(ALIAS...)` resolves the register *inside* the
+/// parens (and around any `++`/`--` adjust), so an alias of a full register
+/// works as a pointer too.
+pub(crate) fn parse_operand_in(token: &str, aliases: &AliasTable) -> Result<Operand, String> {
+    let token = token.trim();
+    if let Some(resolved) = resolve_mem_alias(token, aliases) {
+        return parse_mem(&resolved);
+    }
+    parse_operand_raw(&aliases.resolve(token))
+}
+
+/// If `token` is a `(...)` memory operand, resolve the register name inside the
+/// parens through the alias table, preserving any `++`/`--`/`+`/`-` adjust
+/// markers. Returns the rebuilt `(Rn...)` text, or `None` when `token` is not a
+/// parenthesised operand.
+fn resolve_mem_alias(token: &str, aliases: &AliasTable) -> Option<String> {
+    let inner = token.strip_prefix('(')?.strip_suffix(')')?;
+    // Peel adjust markers off either end; what remains is the register token.
+    let (pre, rest) = match inner.strip_prefix("++") {
+        Some(r) => ("++", r),
+        None => match inner.strip_prefix("--") {
+            Some(r) => ("--", r),
+            None => ("", inner),
+        },
+    };
+    let (core, post) = match rest.strip_suffix("++") {
+        Some(r) => (r, "++"),
+        None => match rest.strip_suffix("--") {
+            Some(r) => (r, "--"),
+            None => (rest, ""),
+        },
+    };
+    let resolved = aliases.resolve(core.trim());
+    Some(format!("({pre}{resolved}{post})"))
 }
 
 /// `(Rn)` and its four adjust variants (Requirement 2.5). Reached only once
@@ -172,6 +218,17 @@ fn classify_reg_part(s: &str) -> RegShape {
     RegShape::NotRegister
 }
 
+/// Parse the operand of a `HOMEX Rn` directive (Requirement 8.4) into a full
+/// register, resolving an alias. Errors if it is not a full register.
+pub(crate) fn parse_home_register(text: &str, aliases: &AliasTable) -> Result<RegRef, String> {
+    match parse_operand_in(text, aliases) {
+        Ok(Operand::Reg(r)) => Ok(r),
+        _ => Err(format!(
+            "HOMEX needs a full register (`HOMEX R2`), not `{text}`"
+        )),
+    }
+}
+
 /// Parses `token` as a bare full-register reference (`R3`, `RA`, ...),
 /// returning `None` for anything else (a half-register, a memory operand,
 /// an immediate, ...). Used by `xtrack` to read the register named by a
@@ -196,12 +253,24 @@ pub(crate) struct ParsedLine {
 
 /// Parses one line already classified as
 /// [`crate::classify::Classification::Statement`].
+#[cfg(test)]
 pub(crate) fn parse_statement_line(
     label: Option<&str>,
     body: &str,
     comment: Option<&str>,
 ) -> Result<ParsedLine, String> {
-    let statement = parse_statement_body(body)?;
+    parse_statement_line_in(label, body, comment, &AliasTable::new())
+}
+
+/// Like [`parse_statement_line`], resolving register aliases from `aliases`
+/// (Requirement 2). This is the entry `transpile` uses.
+pub(crate) fn parse_statement_line_in(
+    label: Option<&str>,
+    body: &str,
+    comment: Option<&str>,
+    aliases: &AliasTable,
+) -> Result<ParsedLine, String> {
+    let statement = parse_statement_body(body, aliases)?;
     Ok(ParsedLine {
         label: label.map(str::to_string),
         statement,
@@ -211,13 +280,203 @@ pub(crate) fn parse_statement_line(
 
 /// Dispatches to the chain or branch parser based on which of the three
 /// MOL1802 statement shapes `body` has. Callers only ever pass a `body`
-/// the line classifier (task 3) already confirmed is one of these
-/// shapes.
-fn parse_statement_body(body: &str) -> Result<Statement, String> {
+/// the line classifier already confirmed is one of these shapes.
+fn parse_statement_body(body: &str, aliases: &AliasTable) -> Result<Statement, String> {
     if body.contains(':') {
-        return parse_chain(body);
+        return parse_chain_in(body, aliases);
     }
-    parse_branch(body)
+    if let Some(stmt) = parse_call(body, aliases)? {
+        return Ok(stmt);
+    }
+    if let Some(stmt) = parse_skip(body)? {
+        return Ok(stmt);
+    }
+    if let Some(stmt) = parse_reg_adjust(body, aliases)? {
+        return Ok(stmt);
+    }
+    parse_branch_in(body, aliases)
+}
+
+/// Parse a call or conditional return (Requirement 10), returning `Ok(None)`
+/// if `body` is neither shape:
+///
+/// - `@L` / `@L a,b` / `@L DW a,b` -> a `Call` (`CALL L` + optional `DB`/`DW`).
+/// - `cond? @L ...` -> a guarded `Call` (the condition branches around it).
+/// - `cond? RETN` / `cond? RETURN` -> a guarded `Return` (`SEP R5`).
+///
+/// An unconditional `RETN`/`RETURN` is a pass-through mnemonic and never
+/// reaches here. A malformed guarded form (bad condition) is an error.
+fn parse_call(body: &str, aliases: &AliasTable) -> Result<Option<Statement>, String> {
+    let body = body.trim();
+    // A guarded form: `cond? <action>`. Split on the first `?`.
+    if let Some((cond_text, action)) = body.split_once('?') {
+        let action = action.trim();
+        // Only claim this line if the action is a call or a return; otherwise
+        // let the branch/skip parsers handle the `?` (e.g. `cond? /L`).
+        if let Some(rest) = action.strip_prefix('@') {
+            let cond = parse_condition(cond_text.trim(), aliases)
+                .ok_or_else(|| format!("unrecognized condition `{cond_text}?`"))?;
+            return parse_call_action(rest, Some(cond)).map(Some);
+        }
+        if is_return_word(action) {
+            let cond = parse_condition(cond_text.trim(), aliases)
+                .ok_or_else(|| format!("unrecognized condition `{cond_text}?`"))?;
+            return Ok(Some(Statement::Return { cond }));
+        }
+        return Ok(None);
+    }
+    // A bare `@L ...` call.
+    if let Some(rest) = body.strip_prefix('@') {
+        return parse_call_action(rest, None).map(Some);
+    }
+    Ok(None)
+}
+
+/// `RETN` or `RETURN` (case-insensitive), both the `SEP R5` return pseudo-op.
+fn is_return_word(w: &str) -> bool {
+    let w = w.trim();
+    w.eq_ignore_ascii_case("RETN") || w.eq_ignore_ascii_case("RETURN")
+}
+
+/// Parse the body of an `@` call after the `@` (`L`, `L a,b`, `L DW a,b`) into
+/// a `Call` statement with the given (already parsed) guard condition. The
+/// target is an opaque label expression (passed through to `asm1802`); a `DW`
+/// token immediately after the target selects word arguments, otherwise any
+/// argument list is bytes.
+fn parse_call_action(rest: &str, cond: Option<Condition>) -> Result<Statement, String> {
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return Err("`@` needs a call target".to_string());
+    }
+    // The target is the first whitespace-delimited token; the call target is a
+    // code label expression, passed through to `asm1802` verbatim (aliases bind
+    // registers/ports, not code labels, so resolution would be wrong here).
+    let (target, tail) = match rest.split_once(char::is_whitespace) {
+        Some((target, tail)) => (target, tail.trim()),
+        None => (rest, ""),
+    };
+    // No inline arguments: a plain `@L` call.
+    if tail.is_empty() {
+        return Ok(Statement::Call {
+            target: target.to_string(),
+            cond,
+            args: None,
+        });
+    }
+    // Inline arguments (Requirement 10.2): an optional leading `DB`/`DW`
+    // directive word (default `DB`), then the comma-separated list, copied
+    // verbatim. The directive word is only consumed when the list is non-empty
+    // after it (so `@L DW` with no list is an error, not a call to a label
+    // named `DW`... which can't happen since a bare `@L DW` still has `DW` as
+    // the only tail token).
+    let (directive, list) = match tail.split_once(char::is_whitespace) {
+        Some((first, after)) if first.eq_ignore_ascii_case("DW") => ("DW", after.trim()),
+        Some((first, after)) if first.eq_ignore_ascii_case("DB") => ("DB", after.trim()),
+        _ if tail.eq_ignore_ascii_case("DW") || tail.eq_ignore_ascii_case("DB") => {
+            return Err(format!(
+                "`{tail}` before call arguments needs an argument list"
+            ))
+        }
+        _ => ("DB", tail),
+    };
+    if list.is_empty() {
+        return Err(format!("inline call arguments after `@{target}` are empty"));
+    }
+    Ok(Statement::Call {
+        target: target.to_string(),
+        cond,
+        args: Some(CallArgs {
+            directive,
+            list: list.to_string(),
+        }),
+    })
+}
+
+/// Register shorthand (Requirement 9.7): `Rn++` / `Rn--` / `Rn+=k` / `Rn-=k`.
+/// Returns `Ok(None)` if `body` is not one of these shapes.
+fn parse_reg_adjust(body: &str, aliases: &AliasTable) -> Result<Option<Statement>, String> {
+    let body = body.trim();
+    // `Rn++` / `Rn--`: a step of 1.
+    for (suffix, is_add) in [("++", true), ("--", false)] {
+        if let Some(reg_text) = body.strip_suffix(suffix) {
+            let Operand::Reg(reg) = parse_operand_in(reg_text.trim(), aliases)? else {
+                return Ok(None);
+            };
+            return Ok(Some(Statement::RegAdjust {
+                reg,
+                amount: None,
+                is_add,
+            }));
+        }
+    }
+    // `Rn+=k` / `Rn-=k`: a constant step.
+    for (op, is_add) in [("+=", true), ("-=", false)] {
+        if let Some((reg_text, k)) = body.split_once(op) {
+            let Operand::Reg(reg) = parse_operand_in(reg_text.trim(), aliases)? else {
+                return Ok(None);
+            };
+            let k = k.trim();
+            if k.is_empty() {
+                return Err(format!("`{body}` needs an amount after `{op}`"));
+            }
+            return Ok(Some(Statement::RegAdjust {
+                reg,
+                amount: Some(k.to_string()),
+                is_add,
+            }));
+        }
+    }
+    Ok(None)
+}
+
+/// A skip statement (Requirement 7): `>` (`SKP`), `>>` (`LSKP`), or a
+/// conditional long skip `cond? >>`. Returns `Ok(None)` if `body` is not a
+/// skip shape, `Err` for a skip-shaped body that is malformed (a conditional
+/// 1-byte skip `cond? >`, or an unskippable condition).
+fn parse_skip(body: &str) -> Result<Option<Statement>, String> {
+    // Unconditional `>` / `>>`.
+    match body.trim() {
+        ">" => return Ok(Some(Statement::Skip(Skip::Short))),
+        ">>" => return Ok(Some(Statement::Skip(Skip::Long))),
+        _ => {}
+    }
+    // Conditional: `cond? >` or `cond? >>`.
+    let Some((cond_text, tail)) = body.split_once('?') else {
+        return Ok(None);
+    };
+    let tail = tail.trim();
+    if tail == ">" {
+        return Err(format!(
+            "`{}? >` is a conditional 1-byte skip, which the 1802 has no \
+             instruction for; use `{}? >>` (for a 2-byte instruction) or \
+             `{}? /+` (to branch past anything)",
+            cond_text.trim(),
+            cond_text.trim(),
+            cond_text.trim()
+        ));
+    }
+    if tail != ">>" {
+        return Ok(None);
+    }
+    let mnemonic = conditional_skip_mnemonic(cond_text.trim())
+        .ok_or_else(|| format!("`{}?` has no conditional-skip form", cond_text.trim()))?;
+    Ok(Some(Statement::Skip(Skip::Conditional(mnemonic))))
+}
+
+/// The conditional long-skip mnemonic for a condition (Requirement 7.2), or
+/// `None` if the condition has no skip form (e.g. a flag line).
+fn conditional_skip_mnemonic(cond: &str) -> Option<&'static str> {
+    let up = cond.to_ascii_uppercase();
+    Some(match up.as_str() {
+        "D=0" => "LSZ",
+        "D<>0" => "LSNZ",
+        "DF=1" => "LSDF",
+        "DF=0" => "LSNF",
+        "Q=1" => "LSQ",
+        "Q=0" => "LSNQ",
+        "IE=1" => "LSIE",
+        _ => return None,
+    })
 }
 
 /// `A : B` (Requirement 3.1), a fan-out chain `A : B : C : ...` (the
@@ -229,20 +488,30 @@ fn parse_statement_body(body: &str) -> Result<Statement, String> {
 /// reserved for `STK`, not a general chain feature, and `STK` itself is
 /// only valid in a plain two-element chain, never as one destination
 /// among several in a fan-out.
+#[cfg(test)]
 pub(crate) fn parse_chain(body: &str) -> Result<Statement, String> {
-    let parts: Vec<&str> = body.split(':').map(str::trim).collect();
+    parse_chain_in(body, &AliasTable::new())
+}
+
+/// Like [`parse_chain`], resolving register aliases from `aliases`.
+pub(crate) fn parse_chain_in(body: &str, aliases: &AliasTable) -> Result<Statement, String> {
+    // Split the chain on its top-level `:` transfer separators via the line
+    // tokenizer, so structural `:`s are unambiguous (Requirement 4). A chain
+    // operand never contains a `:`, so each segment is the text between
+    // consecutive `Colon` tokens.
+    let parts = split_on_top_level_colons(body);
 
     if parts.len() == 2 {
         let (left, right) = (parts[0], parts[1]);
         if right.eq_ignore_ascii_case("STK") {
             return Ok(Statement::Stack {
-                elements: parse_stack_list(left)?,
+                elements: parse_stack_list(left, aliases)?,
                 direction: StackDirection::Push,
             });
         }
         if left.eq_ignore_ascii_case("STK") {
             return Ok(Statement::Stack {
-                elements: parse_stack_list(right)?,
+                elements: parse_stack_list(right, aliases)?,
                 direction: StackDirection::Pop,
             });
         }
@@ -260,24 +529,253 @@ pub(crate) fn parse_chain(body: &str) -> Result<Statement, String> {
         ));
     }
 
+    // An accumulator expression (Requirement 3): the first segment is an ALU
+    // chain on `D` (`D+#05&#0F : dest`, `R3.0&#0F|#80 : D`, `~D : D`), with one
+    // or more destinations following (Requirement 4). Detected before the
+    // plain-chain path, but after the register/constant-arithmetic sugar, which
+    // has a *full register* source and is handled in `lower.rs`.
+    if let Some((first, steps)) = try_parse_alu_source(parts[0], aliases)? {
+        let dests = parts[1..]
+            .iter()
+            .map(|p| parse_operand_in(p, aliases))
+            .collect::<Result<_, _>>()?;
+        return Ok(Statement::Accumulator {
+            first,
+            steps,
+            dests,
+        });
+    }
+
     let operands: Vec<Operand> = parts
-        .into_iter()
-        .map(parse_operand)
+        .iter()
+        .map(|p| parse_operand_in(p, aliases))
         .collect::<Result<_, _>>()?;
     Ok(Statement::Chain(operands))
+}
+
+/// Split a chain body on its top-level `:` separators, returning the trimmed
+/// text of each segment. Uses the line tokenizer so the `:`s are the
+/// structural `Colon` tokens, not any `:` that might appear inside an operand.
+fn split_on_top_level_colons(body: &str) -> Vec<&str> {
+    // A chain operand contains no `:`, so splitting the raw text on `:` yields
+    // the same segments the tokenizer's `Colon` tokens delimit; using the
+    // tokenizer here keeps the rule explicit and future-proof.
+    debug_assert_eq!(
+        crate::tokens::tokenize(body)
+            .iter()
+            .filter(|t| **t == crate::tokens::Token::Colon)
+            .count(),
+        body.matches(':').count(),
+        "a chain operand must not contain a `:`"
+    );
+    body.split(':').map(str::trim).collect()
+}
+
+/// Try to parse a chain's first segment `src` as an ALU accumulator source
+/// (Requirement 3): a first term loaded into `D` plus a sequence of ALU steps.
+/// Returns `Ok(None)` when `src` is not an ALU chain on `D` (so the caller
+/// treats the chain as a plain transfer / fan-out or the register/constant
+/// arithmetic sugar), `Ok(Some((first, steps)))` when it is, and `Err` when it
+/// structurally looks like one but is malformed (e.g. a register half as a
+/// later term, Req 3.8). The caller supplies the destination segment(s).
+fn try_parse_alu_source(
+    src: &str,
+    aliases: &AliasTable,
+) -> Result<Option<(Operand, Vec<AluStep>)>, String> {
+    let segments = split_alu(src);
+    // Not an ALU chain: zero operators and no leading unary means a plain
+    // transfer.
+    if segments.ops.is_empty() && !segments.leading_unary {
+        return Ok(None);
+    }
+    // The register/constant-arithmetic sugar (`R3+5:R3`, `R3+R4:R3`) has a full
+    // register first term; leave it to `lower.rs`. (Resolve the alias first so
+    // an alias of a full register is recognised too.)
+    let first_text = segments.first.trim();
+    if matches!(parse_operand_in(first_text, aliases), Ok(Operand::Reg(_))) {
+        return Ok(None);
+    }
+
+    // First term: `~D`/`-D` unary, or a D-loadable byte operand.
+    let mut steps = Vec::new();
+    let first = if segments.leading_unary {
+        if !aliases.resolve(first_text).eq_ignore_ascii_case("D") {
+            return Err(format!("unary `~`/`-` applies only to `D` here: `{src}`"));
+        }
+        steps.push(if segments.unary_is_not {
+            AluStep::Not
+        } else {
+            AluStep::Neg
+        });
+        Operand::D
+    } else {
+        parse_operand_in(first_text, aliases)?
+    };
+    // The first term must be a byte operand that can go into `D`.
+    if !is_byte_loadable(&first) {
+        return Ok(None);
+    }
+
+    for (op_ch, operand_text) in segments.ops {
+        steps.push(parse_alu_step(op_ch, operand_text.trim(), src)?);
+    }
+
+    Ok(Some((first, steps)))
+}
+
+/// Whether an operand can be loaded into `D` as the first term of an
+/// accumulator expression (`D`, `Rn.0`, `Rn.1`, `(Rn...)`, or an immediate).
+fn is_byte_loadable(op: &Operand) -> bool {
+    matches!(
+        op,
+        Operand::D | Operand::RegHalf(..) | Operand::Mem(..) | Operand::Imm(_)
+    )
+}
+
+/// One ALU step from an operator string (`+`, `-`, `&`, `|`, `^`, `<<`, `>>`)
+/// and its operand text. The operand is an immediate, `(X)`, or `DF` (for
+/// shifts); a register half or `(Rn)` is the Requirement 3.8 error.
+fn parse_alu_step(op: &str, operand: &str, lhs: &str) -> Result<AluStep, String> {
+    // Shifts.
+    if op == "<<" || op == ">>" {
+        let left = op == "<<";
+        if operand.eq_ignore_ascii_case("DF") {
+            return Ok(AluStep::ShiftDf { left });
+        }
+        let count: u8 = operand
+            .parse()
+            .map_err(|_| format!("shift count must be a literal 1-7 or `DF`: `{operand}`"))?;
+        if !(1..=7).contains(&count) {
+            return Err(format!("shift count {count} out of range (1-7)"));
+        }
+        return Ok(AluStep::Shift { left, count });
+    }
+
+    let alu_op = match op {
+        "+" => AluOp::Add,
+        "-" => AluOp::Sub,
+        "&" => AluOp::And,
+        "|" => AluOp::Or,
+        "^" => AluOp::Xor,
+        _ => return Err(format!("unknown ALU operator `{op}` in `{lhs}`")),
+    };
+
+    // The memory operand `(X)`.
+    if operand.eq_ignore_ascii_case("(X)") {
+        return Ok(AluStep::Mem(alu_op));
+    }
+    // A register half or `(Rn)` is not a legal ALU operand (Req 3.8).
+    match parse_operand_raw(operand) {
+        Ok(Operand::RegHalf(..)) | Ok(Operand::Mem(..)) | Ok(Operand::Reg(_)) => Err(format!(
+            "`{operand}` can't be an ALU operand; the 1802 ALU takes only an \
+             immediate or `(X)` -- load it through `D` first"
+        )),
+        _ => Ok(AluStep::Imm(alu_op, operand.to_string())),
+    }
+}
+
+/// The result of splitting an accumulator LHS into a first term and
+/// `(operator, operand)` steps, at top level (operators inside parens are part
+/// of an operand, e.g. the `--` in `(R3--)`).
+struct AluSplit<'a> {
+    first: &'a str,
+    ops: Vec<(&'a str, &'a str)>,
+    /// A leading `~` or `-` applied to the first term (`~D`/`-D`).
+    leading_unary: bool,
+    /// `true` for `~`, `false` for `-`, when `leading_unary`.
+    unary_is_not: bool,
+}
+
+/// Split an accumulator LHS left to right at top-level ALU operators. `<<`/`>>`
+/// are two characters; `+ - & | ^` one. A leading `~`/`-` on the whole LHS is a
+/// unary prefix, not a binary operator.
+fn split_alu(lhs: &str) -> AluSplit<'_> {
+    let bytes = lhs.as_bytes();
+    let trimmed = lhs.trim_start();
+    let lead_off = lhs.len() - trimmed.len();
+
+    // Leading unary `~` or `-`.
+    let (leading_unary, unary_is_not, scan_start) = match trimmed.as_bytes().first() {
+        Some(b'~') => (true, true, lead_off + 1),
+        Some(b'-') => (true, false, lead_off + 1),
+        _ => (false, false, lead_off),
+    };
+
+    let mut ops: Vec<(&str, &str)> = Vec::new();
+    let mut depth = 0i32;
+    let mut seg_start = scan_start;
+    let mut first_end: Option<usize> = None;
+    let mut i = scan_start;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            b'<' | b'>' if depth == 0 && i + 1 < bytes.len() && bytes[i + 1] == bytes[i] => {
+                let op = &lhs[i..i + 2];
+                record_segment(lhs, &mut ops, &mut first_end, seg_start, i, op);
+                i += 2;
+                seg_start = i;
+                continue;
+            }
+            b'+' | b'-' | b'&' | b'|' | b'^' if depth == 0 => {
+                let op = &lhs[i..i + 1];
+                record_segment(lhs, &mut ops, &mut first_end, seg_start, i, op);
+                i += 1;
+                seg_start = i;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    // The final segment is the operand of the last operator (or the first term
+    // if there were no operators).
+    let tail = &lhs[seg_start..];
+    if let Some((_, operand)) = ops.last_mut() {
+        *operand = tail;
+    }
+    let first = match first_end {
+        Some(end) => &lhs[scan_start..end],
+        None => &lhs[scan_start..],
+    };
+    AluSplit {
+        first,
+        ops,
+        leading_unary,
+        unary_is_not,
+    }
+}
+
+/// Record a completed segment during `split_alu`: the text `[seg_start, at)` is
+/// either the first term (first operator seen) or the operand of the previous
+/// operator; `op` opens a new pending step whose operand is filled in later.
+fn record_segment<'a>(
+    lhs: &'a str,
+    ops: &mut Vec<(&'a str, &'a str)>,
+    first_end: &mut Option<usize>,
+    seg_start: usize,
+    at: usize,
+    op: &'a str,
+) {
+    if let Some((_, operand)) = ops.last_mut() {
+        *operand = &lhs[seg_start..at];
+    } else {
+        *first_end = Some(at);
+    }
+    ops.push((op, ""));
 }
 
 /// The comma-separated list on the non-`STK` side of a `STK` chain. Each
 /// element must be exactly `D` or a full register `Rn` -- nothing else
 /// has a defined push/pop byte sequence.
-fn parse_stack_list(list: &str) -> Result<Vec<StackElement>, String> {
+fn parse_stack_list(list: &str, aliases: &AliasTable) -> Result<Vec<StackElement>, String> {
     let mut elements = Vec::new();
     for token in list.split(',') {
         let token = token.trim();
         if token.is_empty() {
             return Err(format!("empty element in `STK` list: `{list}`"));
         }
-        match parse_operand(token)? {
+        match parse_operand_in(token, aliases)? {
             Operand::D => elements.push(StackElement::D),
             Operand::Reg(r) => elements.push(StackElement::Reg(r)),
             _ => {
@@ -293,16 +791,23 @@ fn parse_stack_list(list: &str) -> Result<Vec<StackElement>, String> {
     Ok(elements)
 }
 
-/// The condition-token table (Requirement 5.1) plus `/LABEL` / `//LABEL`
-/// (Requirement 5.2), conditional or bare.
+/// A branch with no aliases in scope (test convenience).
+#[cfg(test)]
 pub(crate) fn parse_branch(body: &str) -> Result<Statement, String> {
-    let upper = body.to_ascii_uppercase();
-    if let Some((token, cond)) = CONDITION_TOKENS.iter().find(|(t, _)| upper.starts_with(t)) {
-        let rest = &body[token.len()..];
-        let (len, target) = parse_branch_tail(rest)
-            .ok_or_else(|| format!("expected `/LABEL` or `//LABEL` after `{token}`: `{body}`"))?;
+    parse_branch_in(body, &AliasTable::new())
+}
+
+/// A conditional (`cond? /L`) or bare (`/L`) branch (Requirement 5). A
+/// condition is the text up to the first `?`; the branch tail is `/LABEL`
+/// (short) or `//LABEL` (long).
+pub(crate) fn parse_branch_in(body: &str, aliases: &AliasTable) -> Result<Statement, String> {
+    if let Some((cond_text, tail)) = body.split_once('?') {
+        let cond = parse_condition(cond_text.trim(), aliases)
+            .ok_or_else(|| format!("unrecognized condition `{cond_text}?`"))?;
+        let (len, target) = parse_branch_tail(tail)
+            .ok_or_else(|| format!("expected `/LABEL` or `//LABEL` after `{cond_text}?`"))?;
         return Ok(Statement::Branch {
-            cond: Some(*cond),
+            cond: Some(cond),
             len,
             target,
         });
@@ -314,6 +819,151 @@ pub(crate) fn parse_branch(body: &str) -> Result<Statement, String> {
         len,
         target,
     })
+}
+
+/// Parse a condition's text (without the trailing `?`), Requirement 5.2/5.3.
+/// Returns `None` for an unrecognised condition. `aliases` resolves an
+/// operand-first condition's operand.
+fn parse_condition(text: &str, aliases: &AliasTable) -> Option<Condition> {
+    // Resolve an alias on the condition's left-hand operand first, so an alias
+    // of a flag line (`KEYRDY == EF2`, then `KEYRDY=0?`) or of a register half
+    // is recognised by the fixed table and the operand-first forms below.
+    let text = resolve_condition_lhs(text, aliases);
+    let text = text.as_str();
+
+    // The fixed v1 table: `EFk`, `D=0?`/`D<>0?`, `DF`, `Q` (match with the `?`
+    // re-attached, case-insensitively).
+    let with_q = format!("{}?", text);
+    for (tok, test) in CONDITION_TOKENS {
+        if tok.eq_ignore_ascii_case(&with_q) {
+            return Some(Condition::Direct(*test));
+        }
+    }
+
+    // `D <op> #imm` compares (Requirement 5.2). Order matters: check the
+    // two-character operators (`<>`, `<=`, `>=`) before the one-character ones.
+    if let Some(imm) = strip_d_op(text, "<>") {
+        return Some(Condition::CompareImm {
+            setup: "XRI",
+            imm,
+            test: BranchTest::Zero(false),
+        });
+    }
+    if let Some(imm) = strip_d_op(text, "<=") {
+        return Some(Condition::CompareImm {
+            setup: "SDI",
+            imm,
+            test: BranchTest::Df(true),
+        });
+    }
+    if let Some(imm) = strip_d_op(text, ">=") {
+        return Some(Condition::CompareImm {
+            setup: "SMI",
+            imm,
+            test: BranchTest::Df(true),
+        });
+    }
+    if let Some(imm) = strip_d_op(text, "=") {
+        return Some(Condition::CompareImm {
+            setup: "XRI",
+            imm,
+            test: BranchTest::Zero(true),
+        });
+    }
+    if let Some(imm) = strip_d_op(text, "<") {
+        return Some(Condition::CompareImm {
+            setup: "SMI",
+            imm,
+            test: BranchTest::Df(false),
+        });
+    }
+    if let Some(imm) = strip_d_op(text, ">") {
+        return Some(Condition::CompareImm {
+            setup: "SDI",
+            imm,
+            test: BranchTest::Df(false),
+        });
+    }
+
+    // Counted-loop tests (Requirement 9.3/9.4): `Rn--<>0?` / `Rn.0--<>0?`.
+    // Checked before the operand-first `<>0` form, since the `--` marks it as a
+    // decrement-and-test rather than a plain nonzero test.
+    if let Some(lhs) = text.strip_suffix("<>0") {
+        if let Some(reg_text) = lhs.trim().strip_suffix("--") {
+            return match parse_operand_in(reg_text.trim(), aliases) {
+                Ok(Operand::Reg(reg)) => Some(Condition::CountedLoop { reg, half: None }),
+                Ok(Operand::RegHalf(reg, half)) => Some(Condition::CountedLoop {
+                    reg,
+                    half: Some(half),
+                }),
+                _ => None,
+            };
+        }
+    }
+
+    // Operand-first zero tests (Requirement 5.3): `OPERAND=0?` / `OPERAND<>0?`,
+    // where OPERAND is a byte operand loaded into `D` first. `=0?` branches
+    // when D is zero (`nonzero == false`), `<>0?` when nonzero.
+    for (suffix, nonzero) in [("<>0", true), ("=0", false)] {
+        if let Some(lhs) = text.strip_suffix(suffix) {
+            let lhs = lhs.trim();
+            if lhs.eq_ignore_ascii_case("D") {
+                // `D=0?`/`D<>0?` already handled by the table above; anything
+                // reaching here with an empty/`D` lhs is not a new form.
+                return None;
+            }
+            let operand = parse_operand_in(lhs, aliases).ok()?;
+            if is_byte_loadable(&operand) && !matches!(operand, Operand::Imm(_)) {
+                return Some(Condition::OperandZero { operand, nonzero });
+            }
+            return None;
+        }
+    }
+
+    None
+}
+
+/// Resolve a register/flag alias on a condition's left-hand operand. Splits
+/// `text` at the first relational character (`=`, `<`, `>`), resolves the
+/// operand token before it through the alias table, and rebuilds. A condition
+/// with no relational operator (or a `(...)` memory LHS, handled elsewhere) is
+/// returned unchanged apart from the memory case.
+fn resolve_condition_lhs(text: &str, aliases: &AliasTable) -> String {
+    let text = text.trim();
+    // A `(ALIAS)` memory LHS (`(ADDR)=0?`): resolve inside the parens.
+    if text.starts_with('(') {
+        if let Some(close) = text.find(')') {
+            let mem = &text[..=close];
+            if let Some(resolved) = resolve_mem_alias(mem, aliases) {
+                return format!("{resolved}{}", &text[close + 1..]);
+            }
+        }
+        return text.to_string();
+    }
+    let split = text.find(['=', '<', '>']);
+    match split {
+        Some(i) => {
+            let (lhs, rest) = text.split_at(i);
+            let lhs = lhs.trim();
+            // Leave the counted-loop decrement marker attached to the register.
+            let (reg, dec) = match lhs.strip_suffix("--") {
+                Some(r) => (r.trim(), "--"),
+                None => (lhs, ""),
+            };
+            format!("{}{dec}{rest}", aliases.resolve(reg))
+        }
+        None => aliases.resolve(text),
+    }
+}
+
+/// If `text` is `D<op><rest>` (e.g. `D=#2C`), return the trimmed `<rest>` (the
+/// immediate). The leading term must be exactly `D`.
+fn strip_d_op(text: &str, op: &str) -> Option<String> {
+    let rest = text.strip_prefix('D').or_else(|| text.strip_prefix('d'))?;
+    let rest = rest.trim_start();
+    let imm = rest.strip_prefix(op)?;
+    let imm = imm.trim();
+    (!imm.is_empty()).then(|| imm.to_string())
 }
 
 /// Tolerates whitespace between a condition and the `/`/`//` (e.g.
@@ -511,27 +1161,28 @@ mod tests {
 
     #[test]
     fn branch_conditions_cover_the_whole_table() {
-        let cases: &[(&str, Condition)] = &[
-            ("EF1=0?/L", Condition::EfEq(1, false)),
-            ("EF1=1?/L", Condition::EfEq(1, true)),
-            ("EF2=0?/L", Condition::EfEq(2, false)),
-            ("EF2=1?/L", Condition::EfEq(2, true)),
-            ("EF3=0?/L", Condition::EfEq(3, false)),
-            ("EF3=1?/L", Condition::EfEq(3, true)),
-            ("EF4=0?/L", Condition::EfEq(4, false)),
-            ("EF4=1?/L", Condition::EfEq(4, true)),
-            ("D=0?/L", Condition::DZero(true)),
-            ("D<>0?/L", Condition::DZero(false)),
-            ("DF=0?/L", Condition::DfEq(false)),
-            ("DF=1?/L", Condition::DfEq(true)),
-            ("Q=0?/L", Condition::QEq(false)),
-            ("Q=1?/L", Condition::QEq(true)),
+        use BranchTest::*;
+        let cases: &[(&str, BranchTest)] = &[
+            ("EF1=0?/L", Ef(1, false)),
+            ("EF1=1?/L", Ef(1, true)),
+            ("EF2=0?/L", Ef(2, false)),
+            ("EF2=1?/L", Ef(2, true)),
+            ("EF3=0?/L", Ef(3, false)),
+            ("EF3=1?/L", Ef(3, true)),
+            ("EF4=0?/L", Ef(4, false)),
+            ("EF4=1?/L", Ef(4, true)),
+            ("D=0?/L", Zero(true)),
+            ("D<>0?/L", Zero(false)),
+            ("DF=0?/L", Df(false)),
+            ("DF=1?/L", Df(true)),
+            ("Q=0?/L", Q(false)),
+            ("Q=1?/L", Q(true)),
         ];
-        for (text, cond) in cases {
+        for (text, test) in cases {
             assert_eq!(
                 parse_branch(text),
                 Ok(Statement::Branch {
-                    cond: Some(*cond),
+                    cond: Some(Condition::Direct(*test)),
                     len: BranchLength::Short,
                     target: "L".to_string(),
                 }),
@@ -545,7 +1196,7 @@ mod tests {
         assert_eq!(
             parse_branch("D=0?/LOOP"),
             Ok(Statement::Branch {
-                cond: Some(Condition::DZero(true)),
+                cond: Some(Condition::Direct(BranchTest::Zero(true))),
                 len: BranchLength::Short,
                 target: "LOOP".to_string(),
             })
@@ -553,7 +1204,7 @@ mod tests {
         assert_eq!(
             parse_branch("D=0?//LOOP"),
             Ok(Statement::Branch {
-                cond: Some(Condition::DZero(true)),
+                cond: Some(Condition::Direct(BranchTest::Zero(true))),
                 len: BranchLength::Long,
                 target: "LOOP".to_string(),
             })
@@ -592,7 +1243,7 @@ mod tests {
         assert_eq!(
             parse_branch("EF4=0? /MAIN"),
             Ok(Statement::Branch {
-                cond: Some(Condition::EfEq(4, false)),
+                cond: Some(Condition::Direct(BranchTest::Ef(4, false))),
                 len: BranchLength::Short,
                 target: "MAIN".to_string(),
             })
@@ -600,7 +1251,7 @@ mod tests {
         assert_eq!(
             parse_branch("D<>0?  //LOOP"),
             Ok(Statement::Branch {
-                cond: Some(Condition::DZero(false)),
+                cond: Some(Condition::Direct(BranchTest::Zero(false))),
                 len: BranchLength::Long,
                 target: "LOOP".to_string(),
             })
@@ -695,24 +1346,25 @@ mod tests {
 
     #[test]
     fn statement_dispatcher_routes_each_shape() {
+        let a = AliasTable::new();
         assert!(matches!(
-            parse_statement_body("D : R3.0").unwrap(),
+            parse_statement_body("D : R3.0", &a).unwrap(),
             Statement::Chain(_)
         ));
         assert!(matches!(
-            parse_statement_body("D=0?/LOOP").unwrap(),
+            parse_statement_body("D=0?/LOOP", &a).unwrap(),
             Statement::Branch { .. }
         ));
         assert!(matches!(
-            parse_statement_body("/LOOP").unwrap(),
+            parse_statement_body("/LOOP", &a).unwrap(),
             Statement::Branch { .. }
         ));
         assert!(matches!(
-            parse_statement_body("R10:STK").unwrap(),
+            parse_statement_body("R10:STK", &a).unwrap(),
             Statement::Stack { .. }
         ));
         assert!(matches!(
-            parse_statement_body("STK:R10").unwrap(),
+            parse_statement_body("STK:R10", &a).unwrap(),
             Statement::Stack { .. }
         ));
     }

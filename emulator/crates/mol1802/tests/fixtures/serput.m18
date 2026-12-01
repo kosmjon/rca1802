@@ -17,8 +17,7 @@ COR     == RC                   ; delay coroutine pointer
 
         HOMEX R2                ; PROC SAVE pushes with STK, so X must be R2
 
-        PAGE {                  ; every short branch below stays in one page
-SERPUT: PROC SAVE RF,RC         ; RF first in the list = popped last, so D leaves = RF.1
+SERPUT: RF,RC:STK               ; RF first in the list = popped last, so D leaves = RF.1
         DELAY:COR               ; RC -> the delay routine, full address (no page assumption)
         #09:BITS                ; 8 data bits + the stop-bit pass
         1:Q                     ; start bit
@@ -35,17 +34,16 @@ SERPUT: PROC SAVE RF,RC         ; RF first in the list = popped last, so D leave
         0:Q                     ; idle
         COR:P
         DB STOPTIME
-        RETURN                  ; restore RC, RF; D = RF.1 = the character
-        ENDP
+        STK:RC,RF               ; restore RC, RF; D = RF.1 = the character
+        RETN
 
 ; ---- Delay: a coroutine entered with SEP RC.  The byte after the SEP RC is the
 ;      count; R3 (the caller's PC) steps past it.  Returning with SEP R3 leaves RC
 ;      pointing at DELAY again, ready for the next call.
 DELAYR: R3:P
 DELAY:  (R3++):D                ; D = inline count
-        do{
+        do {
             NOP*5               ; 15 cycles
             D-#01:D
-        }while D<>0?            ; 19 cycles per count
+        } while D<>0?           ; 19 cycles per count
         /DELAYR
-        }

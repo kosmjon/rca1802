@@ -57,12 +57,11 @@ SCRTRET: D:CH
         /RETNE
 
         HOMEX R2                ; from here on X is R2 between statements
-        RESERVED R2,R4,R5,R6    ; stack and SCRT registers: monitor code may not write them
 
 ; ---- Character output (entry points chain by skipping the next LDI) ---------
-OUTCR:  #0D:D
+OUTCR:  '\r':D
         @PUTC
-        #0A:D                   ; LF
+        '\n':D                  ; LF
         >>
 COLON:  ':':D
         >>
@@ -86,7 +85,7 @@ RDBYTE: @GETCH
         RETURN
 
 ; ---- ASCII char to hex nibble in D ------------------------------------------
-HEXVAL: D-#41:D                 ; D - 'A'
+HEXVAL: D-'A':D
         DF=1? /+                ; letter
         D+#11:D                 ; digit: add 0x11
         >>                      ; skip the letter adjustment
@@ -119,7 +118,7 @@ RDADDR: @RDBYTE
 RDRANGE: @RDADDR
         NUM:ADDR
         @GETCH
-        D<>#2C? /ERR            ; comma?
+        D<>','? /ERR            ; comma?
         @RDADDR
         NUM:LIMIT
         RETURN
@@ -144,11 +143,11 @@ PADDR:  ADDR.1:D
 ; ---- Dump -------------------------------------------------------------------
 DUMP:   @RDRANGE
         @OUTCR
-        loop //{                        ; one line per pass
+        while //{                       ; one line per pass
             @OUTCR
             ADDR:ASCP                   ; remember the line start for the ASCII column
             @PADDR
-            loop //{                    ; hex bytes
+            while //{                   ; hex bytes
                 (ADDR):D
                 @PHEX
                 @CHKEND
@@ -160,12 +159,12 @@ DUMP:   @RDRANGE
                 DF=0? { @SPACE }        ; a space after every second byte
             }
             @SPACE
-            #28:D                       ; (
+            '(':D
             @PUTC
             do{                         ; ASCII column
-                (ASCP)-#20:D
+                (ASCP)-' ':D
                 D<#5F? /.ok             ; printable if 0x20 <= c < 0x7F
-                #2E:D                   ; otherwise a '.'
+                '.':D                   ; otherwise a dot
                 >                       ; skip the reload below
 .ok:            (ASCP):D
                 @PUTC
@@ -173,7 +172,7 @@ DUMP:   @RDRANGE
                 ASCP++
                 D&#0F:D
             }while D<>#0F?
-            #29:D                       ; )
+            ')':D
             @PUTC
         }
 
@@ -181,7 +180,7 @@ DUMP:   @RDRANGE
 ENTER:  @RDADDR
         NUM:ADDR
 .next:  @GETCH
-        D? { #0D://MLOOP  #2C:/.byte  #20:/.show  else://ERR }
+        D? { '\r'://MLOOP  ',':/.byte  ' ':/.show  else://ERR }
 .show:  (ADDR):D                ; space: show the current byte first
         @PHEX
         @COLON
@@ -199,10 +198,10 @@ ENTER:  @RDADDR
 ; ---- Fill -------------------------------------------------------------------
 FILL:   @RDRANGE
         @GETCH
-        D<>#2C? //ERR           ; comma?
+        D<>','? //ERR           ; comma?
         @RDBYTE
         D:NIB
-        loop{
+        while {
             NIB:D
             D:(ADDR)
             @CHKEND
@@ -228,9 +227,10 @@ GETCH:  KEYRDY=0? /.                    ; wait for a keypress
         DB 0x8C,0x73,0x8F,0x73          ; unreferenced bytes kept from the original image
 
 PUTC:   CH:(R2)                         ; char staged for OUT
-        #0A^(X):D                       ; LF?
+        '\n'^(X):D                      ; LF?
         D=0? /.done                     ; skip LF
         PRTRDY=0? /.                    ; wait for the printer
         (R2):PRT                        ; OUT 3, then put R2 back
 .done:  CH:D                            ; return the char in D
         RETURN
+;

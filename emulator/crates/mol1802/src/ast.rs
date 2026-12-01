@@ -75,19 +75,44 @@ pub enum Operand {
     Imm(Expr),
 }
 
-/// A branch condition (Requirement 5.1), one variant per table row. The
-/// trailing `bool` on each variant is `true` for the `=1?`/`<>0?` row and
-/// `false` for the `=0?` row (design.md section 2).
+/// The branch opcode a condition ends in, independent of any setup
+/// instructions that precede it. `bool` is `true` for the "line/flag set" /
+/// "nonzero" / "borrow-clear" sense and `false` for its inverse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BranchTest {
+    /// `Bk`/`BNk` (flag line `k` = 1-4).
+    Ef(u8, bool),
+    /// `BZ`/`BNZ` (D zero).
+    Zero(bool),
+    /// `BDF`/`BNF` (DF set / clear).
+    Df(bool),
+    /// `BQ`/`BNQ` (Q set / clear).
+    Q(bool),
+}
+
+/// A branch condition. A condition lowers to zero or more **setup**
+/// instructions (a compare or a load into `D`) followed by a branch on a
+/// [`BranchTest`] (Requirement 5).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Condition {
-    /// `EFk=1?` (`true`) or `EFk=0?` (`false`), `k` = 1-4.
-    EfEq(u8, bool),
-    /// `D=0?` (`true`) or `D<>0?` (`false`).
-    DZero(bool),
-    /// `DF=1?` (`true`) or `DF=0?` (`false`).
-    DfEq(bool),
-    /// `Q=1?` (`true`) or `Q=0?` (`false`).
-    QEq(bool),
+    /// A direct branch test with no setup: `EFk`, `D=0?`/`D<>0?`,
+    /// `DF`, `Q`.
+    Direct(BranchTest),
+    /// `D <op> #imm` (Requirement 5.2): a compare instruction against an
+    /// immediate, then a branch. `setup` is the compare mnemonic (`XRI`/`SMI`/
+    /// `SDI`), `imm` its operand text (passed through), `test` the branch.
+    CompareImm {
+        setup: &'static str,
+        imm: Expr,
+        test: BranchTest,
+    },
+    /// An operand loaded/computed into `D`, then `=0?`/`<>0?` (Requirement
+    /// 5.3): `Rn.0=0?`, `(Rn)=0?`. The `bool` is the nonzero sense.
+    OperandZero { operand: Operand, nonzero: bool },
+    /// A counted-loop test (Requirement 9.3/9.4): `Rn--<>0?` (16-bit `DEC` +
+    /// both-halves nonzero test) or `Rn.0--<>0?` (true 8-bit decrement). `half`
+    /// is `None` for the whole-register form, `Some(Low/High)` for a half.
+    CountedLoop { reg: RegRef, half: Option<Half> },
 }
 
 /// Short (`/LABEL`) vs. long (`//LABEL`) branch (Requirement 5.1/5.2).
@@ -101,21 +126,21 @@ pub enum BranchLength {
 /// `=1?`/`<>0?` rows are listed before their `=0?` counterpart purely for
 /// readability; token texts never collide as prefixes of one another, so
 /// search order doesn't matter functionally.
-pub(crate) const CONDITION_TOKENS: &[(&str, Condition)] = &[
-    ("EF1=1?", Condition::EfEq(1, true)),
-    ("EF1=0?", Condition::EfEq(1, false)),
-    ("EF2=1?", Condition::EfEq(2, true)),
-    ("EF2=0?", Condition::EfEq(2, false)),
-    ("EF3=1?", Condition::EfEq(3, true)),
-    ("EF3=0?", Condition::EfEq(3, false)),
-    ("EF4=1?", Condition::EfEq(4, true)),
-    ("EF4=0?", Condition::EfEq(4, false)),
-    ("D<>0?", Condition::DZero(false)),
-    ("D=0?", Condition::DZero(true)),
-    ("DF=1?", Condition::DfEq(true)),
-    ("DF=0?", Condition::DfEq(false)),
-    ("Q=1?", Condition::QEq(true)),
-    ("Q=0?", Condition::QEq(false)),
+pub(crate) const CONDITION_TOKENS: &[(&str, BranchTest)] = &[
+    ("EF1=1?", BranchTest::Ef(1, true)),
+    ("EF1=0?", BranchTest::Ef(1, false)),
+    ("EF2=1?", BranchTest::Ef(2, true)),
+    ("EF2=0?", BranchTest::Ef(2, false)),
+    ("EF3=1?", BranchTest::Ef(3, true)),
+    ("EF3=0?", BranchTest::Ef(3, false)),
+    ("EF4=1?", BranchTest::Ef(4, true)),
+    ("EF4=0?", BranchTest::Ef(4, false)),
+    ("D<>0?", BranchTest::Zero(false)),
+    ("D=0?", BranchTest::Zero(true)),
+    ("DF=1?", BranchTest::Df(true)),
+    ("DF=0?", BranchTest::Df(false)),
+    ("Q=1?", BranchTest::Q(true)),
+    ("Q=0?", BranchTest::Q(false)),
 ];
 
 /// One element of a `STK` chain list: `D` (one byte) or a full register
@@ -138,11 +163,105 @@ pub enum StackDirection {
     Pop,
 }
 
+/// One ALU step of an accumulator expression (Requirement 3), applied to the
+/// running value in `D`, each lowering to exactly one 1802 ALU instruction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AluStep {
+    /// `+imm` / `-imm` / `imm-D` / `&imm` / `|imm` / `^imm` — a binary op with
+    /// an immediate. `ADI`/`SMI`/`SDI`/`ANI`/`ORI`/`XRI`.
+    Imm(AluOp, Expr),
+    /// `+(X)` / `-(X)` / `(X)-D` / `&(X)` / `|(X)` / `^(X)` and the carry
+    /// forms — a binary op with the memory operand `M(R(X))`.
+    /// `ADD`/`SM`/`SD`/`AND`/`OR`/`XOR` and `ADC`/`SMB`/`SDB`.
+    Mem(AluOp),
+    /// `~D` -> `XRI #FF` (ones' complement).
+    Not,
+    /// `-D` -> `SDI #00` (negate).
+    Neg,
+    /// `<<n` / `>>n` -> `n` repeated `SHL`/`SHR`.
+    Shift { left: bool, count: u8 },
+    /// `<<DF` / `>>DF` -> `SHLC`/`SHRC` (rotate through carry).
+    ShiftDf { left: bool },
+}
+
+/// The ALU operation of an [`AluStep::Imm`] / [`AluStep::Mem`] step. The
+/// reversed/carry distinctions matter only for the memory and immediate
+/// lowering tables (Requirement 3.3/3.4).
+///
+/// `RevSub` (`imm-D`/`(X)-D`) and the three carry ops (`ADC`/`SMB`/`SDB`) have
+/// lowering-table entries but no parser recognition yet (the acceptance target
+/// does not use them); allow them until that parsing lands.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AluOp {
+    /// `D + x` -> `ADI`/`ADD`.
+    Add,
+    /// `D - x` -> `SMI`/`SM` (D minus operand).
+    Sub,
+    /// `x - D` -> `SDI`/`SD` (operand minus D).
+    RevSub,
+    /// `D & x` -> `ANI`/`AND`.
+    And,
+    /// `D | x` -> `ORI`/`OR`.
+    Or,
+    /// `D ^ x` -> `XRI`/`XOR`.
+    Xor,
+    /// `D + x + DF` -> `ADC`.
+    AddCarry,
+    /// `D - x - DF` -> `SMB`.
+    SubCarry,
+    /// `x - D - DF` -> `SDB`.
+    RevSubCarry,
+}
+
+/// A skip statement (Requirement 7): `>` (1-byte `SKP`), `>>` (2-byte `LSKP`),
+/// or a conditional long skip `cond? >>` (`LSZ`/`LSNF`/...).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Skip {
+    /// `>` -> `SKP` (skip the next 1 byte, unconditionally).
+    Short,
+    /// `>>` -> `LSKP` (skip the next 2 bytes, unconditionally).
+    Long,
+    /// `cond? >>` -> a conditional long skip. The `&'static str` is the
+    /// mnemonic (`LSZ`/`LSNZ`/`LSDF`/`LSNF`/`LSQ`/`LSNQ`/`LSIE`).
+    Conditional(&'static str),
+}
+
+/// Inline call arguments (Requirement 10.2): a `DB` byte list (the default)
+/// or a `DW` word list, copied verbatim after the `CALL`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallArgs {
+    /// The emit directive: `"DB"` (bytes, the default) or `"DW"` (words, when
+    /// the argument list was written `@L DW a,b`).
+    pub directive: &'static str,
+    /// The raw argument list text, passed through to `asm1802` unchanged.
+    pub list: Expr,
+}
+
 /// A parsed MOL1802 statement (`design.md`, section 2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Statement {
     /// `A : B`. Always exactly two operands.
     Chain(Vec<Operand>),
+    /// A skip (Requirement 7).
+    Skip(Skip),
+    /// Register shorthand (Requirement 9.7): `Rn++` -> `INC`, `Rn--` -> `DEC`,
+    /// `Rn+=k`/`Rn-=k` -> constant arithmetic on the register.
+    RegAdjust {
+        reg: RegRef,
+        /// `None` for `++`/`--` (a single step); `Some(k)` for `+=k`/`-=k`.
+        amount: Option<Expr>,
+        is_add: bool,
+    },
+    /// An accumulator expression (Requirement 3): a first term loaded into
+    /// `D`, a sequence of ALU steps, and one or more destinations the final
+    /// value is stored to (Requirement 4 assignment chaining lets the computed
+    /// `D` fan out to several destinations).
+    Accumulator {
+        first: Operand,
+        steps: Vec<AluStep>,
+        dests: Vec<Operand>,
+    },
     /// A conditional (`Some`) or bare (`None`) branch.
     Branch {
         cond: Option<Condition>,
@@ -155,4 +274,18 @@ pub enum Statement {
         elements: Vec<StackElement>,
         direction: StackDirection,
     },
+    /// A call (Requirement 10.1/10.2): `@L` -> `CALL L`. A `cond` branches
+    /// around the `CALL` (and any inline `args`) on the inverse condition,
+    /// since SCRT `CALL` is unconditional. `args`, when present, are emitted
+    /// as a `DB`/`DW` list right after the `CALL`.
+    Call {
+        target: String,
+        cond: Option<Condition>,
+        args: Option<CallArgs>,
+    },
+    /// A conditional return (Requirement 10.1/10.3): `cond? RETN` branches
+    /// around a `RETN` (`SEP R5`) on the inverse condition. The unconditional
+    /// `RETN`/`RETURN` stays a pass-through mnemonic (asm1802 owns it); only
+    /// the conditional form is sugar.
+    Return { cond: Condition },
 }

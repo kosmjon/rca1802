@@ -13,11 +13,16 @@
 /// print identically to `asm1802` diagnostics.
 pub use asm1802::Diagnostic;
 
+mod alias;
 mod ast;
+mod blocks;
 mod classify;
 mod includes;
+mod labels;
 mod lower;
 mod parser;
+mod prelex;
+mod tokens;
 mod xtrack;
 
 pub use includes::rewrite_m18_includes;
@@ -37,34 +42,148 @@ pub fn transpile(source: &str) -> Result<String, Vec<Diagnostic>> {
     let mut output: Vec<EmittedLine> = Vec::new();
     let mut errors: Vec<Diagnostic> = Vec::new();
     let mut needs_scratch = false;
+    // Register aliases, per file (Decision D3: aliases do not cross INCLUDE).
+    let mut aliases = alias::AliasTable::new();
+    // The home `X` register declared by `HOMEX Rn` (Requirement 8.4), if any.
+    let mut home: Option<ast::RegRef> = None;
+    // Counter for generated branch-around labels (`MOL_C{n}`) emitted by
+    // guarded calls and conditional returns (Requirement 10), unique per file.
+    let mut next_label: usize = 0;
 
-    for (idx, raw_line) in source.lines().enumerate() {
-        let line = idx + 1;
+    // Rewrite character literals (`'c'` -> `#NN`) up front, once, so every
+    // later pass (block expansion, label resolution, classification) reasons
+    // only about `#NN` and the comment splitter never sees a `';'` literal
+    // (Decision D8). Infallible: a non-literal quote run is left for `asm1802`.
+    let raw_lines: Vec<&str> = source.lines().collect();
+    let prelexed: Vec<String> = raw_lines
+        .iter()
+        .map(|l| prelex::rewrite_char_literals(l))
+        .collect();
+    let prelexed_refs: Vec<&str> = prelexed.iter().map(String::as_str).collect();
+
+    // Expand control-flow constructs (blocks, loops, groups, switch) into flat
+    // MOL1802 lines (Requirement 11, stage K). This is the one pass that reads
+    // more than one line at a time; each emitted line keeps the source line it
+    // came from so later diagnostics still point at the `.m18` line.
+    let expanded = match blocks::expand(&prelexed_refs) {
+        Ok(lines) => lines,
+        Err((lineno, message)) => {
+            return Err(vec![Diagnostic {
+                file: String::new(),
+                line: lineno,
+                message,
+            }]);
+        }
+    };
+    let expanded_texts: Vec<&str> = expanded.iter().map(|l| l.text.as_str()).collect();
+
+    // Resolve label forms (local `.name`, anonymous `+`/`-`, spin `/.`) over
+    // the expanded lines (Requirement 6). This rewrites only the label column
+    // and branch targets and preserves line count, so each resolved line still
+    // lines up with its `expanded[i].src` source tag.
+    let resolved = match labels::resolve(&expanded_texts) {
+        Ok(lines) => lines,
+        Err((lineno, message)) => {
+            // `lineno` here is an index into the expanded lines; map it back to
+            // the originating source line for the diagnostic.
+            let src = expanded
+                .get(lineno.saturating_sub(1))
+                .map(|l| l.src)
+                .unwrap_or(lineno);
+            return Err(vec![Diagnostic {
+                file: String::new(),
+                line: src,
+                message,
+            }]);
+        }
+    };
+
+    for (idx, resolved_line) in resolved.iter().enumerate() {
+        let line = expanded[idx].src;
+        // `*n` repeat (Requirement 9.6): a trailing `*<count>` on a chain, an
+        // `@` call, or a bare single-token mnemonic repeats the whole statement
+        // `count` times. `LDI 2*5` is an expression, not a repeat, so the
+        // detector requires the base to be one of those forms.
+        let (base_line, repeat) = match split_repeat(resolved_line) {
+            Ok(r) => r,
+            Err(message) => {
+                errors.push(Diagnostic {
+                    file: String::new(),
+                    line,
+                    message,
+                });
+                continue;
+            }
+        };
+        // Character literals were already rewritten to `#NN` up front, so the
+        // line the classifier sees is final (Decision D8).
+        let raw_line = base_line;
         match classify::classify(raw_line) {
             Classification::PassThrough => {
-                output.push(EmittedLine::new(raw_line.to_string()));
+                // A pass-through line keeps its original text verbatim, so any
+                // character literal in a comment (or a line MOL1802 doesn't
+                // own) is untouched in the output.
+                for _ in 0..repeat {
+                    output.push(EmittedLine::new(raw_line.to_string()));
+                }
+            }
+            Classification::Alias { name, operand_text } => {
+                // An alias definition emits nothing; it just records the
+                // binding for later operand substitution (Requirement 2).
+                if let Err(message) = aliases.define(name, operand_text) {
+                    errors.push(Diagnostic {
+                        file: String::new(),
+                        line,
+                        message,
+                    });
+                }
+            }
+            Classification::Homex { reg_text } => {
+                // `HOMEX Rn` sets the home X register for the lines that follow
+                // (Requirement 8.4); it emits nothing. The operand may be an
+                // alias of a full register.
+                match parser::parse_home_register(reg_text, &aliases) {
+                    Ok(reg) => home = Some(reg),
+                    Err(message) => errors.push(Diagnostic {
+                        file: String::new(),
+                        line,
+                        message,
+                    }),
+                }
             }
             Classification::Statement {
                 label,
                 body,
                 comment,
-            } => match parser::parse_statement_line(label, body, comment) {
+            } => match parser::parse_statement_line_in(label, body, comment, &aliases) {
                 Ok(parsed) => {
                     if let Statement::Chain(ops) = &parsed.statement {
                         if let [a, b] = ops.as_slice() {
                             needs_scratch |= lower::is_register_arithmetic_chain(a, b);
                         }
                     }
-                    match lower_statement(&parsed.statement, &output) {
+                    match lower_statement(&parsed.statement, &output, home, &mut next_label) {
                         Ok(lines) => {
-                            let lines = attach_label_and_comments(
-                                lines,
-                                parsed.label.as_deref(),
-                                body,
-                                parsed.comment.as_deref(),
-                                mnemonic_col,
-                            );
-                            output.extend(lines);
+                            if repeat > 1 && parsed.label.is_some() {
+                                errors.push(Diagnostic {
+                                    file: String::new(),
+                                    line,
+                                    message: "a `*n` repeat cannot carry a label (it would \
+                                              define the label `n` times)"
+                                        .to_string(),
+                                });
+                            } else {
+                                let lines = attach_label_and_comments(
+                                    lines,
+                                    parsed.label.as_deref(),
+                                    body,
+                                    parsed.comment.as_deref(),
+                                    mnemonic_col,
+                                );
+                                for _ in 0..repeat {
+                                    output.extend(lines.clone());
+                                }
+                            }
                         }
                         Err(message) => errors.push(Diagnostic {
                             file: String::new(),
@@ -102,6 +221,51 @@ pub fn transpile(source: &str) -> Result<String, Vec<Diagnostic>> {
         text.push('\n');
     }
     Ok(text)
+}
+
+/// Detect a `*n` repeat (Requirement 9.6) on a line. Returns the base line
+/// (the statement with the `*n` removed) and the repeat count. A line with no
+/// repeat returns `(line, 1)`.
+///
+/// `*n` applies only to a chain, an `@` call, or a bare single-token mnemonic,
+/// so `LDI 2*5` (a two-token mnemonic+operand) stays an expression. `n` is a
+/// literal 1..=256.
+fn split_repeat(line: &str) -> Result<(&str, usize), String> {
+    // Split off a trailing comment so the `*n` is found at the real end.
+    let (before, _comment) = match line.split_once(';') {
+        Some((b, c)) => (b, Some(c)),
+        None => (line, None),
+    };
+    let trimmed = before.trim_end();
+    let Some(star) = trimmed.rfind('*') else {
+        return Ok((line, 1));
+    };
+    let count_text = &trimmed[star + 1..];
+    if count_text.is_empty() || !count_text.bytes().all(|b| b.is_ascii_digit()) {
+        return Ok((line, 1));
+    }
+    let base_body = trimmed[..star].trim();
+    // The base must be a chain, an `@` call, or a bare single-token mnemonic
+    // (no interior whitespace); otherwise the `*` is an expression operator.
+    let is_chain = base_body.contains(':');
+    let is_call = base_body.starts_with('@');
+    let is_bare_token = !base_body.is_empty()
+        && !base_body.bytes().any(|b| b == b' ' || b == b'\t')
+        && !base_body.bytes().any(|b| b == b',');
+    if !(is_chain || is_call || is_bare_token) {
+        return Ok((line, 1));
+    }
+    let count: usize = count_text
+        .parse()
+        .map_err(|_| format!("repeat count `{count_text}` is not a number"))?;
+    if !(1..=256).contains(&count) {
+        return Err(format!("repeat count {count} out of range (1-256)"));
+    }
+    // The base line is `line` up to the `*` (the repeat marker and count are
+    // dropped; a trailing comment is dropped from the repeated copies, which is
+    // fine -- the comment described the one written line).
+    let base_end = star;
+    Ok((line[..base_end].trim_end(), count))
 }
 
 /// The 1-based column generated mnemonics should start at, so they line
@@ -163,20 +327,44 @@ fn is_indent_ws(b: u8) -> bool {
 fn lower_statement(
     stmt: &Statement,
     output_so_far: &[EmittedLine],
+    home: Option<ast::RegRef>,
+    next_label: &mut usize,
 ) -> Result<Vec<EmittedLine>, String> {
     match stmt {
         Statement::Chain(ops) => match ops.as_slice() {
-            [a, b] => lower::lower_chain_statement(a, b, output_so_far),
+            [a, b] => lower::lower_chain_statement(a, b, output_so_far, home),
             ops if ops.len() > 2 => Ok(lower::lower_fanout_chain(ops)?
                 .into_iter()
                 .map(EmittedLine::new)
                 .collect()),
             _ => Err("a chain must have at least two operands".to_string()),
         },
-        Statement::Branch { cond, len, target } => Ok(lower::lower_branch(*cond, *len, target)
+        Statement::Accumulator {
+            first,
+            steps,
+            dests,
+        } => Ok(lower::lower_accumulator(first, steps, dests)?
             .into_iter()
             .map(EmittedLine::new)
             .collect()),
+        Statement::Skip(skip) => Ok(lower::lower_skip(skip)
+            .into_iter()
+            .map(EmittedLine::new)
+            .collect()),
+        Statement::RegAdjust {
+            reg,
+            amount,
+            is_add,
+        } => Ok(lower::lower_reg_adjust(*reg, amount.as_deref(), *is_add)?
+            .into_iter()
+            .map(EmittedLine::new)
+            .collect()),
+        Statement::Branch { cond, len, target } => {
+            Ok(lower::lower_branch(cond.as_ref(), *len, target)?
+                .into_iter()
+                .map(EmittedLine::new)
+                .collect())
+        }
         Statement::Stack {
             elements,
             direction,
@@ -184,6 +372,10 @@ fn lower_statement(
             .into_iter()
             .map(EmittedLine::new)
             .collect()),
+        Statement::Call { target, cond, args } => {
+            lower::lower_call(target, cond.as_ref(), args.as_ref(), next_label)
+        }
+        Statement::Return { cond } => lower::lower_return(cond, next_label),
     }
 }
 
@@ -212,7 +404,11 @@ fn attach_label_and_comments(
     // 4-space indent regardless of the file's own convention.
     let indent = " ".repeat(mnemonic_col - 1);
     for line in &mut lines {
-        line.text = format!("{indent}{}", line.text);
+        // A column-1 line (a generated label such as `MOL_C0:`) keeps its
+        // leading position; `asm1802` reads an indented `name:` as a mnemonic.
+        if !line.column1 {
+            line.text = format!("{indent}{}", line.text);
+        }
     }
     if lines.len() > 1 {
         let first = &mut lines[0];

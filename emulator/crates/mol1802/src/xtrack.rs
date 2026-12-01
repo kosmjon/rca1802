@@ -21,11 +21,27 @@ use crate::parser::parse_register_operand;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct EmittedLine {
     pub text: String,
+    /// `true` when `text` is already a column-1 construct (a generated label
+    /// line such as `MOL_C0:`) that must not be indented into the mnemonic
+    /// column -- `asm1802` reads an indented `name:` as a mnemonic, not a
+    /// label. The normal indenting in `attach_label_and_comments` skips these.
+    pub column1: bool,
 }
 
 impl EmittedLine {
     pub fn new(text: impl Into<String>) -> Self {
-        EmittedLine { text: text.into() }
+        EmittedLine {
+            text: text.into(),
+            column1: false,
+        }
+    }
+
+    /// A line whose text already belongs in column 1 (a generated label).
+    pub fn column1(text: impl Into<String>) -> Self {
+        EmittedLine {
+            text: text.into(),
+            column1: true,
+        }
     }
 }
 

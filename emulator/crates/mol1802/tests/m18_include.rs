@@ -80,6 +80,36 @@ fn missing_m18_include_fails_and_writes_no_parent_output() {
 }
 
 #[test]
+fn aliases_do_not_cross_into_an_included_file() {
+    // Decision D3: aliases are per-file. A parent alias is not in scope in the
+    // child it INCLUDEs, so the child using that name treats it as an opaque
+    // immediate (an `Imm`), not the parent's register.
+    let dir = scratch_dir("aliasscope");
+    std::fs::write(
+        dir.join("top.m18"),
+        "PTR == R3\n    PTR.0 : D\n    INCLUDE \"child.m18\"\n",
+    )
+    .unwrap();
+    // The child uses `PTR` with no definition of its own: it must NOT resolve
+    // to R3. `PTR : D` with PTR unknown is a full-register-shaped... no: PTR is
+    // not register-shaped, so it is an `Imm`, and `Imm : D` is a plain load of
+    // that symbol's low byte — the point is only that it is not `GLO R3`.
+    std::fs::write(dir.join("child.m18"), "    PTR : D\n").unwrap();
+
+    let o = run(&[&dir.join("top.m18")]);
+    assert!(o.status.success(), "{}", stderr(&o));
+
+    let top = std::fs::read_to_string(dir.join("top.asm")).unwrap();
+    assert!(top.contains("GLO R3"), "parent alias should resolve: {top}");
+
+    let child = std::fs::read_to_string(dir.join("child.asm")).unwrap();
+    assert!(
+        !child.contains("GLO R3"),
+        "the parent's PTR alias must not leak into the child: {child}"
+    );
+}
+
+#[test]
 fn include_cycle_is_reported() {
     let dir = scratch_dir("cycle");
     std::fs::write(dir.join("a.m18"), "    INCLUDE \"b.m18\"\n").unwrap();

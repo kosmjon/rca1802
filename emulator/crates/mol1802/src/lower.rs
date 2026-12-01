@@ -8,7 +8,8 @@
 //! touch `X` at all.
 
 use crate::ast::{
-    Adjust, BranchLength, Condition, Half, Operand, RegRef, StackDirection, StackElement,
+    Adjust, AluOp, AluStep, BranchLength, BranchTest, CallArgs, Condition, Half, Operand, RegRef,
+    Skip, StackDirection, StackElement,
 };
 use crate::xtrack::{preceding_sex, x_still_at, EmittedLine};
 
@@ -33,9 +34,10 @@ pub(crate) fn lower_chain_statement(
     a: &Operand,
     b: &Operand,
     output_so_far: &[EmittedLine],
+    home: Option<RegRef>,
 ) -> Result<Vec<EmittedLine>, String> {
     if matches!(a, Operand::Port(_)) || matches!(b, Operand::Port(_)) {
-        return lower_port_chain(a, b, output_so_far);
+        return lower_port_chain(a, b, output_so_far, home);
     }
     if let Some((left, is_add)) = register_arithmetic_chain(a, b) {
         return Ok(lower_register_arithmetic(&left, is_add, b, output_so_far));
@@ -86,31 +88,111 @@ fn lower_port_chain(
     a: &Operand,
     b: &Operand,
     output_so_far: &[EmittedLine],
+    home: Option<RegRef>,
 ) -> Result<Vec<EmittedLine>, String> {
     let (is_inp, port, other) = match (a, b) {
         (Operand::Port(n), other) => (true, n, other),
         (other, Operand::Port(n)) => (false, n, other),
         _ => unreachable!("lower_port_chain requires a PORT(n) operand on one side"),
     };
-    if !matches!(other, Operand::D) {
-        return Err(format!(
-            "`PORT({port})` only pairs with `D`; move the value into `D` first \
-             (e.g. `{other:?} : D` then `D : PORT({port})`)"
-        ));
-    }
-    if preceding_sex(output_so_far).is_none() {
-        return Err(format!(
-            "`PORT({port})` needs an explicit `SEX Rn` on the line immediately \
-             before it (INP/OUT always address memory through whatever X \
-             currently designates)"
-        ));
-    }
-    let text = if is_inp {
+    let io = if is_inp {
         format!("INP {port}")
     } else {
         format!("OUT {port}")
     };
-    Ok(vec![EmittedLine::new(text)])
+
+    match other {
+        // v1 form: `PORT(n):D` / `D:PORT(n)` -- the developer owns `X` with an
+        // explicit `SEX Rn` on the preceding line (Requirement 4.4).
+        Operand::D => {
+            if preceding_sex(output_so_far).is_none() {
+                return Err(format!(
+                    "`PORT({port})` with `D` needs an explicit `SEX Rn` on the \
+                     line immediately before it (INP/OUT address memory through \
+                     whatever X currently designates); or pair `PORT({port})` \
+                     with a pointer register `(Rn)` to let MOL1802 manage SEX"
+                ));
+            }
+            Ok(vec![EmittedLine::new(io)])
+        }
+        // Enhancement: `PORT(n):(Rn...)` / `(Rn...):PORT(n)` -- MOL1802 owns the
+        // `SEX` (Requirement 8). A plain `(Rn)` (no adjust) on an OUT preserves
+        // the pointer: OUT auto-increments R(X), so emit a `DEC Rn` after.
+        Operand::Mem(reg, adjust) => {
+            lower_port_mem(is_inp, &io, *reg, *adjust, output_so_far, home)
+        }
+        _ => Err(format!(
+            "`PORT({port})` pairs with `D` or a pointer register `(Rn)`, not \
+             `{}`",
+            operand_name(other)
+        )),
+    }
+}
+
+/// `PORT(n)` paired with a memory operand `(Rn...)` (Requirement 8). Emits a
+/// `SEX Rn` (managed by MOL1802, respecting `HOMEX` and the one-line lookback),
+/// the `INP`/`OUT`, the post-adjust, and a restoring `SEX home` when the home X
+/// differs from the pointer register.
+fn lower_port_mem(
+    is_inp: bool,
+    io: &str,
+    reg: RegRef,
+    adjust: Adjust,
+    output_so_far: &[EmittedLine],
+    home: Option<RegRef>,
+) -> Result<Vec<EmittedLine>, String> {
+    // A pre/post decrement or a pre-increment has no clean "port through this
+    // pointer" meaning; only a plain `(Rn)` or a post-increment do.
+    if !matches!(adjust, Adjust::None | Adjust::PostInc) {
+        return Err(format!(
+            "a port through `({}{})` isn't defined; use `({})` (pointer \
+             preserved) or `({}++)` (pointer advanced)",
+            adjust_prefix(adjust),
+            reg.asm_name(),
+            reg.asm_name(),
+            reg.asm_name()
+        ));
+    }
+
+    let mut lines: Vec<String> = Vec::new();
+
+    // Lead `SEX Rn`: not needed if the home X is already `Rn`, nor if the
+    // immediately preceding emitted line already is that `SEX` (the one-line
+    // lookback, so a run of port statements through the same pointer emits one
+    // SEX).
+    let need_lead_sex = home != Some(reg) && preceding_sex(output_so_far) != Some(reg);
+    if need_lead_sex {
+        lines.push(format!("SEX {}", reg.asm_name()));
+    }
+
+    lines.push(io.to_string());
+
+    // `OUT` auto-increments R(X); a plain `(Rn)` (no `++`) means "keep the
+    // pointer", so undo the increment with a `DEC`. `INP` does not
+    // auto-increment, so a plain `(Rn)` needs nothing and `(Rn++)` adds an INC.
+    match (is_inp, adjust) {
+        (false, Adjust::None) => lines.push(format!("DEC {}", reg.asm_name())),
+        (true, Adjust::PostInc) => lines.push(format!("INC {}", reg.asm_name())),
+        _ => {}
+    }
+
+    // Restore the home X if we moved it.
+    if let Some(h) = home {
+        if h != reg {
+            lines.push(format!("SEX {}", h.asm_name()));
+        }
+    }
+
+    Ok(lines.into_iter().map(EmittedLine::new).collect())
+}
+
+/// The textual prefix of a pre-adjust memory operand, for error messages.
+fn adjust_prefix(adjust: Adjust) -> &'static str {
+    match adjust {
+        Adjust::PreInc => "++",
+        Adjust::PreDec => "--",
+        _ => "",
+    }
 }
 
 /// Lowers one register-transfer chain `a : b` to the `asm1802` instruction
@@ -175,6 +257,16 @@ pub(crate) fn lower_chain(a: &Operand, b: &Operand) -> Result<Vec<String>, Strin
             ])
         }
 
+        // Register shorthand `Rn:P` -> `SEP Rn`, `Rn:X` -> `SEX Rn`
+        // (Requirement 9.7). The right side is the single letter `P` or `X`,
+        // which otherwise parses as an opaque `Imm`.
+        (Reg(r), Imm(x)) if x.eq_ignore_ascii_case("P") => {
+            Ok(vec![format!("SEP {}", r.asm_name())])
+        }
+        (Reg(r), Imm(x)) if x.eq_ignore_ascii_case("X") => {
+            Ok(vec![format!("SEX {}", r.asm_name())])
+        }
+
         // Full register -> full register.
         (Reg(m), Reg(n)) => Ok(vec![
             format!("GHI {}", m.asm_name()),
@@ -204,6 +296,30 @@ pub(crate) fn lower_chain(a: &Operand, b: &Operand) -> Result<Vec<String>, Strin
             lines.extend(d_to_mem(*r, *adjust));
             Ok(lines)
         }
+
+        // 16-bit move `(Rn++) -> Rm` (Requirement 9.1): two `LDA`s, high byte
+        // first, matching the SCRT address-unpack idiom.
+        (Mem(r, Adjust::PostInc), Reg(m)) => Ok(vec![
+            format!("LDA {}", r.asm_name()),
+            format!("PHI {}", m.asm_name()),
+            format!("LDA {}", r.asm_name()),
+            format!("PLO {}", m.asm_name()),
+        ]),
+        // 16-bit move `Rm -> (Rn++)`: the mirror store (high byte first).
+        (Reg(m), Mem(r, Adjust::PostInc)) => Ok(vec![
+            format!("GHI {}", m.asm_name()),
+            format!("STR {}", r.asm_name()),
+            format!("INC {}", r.asm_name()),
+            format!("GLO {}", m.asm_name()),
+            format!("STR {}", r.asm_name()),
+            format!("INC {}", r.asm_name()),
+        ]),
+        // Memory-to-memory byte move `(Rn++) -> (Rm++)` (Requirement 9.2).
+        (Mem(r, Adjust::PostInc), Mem(s, Adjust::PostInc)) => Ok(vec![
+            format!("LDA {}", r.asm_name()),
+            format!("STR {}", s.asm_name()),
+            format!("INC {}", s.asm_name()),
+        ]),
 
         // Writable single-bit destinations (Requirement 2.2/2.7/2.8):
         // only `1`/`0` make sense as the source.
@@ -274,6 +390,75 @@ pub(crate) fn lower_fanout_chain(operands: &[Operand]) -> Result<Vec<String>, St
         lines.extend(d_to_operand(dest)?);
     }
     Ok(lines)
+}
+
+/// Lowers an accumulator expression (Requirement 3): load the first term into
+/// `D`, apply each ALU step as one 1802 instruction, then store `D` to the
+/// destination. Reuses the fan-out chain's `operand_to_d` / `d_to_operand`
+/// (byte-sized D load/store) for the ends.
+pub(crate) fn lower_accumulator(
+    first: &Operand,
+    steps: &[AluStep],
+    dests: &[Operand],
+) -> Result<Vec<String>, String> {
+    let mut lines = operand_to_d(first)?;
+    for step in steps {
+        lines.extend(lower_alu_step(step));
+    }
+    // The computed `D` fans out to each destination; every store preserves `D`,
+    // so one computation feeds them all (Requirement 4).
+    for dest in dests {
+        lines.extend(d_to_operand(dest)?);
+    }
+    Ok(lines)
+}
+
+/// One ALU step -> its 1802 instruction(s). Only the shift steps expand to more
+/// than one instruction (`D<<n` is `n` repeated `SHL`).
+fn lower_alu_step(step: &AluStep) -> Vec<String> {
+    match step {
+        AluStep::Imm(op, imm) => vec![format!("{} {imm}", imm_mnemonic(*op))],
+        AluStep::Mem(op) => vec![mem_mnemonic(*op).to_string()],
+        AluStep::Not => vec!["XRI #FF".to_string()],
+        AluStep::Neg => vec!["SDI #00".to_string()],
+        AluStep::Shift { left, count } => {
+            let m = if *left { "SHL" } else { "SHR" };
+            std::iter::repeat_n(m.to_string(), *count as usize).collect()
+        }
+        AluStep::ShiftDf { left } => {
+            vec![if *left { "SHLC" } else { "SHRC" }.to_string()]
+        }
+    }
+}
+
+/// The immediate-operand ALU mnemonic for an op (`ADI`/`SMI`/...).
+fn imm_mnemonic(op: AluOp) -> &'static str {
+    match op {
+        AluOp::Add => "ADI",
+        AluOp::Sub => "SMI",
+        AluOp::RevSub => "SDI",
+        AluOp::And => "ANI",
+        AluOp::Or => "ORI",
+        AluOp::Xor => "XRI",
+        AluOp::AddCarry => "ADCI",
+        AluOp::SubCarry => "SMBI",
+        AluOp::RevSubCarry => "SDBI",
+    }
+}
+
+/// The memory-operand (`M(R(X))`) ALU mnemonic for an op (`ADD`/`SM`/...).
+fn mem_mnemonic(op: AluOp) -> &'static str {
+    match op {
+        AluOp::Add => "ADD",
+        AluOp::Sub => "SM",
+        AluOp::RevSub => "SD",
+        AluOp::And => "AND",
+        AluOp::Or => "OR",
+        AluOp::Xor => "XOR",
+        AluOp::AddCarry => "ADC",
+        AluOp::SubCarry => "SMB",
+        AluOp::RevSubCarry => "SDB",
+    }
 }
 
 /// Computes `source` into `D`: the left half of a fan-out chain.
@@ -493,32 +678,249 @@ pub(crate) fn scratch_byte_declaration() -> String {
     format!("{SCRATCH_LABEL}: DB 0")
 }
 
+/// Register shorthand (Requirement 9.7): `Rn++`/`Rn--` -> `INC`/`DEC`;
+/// `Rn+=k`/`Rn-=k` -> the same constant arithmetic as `Rn+k:Rn`.
+pub(crate) fn lower_reg_adjust(
+    reg: RegRef,
+    amount: Option<&str>,
+    is_add: bool,
+) -> Result<Vec<String>, String> {
+    match amount {
+        None => Ok(vec![format!(
+            "{} {}",
+            if is_add { "INC" } else { "DEC" },
+            reg.asm_name()
+        )]),
+        Some(k) => {
+            // Reuse the `Rn + k : Rn` path exactly, so `+=`/`-=` and the
+            // `Rn+k:Rn` chain stay identical.
+            let sign = if is_add { '+' } else { '-' };
+            let text = format!("{}{sign}{k}", reg.asm_name());
+            lower_chain(&Operand::Imm(text), &Operand::Reg(reg))
+        }
+    }
+}
+
+/// A skip (Requirement 7): `>` -> `SKP`, `>>` -> `LSKP`, a conditional long
+/// skip -> its mnemonic.
+pub(crate) fn lower_skip(skip: &Skip) -> Vec<String> {
+    let m = match skip {
+        Skip::Short => "SKP",
+        Skip::Long => "LSKP",
+        Skip::Conditional(m) => m,
+    };
+    vec![m.to_string()]
+}
+
 /// A conditional (`Some`) or bare (`None`) branch (Requirement 5.1/5.2).
 /// Branches never touch `X`, so there's no `xtrack` lookback here.
 pub(crate) fn lower_branch(
-    cond: Option<Condition>,
+    cond: Option<&Condition>,
+    len: BranchLength,
+    target: &str,
+) -> Result<Vec<String>, String> {
+    let Some(cond) = cond else {
+        // Bare branch.
+        return Ok(vec![format!("{} {target}", branch_insn(None, len))]);
+    };
+    // A counted loop decrements the register and branches while nonzero
+    // (Requirement 9.3/9.4); the 16-bit form needs two branches, so it does not
+    // fit the generic (setup, single-branch) model.
+    if let Condition::CountedLoop { reg, half } = cond {
+        return Ok(lower_counted_loop(*reg, *half, len, target));
+    }
+    let (setup, test) = condition_parts(cond)?;
+    let mut lines = setup;
+    lines.extend(branch_to(test, len, target));
+    Ok(lines)
+}
+
+/// Emit a conditional branch on `test` to `target` at length `len`, handling
+/// the one case the hardware can't branch long on directly: a flag-line test
+/// (`EFk`) has no `LBk`/`LBNk` opcode, so a long flag-line branch is
+/// synthesized as an inverted short branch over an `LBR` (Decision D9):
+///
+/// ```text
+/// B(!k) $+5     ; 2 bytes: skip the LBR when the branch is NOT taken
+/// LBR  target   ; 3 bytes
+/// ```
+///
+/// `$+5` is the address past the `LBR` (2-byte short branch + 3-byte `LBR`).
+/// Every other test has a real long-branch opcode, so it emits one line.
+fn branch_to(test: BranchTest, len: BranchLength, target: &str) -> Vec<String> {
+    if matches!(len, BranchLength::Long) {
+        if let BranchTest::Ef(k, sense) = test {
+            // Invert the sense: take the short branch over the `LBR` when the
+            // flag is in the state that should NOT branch.
+            let inverted = BranchTest::Ef(k, !sense);
+            return vec![
+                format!("{} $+5", branch_insn(Some(inverted), BranchLength::Short)),
+                format!("LBR {target}"),
+            ];
+        }
+    }
+    vec![format!("{} {target}", branch_insn(Some(test), len))]
+}
+
+/// The prefix for a generated call branch-around label (`MOL_C{n}`), one of
+/// the same family as the anonymous (`MOL_P`/`MOL_M`) and spin (`MOL_S`)
+/// labels. All are valid `asm1802` identifiers.
+const CALL_LABEL_PREFIX: &str = "MOL_C";
+
+/// A call (Requirement 10.1/10.2): `@L` -> `CALL L`; inline arguments follow as
+/// a `DB`/`DW` list. A guard `cond` branches *around* the call (and its data)
+/// on the inverse condition to a generated label, since SCRT `CALL` is
+/// unconditional (`SEP R4`). `next_label` hands out the unique label suffix.
+pub(crate) fn lower_call(
+    target: &str,
+    cond: Option<&Condition>,
+    args: Option<&CallArgs>,
+    next_label: &mut usize,
+) -> Result<Vec<EmittedLine>, String> {
+    // The call itself plus any inline argument list.
+    let mut body = vec![format!("CALL {target}")];
+    if let Some(args) = args {
+        body.push(format!("{} {}", args.directive, args.list));
+    }
+    let Some(cond) = cond else {
+        return Ok(body.into_iter().map(EmittedLine::new).collect());
+    };
+    // A guarded call: branch around `body` on the inverse of `cond`, landing on
+    // a generated end label (which must sit in column 1).
+    let end = next_generated_label(next_label);
+    let mut lines: Vec<EmittedLine> = inverse_branch_over(cond, &end)?
+        .into_iter()
+        .map(EmittedLine::new)
+        .collect();
+    lines.extend(body.into_iter().map(EmittedLine::new));
+    lines.push(EmittedLine::column1(format!("{end}:")));
+    Ok(lines)
+}
+
+/// A conditional return (Requirement 10.3): `cond? RETN` branches around a
+/// `RETN` (`SEP R5`) on the inverse condition, the same branch-around shape as
+/// a guarded call.
+pub(crate) fn lower_return(
+    cond: &Condition,
+    next_label: &mut usize,
+) -> Result<Vec<EmittedLine>, String> {
+    let end = next_generated_label(next_label);
+    let mut lines: Vec<EmittedLine> = inverse_branch_over(cond, &end)?
+        .into_iter()
+        .map(EmittedLine::new)
+        .collect();
+    lines.push(EmittedLine::new("RETN"));
+    lines.push(EmittedLine::column1(format!("{end}:")));
+    Ok(lines)
+}
+
+/// The setup for `cond`, then a branch to `skip_to` on the *inverse* of the
+/// condition's test (so control falls through to the guarded body only when
+/// the condition holds). Shared by guarded calls and conditional returns.
+///
+/// The branch-around is always short: it jumps over a `CALL`/`RETN` (plus any
+/// inline data), which the developer is trusted to keep within short-branch
+/// reach, matching the block guard's short default.
+fn inverse_branch_over(cond: &Condition, skip_to: &str) -> Result<Vec<String>, String> {
+    if matches!(cond, Condition::CountedLoop { .. }) {
+        // A counted loop is not a guard condition for a call/return; it only
+        // makes sense as a loop-back branch.
+        return Err("a counted-loop condition cannot guard a call or return".to_string());
+    }
+    let (setup, test) = condition_parts(cond)?;
+    let mut lines = setup;
+    lines.extend(branch_to(invert_test(test), BranchLength::Short, skip_to));
+    Ok(lines)
+}
+
+/// The exact logical inverse of a branch test (`BZ`<->`BNZ`, `B1`<->`BN1`, ...),
+/// used to branch *around* a guarded body.
+fn invert_test(test: BranchTest) -> BranchTest {
+    match test {
+        BranchTest::Ef(k, sense) => BranchTest::Ef(k, !sense),
+        BranchTest::Zero(sense) => BranchTest::Zero(!sense),
+        BranchTest::Df(sense) => BranchTest::Df(!sense),
+        BranchTest::Q(sense) => BranchTest::Q(!sense),
+    }
+}
+
+/// Allocate the next generated branch-around label (`MOL_C0`, `MOL_C1`, ...)
+/// and advance the counter.
+fn next_generated_label(next_label: &mut usize) -> String {
+    let name = format!("{CALL_LABEL_PREFIX}{}", *next_label);
+    *next_label += 1;
+    name
+}
+
+/// A counted-loop test (Requirement 9.3/9.4). The 16-bit form decrements the
+/// whole register and branches if either byte is nonzero; the half form does a
+/// true 8-bit decrement that leaves the other half alone.
+fn lower_counted_loop(
+    reg: RegRef,
+    half: Option<Half>,
     len: BranchLength,
     target: &str,
 ) -> Vec<String> {
-    vec![format!("{} {target}", branch_mnemonic(cond, len))]
+    let name = reg.asm_name();
+    let bnz = branch_insn(Some(BranchTest::Zero(false)), len);
+    match half {
+        None => vec![
+            format!("DEC {name}"),
+            format!("GLO {name}"),
+            format!("{bnz} {target}"),
+            format!("GHI {name}"),
+            format!("{bnz} {target}"),
+        ],
+        Some(h) => {
+            let (get, put) = half_mnemonics(h);
+            vec![
+                format!("{get} {name}"),
+                "SMI 1".to_string(),
+                format!("{put} {name}"),
+                format!("{bnz} {target}"),
+            ]
+        }
+    }
 }
 
-fn branch_mnemonic(cond: Option<Condition>, len: BranchLength) -> String {
+/// The setup instructions a condition emits before its branch, and the branch
+/// test itself (Requirement 5).
+fn condition_parts(cond: &Condition) -> Result<(Vec<String>, BranchTest), String> {
+    match cond {
+        Condition::Direct(test) => Ok((Vec::new(), *test)),
+        Condition::CompareImm { setup, imm, test } => Ok((vec![format!("{setup} {imm}")], *test)),
+        Condition::OperandZero { operand, nonzero } => {
+            let setup = operand_to_d(operand)?;
+            // `=0?` (nonzero == false) branches when D is zero -> `BZ`
+            // (`Zero(true)`); `<>0?` branches when nonzero -> `BNZ`.
+            Ok((setup, BranchTest::Zero(!nonzero)))
+        }
+        // The counted loop needs two branches (16-bit) and is handled directly
+        // in `lower_branch` before this function is reached.
+        Condition::CountedLoop { .. } => {
+            unreachable!("CountedLoop is lowered in lower_branch, not condition_parts")
+        }
+    }
+}
+
+/// The branch instruction for a test (or `R` for a bare branch), at the given
+/// length.
+fn branch_insn(test: Option<BranchTest>, len: BranchLength) -> String {
     let prefix = if matches!(len, BranchLength::Long) {
         "LB"
     } else {
         "B"
     };
-    match cond {
+    match test {
         None => format!("{prefix}R"),
-        Some(Condition::EfEq(k, true)) => format!("{prefix}{k}"),
-        Some(Condition::EfEq(k, false)) => format!("{prefix}N{k}"),
-        Some(Condition::DZero(true)) => format!("{prefix}Z"),
-        Some(Condition::DZero(false)) => format!("{prefix}NZ"),
-        Some(Condition::DfEq(true)) => format!("{prefix}DF"),
-        Some(Condition::DfEq(false)) => format!("{prefix}NF"),
-        Some(Condition::QEq(true)) => format!("{prefix}Q"),
-        Some(Condition::QEq(false)) => format!("{prefix}NQ"),
+        Some(BranchTest::Ef(k, true)) => format!("{prefix}{k}"),
+        Some(BranchTest::Ef(k, false)) => format!("{prefix}N{k}"),
+        Some(BranchTest::Zero(true)) => format!("{prefix}Z"),
+        Some(BranchTest::Zero(false)) => format!("{prefix}NZ"),
+        Some(BranchTest::Df(true)) => format!("{prefix}DF"),
+        Some(BranchTest::Df(false)) => format!("{prefix}NF"),
+        Some(BranchTest::Q(true)) => format!("{prefix}Q"),
+        Some(BranchTest::Q(false)) => format!("{prefix}NQ"),
     }
 }
 
@@ -1136,7 +1538,8 @@ mod tests {
             lower_chain_statement(
                 &imm("R3.0 + R4.0"),
                 &Operand::RegHalf(reg(4), Half::Low),
-                &history
+                &history,
+                None
             ),
             Ok(vec![
                 EmittedLine::new("GLO R3"),
@@ -1155,7 +1558,8 @@ mod tests {
             lower_chain_statement(
                 &imm("R3.0 - R4.0"),
                 &Operand::RegHalf(reg(4), Half::Low),
-                &history
+                &history,
+                None
             ),
             Ok(vec![
                 EmittedLine::new("GLO R4"),
@@ -1171,7 +1575,7 @@ mod tests {
     fn full_16bit_register_add_propagates_carry() {
         let history = [EmittedLine::new("SEX R6")];
         assert_eq!(
-            lower_chain_statement(&imm("R3 + R4"), &Operand::Reg(reg(4)), &history),
+            lower_chain_statement(&imm("R3 + R4"), &Operand::Reg(reg(4)), &history, None),
             Ok(vec![
                 EmittedLine::new("GLO R3"),
                 EmittedLine::new("STR R6"),
@@ -1191,7 +1595,7 @@ mod tests {
     fn full_16bit_register_subtract_propagates_borrow() {
         let history = [EmittedLine::new("SEX R6")];
         assert_eq!(
-            lower_chain_statement(&imm("R3 - R4"), &Operand::Reg(reg(4)), &history),
+            lower_chain_statement(&imm("R3 - R4"), &Operand::Reg(reg(4)), &history, None),
             Ok(vec![
                 EmittedLine::new("GLO R4"),
                 EmittedLine::new("STR R6"),
@@ -1210,7 +1614,7 @@ mod tests {
     #[test]
     fn register_arithmetic_inserts_sex_r6_when_needed() {
         assert_eq!(
-            lower_chain_statement(&imm("R3 + R4"), &Operand::Reg(reg(4)), &[]),
+            lower_chain_statement(&imm("R3 + R4"), &Operand::Reg(reg(4)), &[], None),
             Ok(vec![
                 EmittedLine::new("SEX R6"),
                 EmittedLine::new("GLO R3"),
@@ -1275,7 +1679,7 @@ mod tests {
     fn inp_with_a_preceding_sex() {
         let history = [EmittedLine::new("SEX R3")];
         assert_eq!(
-            lower_chain_statement(&port("4"), &Operand::D, &history),
+            lower_chain_statement(&port("4"), &Operand::D, &history, None),
             Ok(vec![EmittedLine::new("INP 4")])
         );
     }
@@ -1284,71 +1688,111 @@ mod tests {
     fn out_with_a_preceding_sex() {
         let history = [EmittedLine::new("SEX R3")];
         assert_eq!(
-            lower_chain_statement(&Operand::D, &port("4"), &history),
+            lower_chain_statement(&Operand::D, &port("4"), &history, None),
             Ok(vec![EmittedLine::new("OUT 4")])
         );
     }
 
     #[test]
     fn inp_out_without_a_preceding_sex_is_an_error() {
-        assert!(lower_chain_statement(&port("4"), &Operand::D, &[]).is_err());
+        assert!(lower_chain_statement(&port("4"), &Operand::D, &[], None).is_err());
         let history = [EmittedLine::new("LDI 5")];
-        assert!(lower_chain_statement(&port("4"), &Operand::D, &history).is_err());
+        assert!(lower_chain_statement(&port("4"), &Operand::D, &history, None).is_err());
     }
 
     #[test]
     fn inp_out_without_a_preceding_sex_two_lines_back_is_still_an_error() {
         let history = [EmittedLine::new("SEX R3"), EmittedLine::new("LDI 5")];
-        assert!(lower_chain_statement(&port("4"), &Operand::D, &history).is_err());
+        assert!(lower_chain_statement(&port("4"), &Operand::D, &history, None).is_err());
     }
 
     #[test]
     fn port_paired_with_anything_but_d_is_an_error() {
         let history = [EmittedLine::new("SEX R3")];
-        assert!(lower_chain_statement(&port("4"), &Operand::Reg(reg(3)), &history).is_err());
-        assert!(
-            lower_chain_statement(&Operand::RegHalf(reg(3), Half::Low), &port("4"), &history)
-                .is_err()
-        );
+        assert!(lower_chain_statement(&port("4"), &Operand::Reg(reg(3)), &history, None).is_err());
+        assert!(lower_chain_statement(
+            &Operand::RegHalf(reg(3), Half::Low),
+            &port("4"),
+            &history,
+            None
+        )
+        .is_err());
     }
 
     #[test]
     fn non_port_chains_route_through_the_requirement_3_table() {
         assert_eq!(
-            lower_chain_statement(&Operand::D, &Operand::RegHalf(reg(3), Half::Low), &[]),
+            lower_chain_statement(&Operand::D, &Operand::RegHalf(reg(3), Half::Low), &[], None),
             Ok(vec![EmittedLine::new("PLO R3")])
         );
     }
 
     #[test]
     fn branch_table_covers_every_condition_both_lengths() {
+        use BranchTest::*;
+        // Non-flag-line tests have a real long-branch opcode, so each is a
+        // single line in both forms.
         let cases: &[(Option<Condition>, &str, &str)] = &[
             (None, "BR", "LBR"),
-            (Some(Condition::EfEq(1, false)), "BN1", "LBN1"),
-            (Some(Condition::EfEq(1, true)), "B1", "LB1"),
-            (Some(Condition::EfEq(2, false)), "BN2", "LBN2"),
-            (Some(Condition::EfEq(2, true)), "B2", "LB2"),
-            (Some(Condition::EfEq(3, false)), "BN3", "LBN3"),
-            (Some(Condition::EfEq(3, true)), "B3", "LB3"),
-            (Some(Condition::EfEq(4, false)), "BN4", "LBN4"),
-            (Some(Condition::EfEq(4, true)), "B4", "LB4"),
-            (Some(Condition::DZero(true)), "BZ", "LBZ"),
-            (Some(Condition::DZero(false)), "BNZ", "LBNZ"),
-            (Some(Condition::DfEq(false)), "BNF", "LBNF"),
-            (Some(Condition::DfEq(true)), "BDF", "LBDF"),
-            (Some(Condition::QEq(false)), "BNQ", "LBNQ"),
-            (Some(Condition::QEq(true)), "BQ", "LBQ"),
+            (Some(Condition::Direct(Zero(true))), "BZ", "LBZ"),
+            (Some(Condition::Direct(Zero(false))), "BNZ", "LBNZ"),
+            (Some(Condition::Direct(Df(false))), "BNF", "LBNF"),
+            (Some(Condition::Direct(Df(true))), "BDF", "LBDF"),
+            (Some(Condition::Direct(Q(false))), "BNQ", "LBNQ"),
+            (Some(Condition::Direct(Q(true))), "BQ", "LBQ"),
         ];
         for (cond, short, long) in cases {
             assert_eq!(
-                lower_branch(*cond, BranchLength::Short, "LOOP"),
+                lower_branch(cond.as_ref(), BranchLength::Short, "LOOP").unwrap(),
                 vec![format!("{short} LOOP")],
                 "short form of {cond:?}"
             );
             assert_eq!(
-                lower_branch(*cond, BranchLength::Long, "LOOP"),
+                lower_branch(cond.as_ref(), BranchLength::Long, "LOOP").unwrap(),
                 vec![format!("{long} LOOP")],
                 "long form of {cond:?}"
+            );
+        }
+        // Flag lines (`EFk`) have no `LBk`/`LBNk` opcode: the long form is
+        // synthesized as an inverted short branch over an `LBR` (Decision D9).
+        for k in 1..=4u8 {
+            // `EFk=1?` short -> `Bk`; long -> inverted `BNk $+5 / LBR`.
+            assert_eq!(
+                lower_branch(
+                    Some(&Condition::Direct(Ef(k, true))),
+                    BranchLength::Short,
+                    "LOOP"
+                )
+                .unwrap(),
+                vec![format!("B{k} LOOP")]
+            );
+            assert_eq!(
+                lower_branch(
+                    Some(&Condition::Direct(Ef(k, true))),
+                    BranchLength::Long,
+                    "LOOP"
+                )
+                .unwrap(),
+                vec![format!("BN{k} $+5"), "LBR LOOP".to_string()]
+            );
+            // `EFk=0?` short -> `BNk`; long -> inverted `Bk $+5 / LBR`.
+            assert_eq!(
+                lower_branch(
+                    Some(&Condition::Direct(Ef(k, false))),
+                    BranchLength::Short,
+                    "LOOP"
+                )
+                .unwrap(),
+                vec![format!("BN{k} LOOP")]
+            );
+            assert_eq!(
+                lower_branch(
+                    Some(&Condition::Direct(Ef(k, false))),
+                    BranchLength::Long,
+                    "LOOP"
+                )
+                .unwrap(),
+                vec![format!("B{k} $+5"), "LBR LOOP".to_string()]
             );
         }
     }

@@ -43,8 +43,8 @@ RF      .EQU    15
 ; MEMORY CONFIGURATION CONSTANTS
 ; ============================================================================
 VM_BASE .EQU    $1000           ; VM Entry & Core Dispatch Page
-TBL_HI  .EQU    $1200           ; 256-Byte Handler High-Byte Table
-TBL_LO  .EQU    $1300           ; 256-Byte Handler Low-Byte Table
+TBL_HIO .EQU    $1200           ; 256-Byte Handler High-Byte Table
+TBL_LOO .EQU    $1300           ; 256-Byte Handler Low-Byte Table
 CODE_ST .EQU    $2000           ; Default Loaded P-Code Segment Base
 HEAP_ST .EQU    $5000           ; Initial Heap Base (NP)
 SP_INIT .EQU    $7EFF           ; Initial Evaluation Stack Top (SP)
@@ -114,9 +114,9 @@ NEXT:
 ; ============================================================================
 ; 2-PAGE SPLIT DISPATCH TABLES (ALL 256 ENTRIES EXPANDED)
 ; ============================================================================
-        .ORG    TBL_HI
-T_HI:
-        .DB     HIGH(OP_SLDC_0   ) ; $00 (SLDC_0)
+        ORG    TBL_HIO
+TBL_HI:
+        DB     OP_SLDC_0 / 256;
         .DB     HIGH(OP_SLDC_1   ) ; $01 (SLDC_1)
         .DB     HIGH(OP_SLDC_2   ) ; $02 (SLDC_2)
         .DB     HIGH(OP_SLDC_3   ) ; $03 (SLDC_3)
@@ -373,9 +373,9 @@ T_HI:
         .DB     HIGH(OP_UNIMP    ) ; $FE (UNDEF_FE)
         .DB     HIGH(OP_UNIMP    ) ; $FF (UNDEF_FF)
 
-        .ORG    TBL_LO
-T_LO:
-        .DB     LOW(OP_SLDC_0   ) ; $00 (SLDC_0)
+        .ORG    TBL_LOO
+TBL_LO:
+        .DB     OP_SLDC_0 & 0xFF;
         .DB     LOW(OP_SLDC_1   ) ; $01 (SLDC_1)
         .DB     LOW(OP_SLDC_2   ) ; $02 (SLDC_2)
         .DB     LOW(OP_SLDC_3   ) ; $03 (SLDC_3)

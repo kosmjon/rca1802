@@ -284,3 +284,935 @@ fn full_16bit_register_add_without_a_carry_through_the_real_cpu() {
     let cpu = run_to_completion(&output);
     assert_eq!(cpu.r[4], 0x0002);
 }
+
+// --- Character-literal pre-lex (enhancements task 1) -------------------------
+
+/// A character literal in a MOL1802 statement is rewritten to `#NN` before the
+/// statement is parsed, so `'(' : D` lowers the same as `#28 : D` (LDI #28).
+#[test]
+fn char_literal_in_a_statement_lowers_as_the_hex_immediate() {
+    let via_char = transpile("    '(' : D\n").expect("transpiles");
+    let via_hex = transpile("    #28 : D\n").expect("transpiles");
+    assert_eq!(via_char, via_hex);
+    assert!(via_char.contains("LDI #28"), "{via_char}");
+}
+
+/// A character literal in a pass-through line (a comment, or a line MOL1802
+/// does not own) is left exactly as written in the output.
+#[test]
+fn char_literal_in_a_passthrough_line_is_untouched() {
+    // A full-line comment.
+    let out = transpile("; print a '('\n").expect("transpiles");
+    assert_eq!(out, "; print a '('\n");
+    // A raw asm1802 DB with a quoted string and an apostrophe inside it.
+    let out = transpile("    DB \"it's\",0\n").expect("transpiles");
+    assert_eq!(out, "    DB \"it's\",0\n");
+}
+
+/// `';'` as a literal must not be mistaken for a comment: the statement after
+/// it still parses.
+#[test]
+fn semicolon_literal_is_not_a_comment() {
+    // `#3B : D` is the rewritten form; both must lower to LDI #3B.
+    let out = transpile("    ';' : D\n").expect("transpiles");
+    assert!(out.contains("LDI #3B"), "{out}");
+}
+
+/// A multi-character quoted run is not a char literal; pre-lex leaves it as an
+/// asm1802 string constant rather than rewriting or erroring. Here it rides
+/// through on a pass-through `DB` line untouched.
+#[test]
+fn multi_char_quote_is_left_as_a_string_constant() {
+    let out = transpile("MSG:    DB 'hi',0\n").expect("transpiles");
+    assert_eq!(out, "MSG:    DB 'hi',0\n");
+}
+
+/// Dropped-feature directives pass straight through untouched.
+#[test]
+fn dropped_directives_pass_through_verbatim() {
+    let out = transpile("        RESERVED R2,R4,R5,R6\n").expect("transpiles");
+    assert_eq!(out, "        RESERVED R2,R4,R5,R6\n");
+}
+
+// --- Register aliases (enhancements task 2) ----------------------------------
+
+/// An alias definition emits nothing and makes its name resolve to the bound
+/// operand everywhere it is used, so the output matches the expanded form.
+#[test]
+fn alias_substitutes_in_operand_positions() {
+    // Alias definitions sit in column 1 (Decision D2); statements are indented.
+    let via_alias = transpile("PTR == R3\n    PTR.0 : D\n    D : PTR.1\n").expect("transpiles");
+    let expanded = transpile("    R3.0 : D\n    D : R3.1\n").expect("transpiles");
+    assert_eq!(via_alias, expanded);
+    // The alias line itself produced no output.
+    assert!(!via_alias.contains("=="), "{via_alias}");
+    assert!(via_alias.contains("GLO R3"), "{via_alias}");
+    assert!(via_alias.contains("PHI R3"), "{via_alias}");
+}
+
+/// A port alias slots into its operand position. (Uses the v1 `PORT(k):D`
+/// form; the pointer-aware `PORT(k):(Rn)` form is a later task.)
+#[test]
+fn alias_of_a_port_resolves() {
+    let via_alias = transpile("KBD == PORT(5)\n    SEX R2\n    KBD : D\n").expect("ok");
+    let expanded = transpile("    SEX R2\n    PORT(5) : D\n").expect("ok");
+    assert_eq!(via_alias, expanded);
+    assert!(via_alias.contains("INP 5"), "{via_alias}");
+}
+
+/// A full-register alias accepts a `.0`/`.1` half suffix (Requirement 2.3).
+#[test]
+fn full_register_alias_takes_a_half_suffix_end_to_end() {
+    let out = transpile("NUM == RD\n    D : NUM.1\n").expect("transpiles");
+    assert!(out.contains("PHI R13"), "{out}");
+}
+
+/// Aliasing one name to another already-defined alias resolves transitively.
+#[test]
+fn alias_to_an_alias() {
+    let out = transpile("A == R3\nB == A\n    D : B.0\n").expect("transpiles");
+    assert!(out.contains("PLO R3"), "{out}");
+}
+
+// --- Accumulator expressions (enhancements task 3) ---------------------------
+
+/// `D op #imm : D` lowers to the single ALU instruction, immediate passed
+/// through unevaluated.
+#[test]
+fn immediate_alu_ops() {
+    assert!(transpile("    D+#05:D\n").unwrap().contains("ADI #05"));
+    assert!(transpile("    D-#05:D\n").unwrap().contains("SMI #05"));
+    assert!(transpile("    D&#0F:D\n").unwrap().contains("ANI #0F"));
+    assert!(transpile("    D|#80:D\n").unwrap().contains("ORI #80"));
+    assert!(transpile("    D^#FF:D\n").unwrap().contains("XRI #FF"));
+}
+
+/// A chain of ALU steps lowers left to right, one instruction per step, with
+/// the first-term load and final store from the transfer table.
+/// The instruction text of each emitted line, dropping the leading indent and
+/// any trailing `; <statement>` traceability comment, and ignoring blanks.
+fn insns(output: &str) -> Vec<String> {
+    output
+        .lines()
+        .map(|l| l.split(';').next().unwrap_or("").trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+#[test]
+fn accumulator_chain_left_to_right() {
+    let out = transpile("    R3.0&#0F|#80:D\n").unwrap();
+    assert_eq!(insns(&out), vec!["GLO R3", "ANI #0F", "ORI #80"]);
+}
+
+/// A memory ALU operand `(X)` lowers to the `M(R(X))` form.
+#[test]
+fn memory_alu_operand() {
+    // `NIB|(X):CH` from enhvidmon: GLO RF.0 / OR / PHI RF.1, via aliases.
+    let out = transpile("NIB == RF.0\nCH == RF.1\n    NIB|(X):CH\n").unwrap();
+    assert_eq!(insns(&out), vec!["GLO R15", "OR", "PHI R15"]);
+}
+
+/// Shifts unroll by their count; `>>DF`/`<<DF` rotate through carry.
+#[test]
+fn shifts() {
+    let out = transpile("    D<<4:D\n").unwrap();
+    assert_eq!(out.lines().filter(|l| l.contains("SHL")).count(), 4);
+    assert!(transpile("    D>>1:D\n").unwrap().contains("SHR"));
+    assert!(transpile("    D>>DF:D\n").unwrap().contains("SHRC"));
+    assert!(transpile("    D<<DF:D\n").unwrap().contains("SHLC"));
+}
+
+/// `~D` and `-D` as the first (unary) term.
+#[test]
+fn unary_not_and_neg() {
+    assert!(transpile("    ~D:D\n").unwrap().contains("XRI #FF"));
+    assert!(transpile("    -D:D\n").unwrap().contains("SDI #00"));
+}
+
+/// `1:Q` / `0:Q` (already in v1, confirmed under the new path): SEQ / REQ.
+#[test]
+fn q_writes() {
+    assert!(transpile("    1:Q\n").unwrap().contains("SEQ"));
+    assert!(transpile("    0:Q\n").unwrap().contains("REQ"));
+}
+
+/// Storing an accumulator result to a register half or memory uses the
+/// transfer table's D->dest rows.
+#[test]
+fn accumulator_destination_is_a_half_or_memory() {
+    assert!(transpile("    D+#01:R4.0\n").unwrap().contains("PLO R4"));
+    let out = transpile("    (R3)+#01:(R3)\n").unwrap();
+    assert_eq!(insns(&out), vec!["LDN R3", "ADI #01", "STR R3"]);
+}
+
+/// A register half or `(Rn)` as a later ALU term is the Requirement 3.8 error.
+#[test]
+fn later_term_must_be_immediate_or_x() {
+    assert!(transpile("    D+R3.0:D\n").is_err());
+    assert!(transpile("    D+(R3):D\n").is_err());
+}
+
+/// A shift count out of range is an error.
+#[test]
+fn shift_count_out_of_range() {
+    assert!(transpile("    D<<9:D\n").is_err());
+    assert!(transpile("    D<<0:D\n").is_err());
+}
+
+/// Transpile then assemble then run: an accumulator expression computes the
+/// right value on a real CPU, confirming the ALU mnemonics assemble and the
+/// left-to-right order is correct. `#C3 & #0F | #80` = 0x83, into R4.0.
+#[test]
+fn accumulator_expression_runs_on_the_cpu() {
+    let source = "\n    #C3:D\n    D&#0F|#80:R4.0\n";
+    let out = transpile(source).expect("transpiles");
+    let cpu = run_to_completion(&out);
+    assert_eq!(cpu.r[4] & 0x00FF, 0x83, "(#C3 & #0F) | #80 = 0x83");
+}
+
+// --- Assignment chaining (enhancements task 4) -------------------------------
+
+/// A chain with more than one `:` fans the source out to each destination,
+/// left to right -- each store reuses the `D` the previous step left
+/// (Requirement 4). The source may be a plain byte operand.
+#[test]
+fn assignment_chain_fans_out_to_several_destinations() {
+    // (R5) -> D, then PHI R6, then PLO R6.
+    assert_eq!(
+        insns(&transpile("    (R5):R6.1:R6.0\n").unwrap()),
+        vec!["LDN R5", "PHI R6", "PLO R6"]
+    );
+    // One source, four high-byte destinations (the enhvidmon reset line).
+    assert_eq!(
+        insns(&transpile("    R0.1:R3.1:R4.1:R5.1\n").unwrap()),
+        vec!["GHI R0", "PHI R3", "PHI R4", "PHI R5"]
+    );
+}
+
+/// The source segment of an assignment chain may itself be an accumulator
+/// expression; its computed `D` then fans out.
+#[test]
+fn accumulator_source_fans_out() {
+    assert_eq!(
+        insns(&transpile("    D&#0F:R6.1:R6.0\n").unwrap()),
+        vec!["ANI #0F", "PHI R6", "PLO R6"]
+    );
+}
+
+/// A later segment that cannot receive `D` (a full register) is an error
+/// naming the shape (Requirement 4.3).
+#[test]
+fn assignment_chain_rejects_a_non_d_writable_destination() {
+    assert!(transpile("    (R5):R6:R7\n").is_err());
+}
+
+// --- Conditions (enhancements task 5) ----------------------------------------
+
+/// `D <op> #imm` compares emit the compare instruction then the branch
+/// (Requirement 5.2).
+#[test]
+fn immediate_compare_conditions() {
+    assert_eq!(
+        insns(&transpile("    D=#2C? /X\n").unwrap()),
+        vec!["XRI #2C", "BZ X"]
+    );
+    assert_eq!(
+        insns(&transpile("    D<>#2C? /X\n").unwrap()),
+        vec!["XRI #2C", "BNZ X"]
+    );
+    assert_eq!(
+        insns(&transpile("    D<#5F? /X\n").unwrap()),
+        vec!["SMI #5F", "BNF X"]
+    );
+    assert_eq!(
+        insns(&transpile("    D>=#5F? /X\n").unwrap()),
+        vec!["SMI #5F", "BDF X"]
+    );
+    assert_eq!(
+        insns(&transpile("    D>#5F? /X\n").unwrap()),
+        vec!["SDI #5F", "BNF X"]
+    );
+    assert_eq!(
+        insns(&transpile("    D<=#5F? /X\n").unwrap()),
+        vec!["SDI #5F", "BDF X"]
+    );
+}
+
+/// The long form of a compare uses the long branch after the same compare.
+#[test]
+fn compare_condition_long_form() {
+    assert_eq!(
+        insns(&transpile("    D=#0F? //MLOOP\n").unwrap()),
+        vec!["XRI #0F", "LBZ MLOOP"]
+    );
+}
+
+/// An operand-first zero test loads/computes the operand into `D`, then
+/// branches on zero (Requirement 5.3).
+#[test]
+fn operand_first_zero_conditions() {
+    assert_eq!(
+        insns(&transpile("    R3.0=0? /X\n").unwrap()),
+        vec!["GLO R3", "BZ X"]
+    );
+    assert_eq!(
+        insns(&transpile("    (R3)<>0? /X\n").unwrap()),
+        vec!["LDN R3", "BNZ X"]
+    );
+}
+
+/// The v1 direct conditions still work unchanged.
+#[test]
+fn direct_conditions_unchanged() {
+    assert_eq!(insns(&transpile("    D=0? /X\n").unwrap()), vec!["BZ X"]);
+    assert_eq!(insns(&transpile("    EF2=0? /X\n").unwrap()), vec!["BN2 X"]);
+    assert_eq!(insns(&transpile("    DF=1? /X\n").unwrap()), vec!["BDF X"]);
+}
+
+/// A char literal in a compare works (prelex rewrites it first): `D<>','?`.
+#[test]
+fn compare_against_a_char_literal() {
+    assert_eq!(
+        insns(&transpile("    D<>','? /ERR\n").unwrap()),
+        vec!["XRI #2C", "BNZ ERR"]
+    );
+}
+
+/// A condition-shaped line with an unrecognized condition is a diagnostic
+/// (the parser validates the condition; classify only sees the shape).
+#[test]
+fn unrecognized_condition_is_an_error() {
+    let errs = transpile("    FOO? /X\n").expect_err("should error");
+    assert!(errs[0].message.contains("condition"), "{errs:?}");
+}
+
+// --- Labels: local, anonymous, spin (enhancements task 6) --------------------
+
+/// A local label `.name` is mangled to `{recent-global}__name`, both at its
+/// definition and at a `/.name` branch, so reuse across routines is safe.
+#[test]
+fn local_labels_are_scoped_to_their_global() {
+    let out = transpile(concat!(
+        "HEXVAL: D-#41:D\n",
+        "        DF=1? /.letter\n",
+        "        D+#11:D\n",
+        ".letter: D-#06:D\n",
+    ))
+    .expect("transpiles");
+    // Both the branch and the label use the mangled name.
+    assert!(out.contains("BDF HEXVAL__letter"), "{out}");
+    assert!(out.contains("HEXVAL__letter:"), "{out}");
+    // Assembles cleanly.
+    assert!(asm1802::assemble(&out).ok(), "{out}");
+}
+
+/// Anonymous `+`/`-` labels resolve forward and backward.
+#[test]
+fn anonymous_labels_resolve() {
+    let out = transpile(concat!(
+        "        DF=1? /+\n",
+        "        1:Q\n",
+        "+:      0:Q\n",
+    ))
+    .expect("transpiles");
+    assert!(out.contains("BDF MOL_P0"), "{out}");
+    assert!(out.contains("MOL_P0:"), "{out}");
+    assert!(asm1802::assemble(&out).ok(), "{out}");
+}
+
+/// `/.` spins on the statement's own first instruction: a labelled statement
+/// targets its own label; an unlabelled one gets a generated one.
+#[test]
+fn spin_branch() {
+    // Labelled: targets GETCH itself.
+    let out = transpile("GETCH: EF2=0? /.\n").expect("transpiles");
+    assert!(out.contains("BN2 GETCH"), "{out}");
+    // Unlabelled: generated label on the same line.
+    let out = transpile("    EF1=0? /.\n").expect("transpiles");
+    assert!(out.contains("MOL_S0:"), "{out}");
+    assert!(out.contains("BN1 MOL_S0"), "{out}");
+    assert!(asm1802::assemble(&out).ok(), "{out}");
+}
+
+/// A local label with no preceding global is a diagnostic.
+#[test]
+fn orphan_local_label_errors() {
+    let errs = transpile("    D=0? /.orphan\n").expect_err("should error");
+    assert_eq!(errs[0].line, 1);
+}
+
+// --- Skips (enhancements task 7) ---------------------------------------------
+
+/// `>` and `>>` are unconditional skips.
+#[test]
+fn unconditional_skips() {
+    assert_eq!(insns(&transpile("    >\n").unwrap()), vec!["SKP"]);
+    assert_eq!(insns(&transpile("    >>\n").unwrap()), vec!["LSKP"]);
+}
+
+/// `cond? >>` lowers to the matching conditional long skip.
+#[test]
+fn conditional_long_skips() {
+    assert_eq!(insns(&transpile("    D=0? >>\n").unwrap()), vec!["LSZ"]);
+    assert_eq!(insns(&transpile("    D<>0? >>\n").unwrap()), vec!["LSNZ"]);
+    assert_eq!(insns(&transpile("    DF=1? >>\n").unwrap()), vec!["LSDF"]);
+    assert_eq!(insns(&transpile("    DF=0? >>\n").unwrap()), vec!["LSNF"]);
+    assert_eq!(insns(&transpile("    Q=1? >>\n").unwrap()), vec!["LSQ"]);
+    assert_eq!(insns(&transpile("    Q=0? >>\n").unwrap()), vec!["LSNQ"]);
+    assert_eq!(insns(&transpile("    IE=1? >>\n").unwrap()), vec!["LSIE"]);
+}
+
+/// A conditional 1-byte skip has no 1802 instruction: it is an error that
+/// suggests the alternatives.
+#[test]
+fn conditional_one_byte_skip_is_an_error() {
+    let errs = transpile("    D=0? >\n").expect_err("should error");
+    assert!(
+        errs[0].message.contains(">>") && errs[0].message.contains("/+"),
+        "{errs:?}"
+    );
+}
+
+/// A flag-line condition has no conditional-skip form.
+#[test]
+fn flag_line_has_no_skip_form() {
+    assert!(transpile("    EF1=0? >>\n").is_err());
+}
+
+// --- Ports and HOMEX (enhancements task 8) -----------------------------------
+
+/// `PORT(k):(Rn)` / `(Rn):PORT(k)` let MOL1802 manage the `SEX`. A plain `(Rn)`
+/// OUT preserves the pointer (`OUT` auto-increments R(X), so a `DEC` follows).
+#[test]
+fn port_through_a_pointer_manages_sex() {
+    // INP to memory: SEX R3 / INP 5.
+    assert_eq!(
+        insns(&transpile("    PORT(5):(R3)\n").unwrap()),
+        vec!["SEX R3", "INP 5"]
+    );
+    // OUT from memory, pointer preserved: SEX R3 / OUT 3 / DEC R3.
+    assert_eq!(
+        insns(&transpile("    (R3):PORT(3)\n").unwrap()),
+        vec!["SEX R3", "OUT 3", "DEC R3"]
+    );
+    // OUT with post-increment keeps the advance: SEX R3 / OUT 3 (OUT already
+    // increments).
+    assert_eq!(
+        insns(&transpile("    (R3++):PORT(3)\n").unwrap()),
+        vec!["SEX R3", "OUT 3"]
+    );
+}
+
+/// `HOMEX Rn` drops the `SEX` when the pointer is the home register, and wraps
+/// a port through a different register in `SEX away` / `SEX home`.
+#[test]
+fn homex_governs_sex() {
+    // Home R2, port through R2: no SEX (the enhvidmon `(R2):PRT` case).
+    assert_eq!(
+        insns(&transpile("        HOMEX R2\n        (R2):PORT(3)\n").unwrap()),
+        vec!["OUT 3", "DEC R2"]
+    );
+    // Home R2, port through R3: SEX R3 before, SEX R2 after.
+    assert_eq!(
+        insns(&transpile("        HOMEX R2\n        PORT(5):(R3)\n").unwrap()),
+        vec!["SEX R3", "INP 5", "SEX R2"]
+    );
+}
+
+/// Aliased port and pointer resolve (the enhvidmon `KBD:(R2)` / `(R2):PRT`).
+#[test]
+fn aliased_port_and_pointer() {
+    let out = transpile(concat!(
+        "KBD == PORT(5)\n",
+        "PRT == PORT(3)\n",
+        "        HOMEX R2\n",
+        "        KBD:(R2)\n",
+        "        (R2):PRT\n",
+    ))
+    .expect("transpiles");
+    assert!(out.contains("INP 5"), "{out}");
+    assert!(out.contains("OUT 3"), "{out}");
+    assert!(asm1802::assemble(&out).ok(), "{out}");
+}
+
+/// The lazy SEX uses the one-line lookback: a port right after a matching
+/// `SEX Rn` (here written by the developer) emits no duplicate.
+#[test]
+fn port_after_a_matching_sex_emits_no_duplicate() {
+    let out = transpile("    SEX R3\n    PORT(5):(R3)\n").expect("transpiles");
+    assert_eq!(out.matches("SEX R3").count(), 1, "{out}");
+    assert!(out.contains("INP 5"), "{out}");
+}
+
+// --- Wider moves, counted loops, shorthand, *n (enhancements task 9) ---------
+
+/// 16-bit `(Rn++):Rm` / `Rm:(Rn++)` moves, high byte first, and mem-to-mem.
+#[test]
+fn wider_memory_moves() {
+    assert_eq!(
+        insns(&transpile("    (R6++):R3\n").unwrap()),
+        vec!["LDA R6", "PHI R3", "LDA R6", "PLO R3"]
+    );
+    assert_eq!(
+        insns(&transpile("    R3:(R4++)\n").unwrap()),
+        vec!["GHI R3", "STR R4", "INC R4", "GLO R3", "STR R4", "INC R4"]
+    );
+    assert_eq!(
+        insns(&transpile("    (R3++):(R4++)\n").unwrap()),
+        vec!["LDA R3", "STR R4", "INC R4"]
+    );
+}
+
+/// Register shorthand (Requirement 9.7).
+#[test]
+fn register_shorthand() {
+    assert_eq!(insns(&transpile("    R3++\n").unwrap()), vec!["INC R3"]);
+    assert_eq!(insns(&transpile("    R3--\n").unwrap()), vec!["DEC R3"]);
+    assert_eq!(insns(&transpile("    R3:P\n").unwrap()), vec!["SEP R3"]);
+    assert_eq!(insns(&transpile("    R2:X\n").unwrap()), vec!["SEX R2"]);
+    // `Rn+=k` lowers exactly like `Rn+k:Rn`.
+    assert_eq!(
+        insns(&transpile("    R3+=1\n").unwrap()),
+        insns(&transpile("    R3+1:R3\n").unwrap())
+    );
+}
+
+/// Counted loops: 16-bit both-halves and the true 8-bit decrement.
+#[test]
+fn counted_loops() {
+    // The `LP:` label attaches to the first emitted instruction.
+    assert_eq!(
+        insns(&transpile("LP: R3--<>0? /LP\n").unwrap()),
+        vec!["LP: DEC R3", "GLO R3", "BNZ LP", "GHI R3", "BNZ LP"]
+    );
+    assert_eq!(
+        insns(&transpile("LP: R3.0--<>0? /LP\n").unwrap()),
+        vec!["LP: GLO R3", "SMI 1", "PLO R3", "BNZ LP"]
+    );
+    // Long form.
+    assert_eq!(
+        insns(&transpile("LP: RF.0--<>0? //LP\n").unwrap()),
+        vec!["LP: GLO R15", "SMI 1", "PLO R15", "LBNZ LP"]
+    );
+}
+
+/// The 8-bit counted loop runs the right number of times on a real CPU.
+#[test]
+fn counted_loop_trip_count_on_the_cpu() {
+    // RF.0 = 3, loop increments R4 each pass; expect 3 passes.
+    let source = concat!(
+        "    #03:RF.0\n",
+        "    #00:R4.0\n",
+        "LP: R4++\n",
+        "    RF.0--<>0? /LP\n",
+    );
+    let out = transpile(source).expect("transpiles");
+    let cpu = run_to_completion(&out);
+    assert_eq!(cpu.r[4] & 0x00FF, 0x03, "loop should run 3 times");
+}
+
+/// `*n` repeats a bare mnemonic or a chain; `LDI 2*5` stays an expression.
+#[test]
+fn star_repeat() {
+    assert_eq!(insns(&transpile("    NOP*5\n").unwrap()), vec!["NOP"; 5]);
+    assert_eq!(
+        insns(&transpile("    (R3++):(R4++)*3\n").unwrap()),
+        vec![
+            "LDA R3", "STR R4", "INC R4", "LDA R3", "STR R4", "INC R4", "LDA R3", "STR R4",
+            "INC R4"
+        ]
+    );
+    // `LDI 2*5` is a single pass-through line (expression, not a repeat).
+    let out = transpile("    LDI 2*5\n").expect("transpiles");
+    assert_eq!(
+        out.lines().filter(|l| l.contains("LDI")).count(),
+        1,
+        "{out}"
+    );
+}
+
+/// The skip shares an entry point with the instruction it skips -- the output
+/// chain idiom from enhvidmon still assembles.
+#[test]
+fn skip_in_an_output_chain_assembles() {
+    let out = transpile(concat!(
+        "OUTCR:  '\\r':D\n",
+        "        >>\n",
+        "COLON:  ':':D\n",
+        "        D:RF.1\n",
+    ))
+    .expect("transpiles");
+    assert!(out.contains("LSKP"), "{out}");
+    assert!(asm1802::assemble(&out).ok(), "{out}");
+}
+
+#[test]
+fn alias_errors() {
+    // Reserved name.
+    assert!(transpile("D == R3\n").is_err());
+    assert!(transpile("STK == R3\n").is_err());
+    // Shadows a register / flag.
+    assert!(transpile("R3 == R4\n").is_err());
+    assert!(transpile("EF1 == R4\n").is_err());
+    // Redefinition.
+    assert!(transpile("PTR == R3\nPTR == R4\n").is_err());
+    // Right-hand side is not a place operand.
+    let errs = transpile("K == 5\n").expect_err("should error");
+    assert!(
+        errs[0].message.contains("EQU") || errs[0].message.contains('='),
+        "{errs:?}"
+    );
+}
+
+// --- Calls (enhancements task 10) --------------------------------------------
+
+/// A bare `@L` lowers to a single `CALL L`, and a label on the call attaches
+/// to it.
+#[test]
+fn bare_call() {
+    assert_eq!(insns(&transpile("    @PUTS\n").unwrap()), vec!["CALL PUTS"]);
+    assert_eq!(
+        insns(&transpile("HERE: @PUTS\n").unwrap()),
+        vec!["HERE: CALL PUTS"]
+    );
+}
+
+/// A guarded `cond? @L` branches around the call on the inverse condition to a
+/// generated label, so the call runs only when the condition holds.
+#[test]
+fn conditional_call_branches_around() {
+    // `DF=1? @L` -> `BNF MOL_C0 / CALL L / MOL_C0:`.
+    assert_eq!(
+        insns(&transpile("    DF=1? @PUTS\n").unwrap()),
+        vec!["BNF MOL_C0", "CALL PUTS", "MOL_C0:"]
+    );
+    // A compare condition emits its setup before the (inverted) branch.
+    assert_eq!(
+        insns(&transpile("    D=#2C? @PUTS\n").unwrap()),
+        vec!["XRI #2C", "BNZ MOL_C0", "CALL PUTS", "MOL_C0:"]
+    );
+    // Two guarded calls get distinct generated labels.
+    let out = transpile("    DF=1? @A\n    Q=1? @B\n").unwrap();
+    assert!(out.contains("MOL_C0:"), "{out}");
+    assert!(out.contains("MOL_C1:"), "{out}");
+}
+
+/// A flag-line condition has no native long branch, so a long branch on one is
+/// synthesized as an inverted short branch over an `LBR` (Decision D9).
+#[test]
+fn flag_line_long_branch_is_synthesized() {
+    assert_eq!(
+        insns(&transpile("    EF1=1? //FAR\n").unwrap()),
+        vec!["BN1 $+5", "LBR FAR"]
+    );
+    assert_eq!(
+        insns(&transpile("    EF2=0? //FAR\n").unwrap()),
+        vec!["B2 $+5", "LBR FAR"]
+    );
+    // A non-flag long branch still uses its real long opcode.
+    assert_eq!(
+        insns(&transpile("    D=0? //FAR\n").unwrap()),
+        vec!["LBZ FAR"]
+    );
+}
+
+/// Inline call arguments emit a `DB` list (the default) or a `DW` list after
+/// the `CALL`; a guarded call branches over the data too.
+#[test]
+fn inline_call_arguments() {
+    assert_eq!(
+        insns(&transpile("    @PUTS 1,2,3\n").unwrap()),
+        vec!["CALL PUTS", "DB 1,2,3"]
+    );
+    assert_eq!(
+        insns(&transpile("    @PUTS DW LABEL,0\n").unwrap()),
+        vec!["CALL PUTS", "DW LABEL,0"]
+    );
+    // A string argument (char literals in `DB` survive prelex as `#NN`).
+    let out = transpile("    @PUTS \"hi\",0\n").unwrap();
+    assert!(out.contains("CALL PUTS"), "{out}");
+    assert!(out.contains("DB \"hi\",0"), "{out}");
+    // A guarded call with arguments branches over both the call and the data.
+    assert_eq!(
+        insns(&transpile("    DF=1? @PUTS 1,2\n").unwrap()),
+        vec!["BNF MOL_C0", "CALL PUTS", "DB 1,2", "MOL_C0:"]
+    );
+}
+
+/// A conditional return branches around a `RETN` (`SEP R5`); the bare
+/// `RETN`/`RETURN` stays a pass-through mnemonic.
+#[test]
+fn conditional_return() {
+    assert_eq!(
+        insns(&transpile("    D=0? RETN\n").unwrap()),
+        vec!["BNZ MOL_C0", "RETN", "MOL_C0:"]
+    );
+    // `RETURN` is accepted as the synonym spelling in the guarded form too.
+    assert_eq!(
+        insns(&transpile("    EF1=1? RETURN\n").unwrap()),
+        vec!["BN1 MOL_C0", "RETN", "MOL_C0:"]
+    );
+    // The unconditional forms pass through untouched.
+    assert_eq!(insns(&transpile("    RETN\n").unwrap()), vec!["RETN"]);
+    assert_eq!(insns(&transpile("    RETURN\n").unwrap()), vec!["RETURN"]);
+}
+
+/// Error cases: a `DB`/`DW` directive with no argument list, and a guarded
+/// call with an unrecognized condition. (A bare `@` with no target tokenizes
+/// to just the `@` marker, which the classifier leaves as pass-through for
+/// `asm1802` to reject, so it is not an error the transpiler itself raises.)
+#[test]
+fn call_errors() {
+    assert!(transpile("    @PUTS DW\n").is_err());
+    assert!(transpile("    @PUTS DB\n").is_err());
+    assert!(transpile("    NOTACOND? @PUTS\n").is_err());
+}
+
+/// A guarded call (and a conditional return) assemble cleanly through
+/// `asm1802`, including the generated branch-around labels and the SCRT
+/// `CALL` macro-op.
+#[test]
+fn calls_assemble() {
+    let out = transpile(concat!(
+        "        ORG 0x0000\n",
+        "        DF=1? @PUTS\n",
+        "        @PUTS 1,2,3\n",
+        "        D=0? RETN\n",
+        "PUTS:   RETN\n",
+    ))
+    .expect("transpiles");
+    let asm = asm1802::assemble(&out);
+    assert!(asm.ok(), "errors: {:?}\n{out}", asm.errors);
+}
+
+// --- Control flow: blocks, loops, groups, switch (enhancements task 11) ------
+
+/// A `cond? { ... }` block guards its body with an inverse branch to an end
+/// label; the body runs only when the condition holds.
+#[test]
+fn conditional_block() {
+    let out = transpile(concat!(
+        "        DF=1? {\n",
+        "            @STAR\n",
+        "        }\n",
+        "STAR:   RETN\n",
+    ))
+    .expect("transpiles");
+    let i = insns(&out);
+    // Guard branches past the body on the inverse (DF=0 -> BNF end), body, end.
+    assert_eq!(i[0], "BNF MOL_BK0_else");
+    assert_eq!(i[1], "CALL STAR");
+    assert_eq!(i[2], "MOL_BK0_else:");
+    assert!(asm1802::assemble(&out).ok(), "{out}");
+}
+
+/// `cond? { ... } else { ... }` adds the then->past-else branch.
+#[test]
+fn block_with_else() {
+    let out = transpile(concat!(
+        "        D=0? {\n",
+        "            1:Q\n",
+        "        } else {\n",
+        "            0:Q\n",
+        "        }\n",
+    ))
+    .expect("transpiles");
+    let i = insns(&out);
+    assert_eq!(i[0], "BNZ MOL_BK0_else"); // inverse of D=0?
+    assert_eq!(i[1], "SEQ"); // 1:Q
+    assert_eq!(i[2], "BR MOL_BK0_end"); // skip the else
+    assert_eq!(i[3], "MOL_BK0_else:");
+    assert_eq!(i[4], "REQ"); // 0:Q
+    assert_eq!(i[5], "MOL_BK0_end:");
+    assert!(asm1802::assemble(&out).ok(), "{out}");
+}
+
+/// A one-line group `cond? { a, b }` splits on commas and guards the lot.
+#[test]
+fn one_line_group() {
+    let out =
+        transpile(concat!("        DF=0? { @SPACE }\n", "SPACE:  RETN\n",)).expect("transpiles");
+    let i = insns(&out);
+    // A one-line group uses a single end label (no `else`).
+    assert_eq!(i[0], "BDF MOL_BK0_end"); // inverse of DF=0?
+    assert_eq!(i[1], "CALL SPACE");
+    assert_eq!(i[2], "MOL_BK0_end:");
+    assert!(asm1802::assemble(&out).ok(), "{out}");
+
+    // Multiple comma-separated elements.
+    let out = transpile(concat!(
+        "        D=0? { NOP, @SPACE, R3++ }\n",
+        "SPACE:  RETN\n",
+    ))
+    .expect("transpiles");
+    let i = insns(&out);
+    assert_eq!(i[0], "BNZ MOL_BK0_end");
+    assert_eq!(i[1], "NOP");
+    assert_eq!(i[2], "CALL SPACE");
+    assert_eq!(i[3], "INC R3");
+    assert_eq!(i[4], "MOL_BK0_end:");
+
+    // A nested `{` one-line is rejected.
+    assert!(transpile("        D=0? { D=1? { NOP } }\n").is_err());
+}
+
+/// An endless `while { ... }` loops forever; `break` leaves it.
+#[test]
+fn endless_while_with_break() {
+    let out = transpile(concat!(
+        "        while {\n",
+        "            @GETCH\n",
+        "            D=0? break\n",
+        "        }\n",
+        "GETCH:  RETN\n",
+    ))
+    .expect("transpiles");
+    let i = insns(&out);
+    assert_eq!(i[0], "MOL_BK0_top:");
+    assert_eq!(i[1], "CALL GETCH");
+    assert_eq!(i[2], "BZ MOL_BK0_end"); // D=0? break -> branch to end
+    assert_eq!(i[3], "BR MOL_BK0_top"); // loop back
+    assert_eq!(i[4], "MOL_BK0_end:");
+    assert!(asm1802::assemble(&out).ok(), "{out}");
+}
+
+/// A top-tested `while cond? { ... }` tests at the top; a long `while //{`
+/// sizes the loop-back branch long.
+#[test]
+fn top_tested_while() {
+    let out = transpile(concat!(
+        "        while D<>0? {\n",
+        "            D-#01:D\n",
+        "        }\n",
+    ))
+    .expect("transpiles");
+    let i = insns(&out);
+    assert_eq!(i[0], "MOL_BK0_top:");
+    assert_eq!(i[1], "BZ MOL_BK0_end"); // inverse of D<>0? is D=0? -> BZ
+    assert_eq!(i[2], "SMI #01");
+    assert_eq!(i[3], "BR MOL_BK0_top");
+    assert_eq!(i[4], "MOL_BK0_end:");
+    assert!(asm1802::assemble(&out).ok(), "{out}");
+}
+
+/// A bottom-tested `do{ ... }while cond?` tests at the bottom and branches back
+/// to the top while the condition holds.
+#[test]
+fn do_while_loop() {
+    let out = transpile(concat!(
+        "        do {\n",
+        "            D-#01:D\n",
+        "        } while D<>0?\n",
+    ))
+    .expect("transpiles");
+    let i = insns(&out);
+    assert_eq!(i[0], "MOL_BK0_top:");
+    assert_eq!(i[1], "SMI #01");
+    assert_eq!(i[2], "BNZ MOL_BK0_top"); // D<>0? back to top
+    assert_eq!(i[3], "MOL_BK0_end:");
+    assert!(asm1802::assemble(&out).ok(), "{out}");
+}
+
+/// A switch on `D` folds consecutive keys with XOR so `D` is never reloaded,
+/// and each arm branches when `D` matches.
+#[test]
+fn switch_on_d() {
+    let out = transpile(concat!(
+        "        D? { #41:/A  #42:/B  else:/E }\n",
+        "A:      RETN\n",
+        "B:      RETN\n",
+        "E:      RETN\n",
+    ))
+    .expect("transpiles");
+    let i = insns(&out);
+    // First key 0x41: XRI #41 then BZ to A.
+    assert_eq!(i[0], "XRI #41");
+    assert_eq!(i[1], "BZ A");
+    // Next key 0x42: delta 0x41^0x42 = 0x03.
+    assert_eq!(i[2], "XRI #03");
+    assert_eq!(i[3], "BZ B");
+    // else: unconditional branch.
+    assert_eq!(i[4], "BR E");
+    assert!(asm1802::assemble(&out).ok(), "{out}");
+}
+
+/// `D? keep { ... }` restores `D` on fall-through with a final `XRI`.
+#[test]
+fn switch_keep_restores_d() {
+    let out = transpile("        D? keep { #41:/A  #42:/B }\n").expect("transpiles");
+    let i = insns(&out);
+    assert_eq!(i[0], "XRI #41");
+    assert_eq!(i[1], "BZ A");
+    assert_eq!(i[2], "XRI #03");
+    assert_eq!(i[3], "BZ B");
+    // Restore: undo the accumulated XOR (0x42) so D is the original value.
+    assert_eq!(i[4], "XRI #42");
+}
+
+/// A character-literal switch key works (the prelex turns `'D'` into `#44`).
+#[test]
+fn switch_with_char_keys() {
+    let out = transpile("        D? { 'D'://DUMP 'X'://MLOOP }\n").expect("transpiles");
+    assert!(out.contains("XRI #44"), "{out}"); // 'D'
+    assert!(out.contains("LBZ DUMP") || out.contains("BZ DUMP"), "{out}");
+}
+
+/// Switch error cases: a duplicate key and a non-literal key.
+#[test]
+fn switch_errors() {
+    assert!(transpile("        D? { #41:/A  #41:/B }\n").is_err());
+    assert!(transpile("        D? { LABEL:/A }\n").is_err());
+}
+
+/// Loop errors: `break` outside a loop, the retired `loop` keyword, and an
+/// unclosed block.
+#[test]
+fn control_flow_errors() {
+    assert!(transpile("        break\n").is_err());
+    assert!(transpile("        loop {\n        }\n").is_err());
+    assert!(transpile("        D=0? {\n            NOP\n").is_err());
+    // `while` with a condition but no `?`.
+    assert!(transpile("        while D<>0 {\n        }\n").is_err());
+}
+
+/// A register alias works as a `(ALIAS)` pointer, a `(ALIAS++)` auto-advance,
+/// a flag-line condition, and `ALIAS++` register shorthand.
+#[test]
+fn aliases_resolve_in_memory_conditions_and_shorthand() {
+    let out = transpile(concat!(
+        "PTR     == R8\n",
+        "KEYRDY  == EF2\n",
+        "        (PTR):D\n",         // LDN R8
+        "        (PTR++):D\n",       // LDA R8
+        "        PTR++\n",           // INC R8
+        "        KEYRDY=0? /WAIT\n", // BN2 WAIT
+        "WAIT:   RETN\n",
+    ))
+    .expect("transpiles");
+    let i = insns(&out);
+    assert!(i.contains(&"LDN R8".to_string()), "{out}");
+    assert!(i.contains(&"LDA R8".to_string()), "{out}");
+    assert!(i.contains(&"INC R8".to_string()), "{out}");
+    assert!(i.contains(&"BN2 WAIT".to_string()), "{out}");
+    assert!(asm1802::assemble(&out).ok(), "{out}");
+}
+
+/// Nested loops: `break`/`continue` resolve to the innermost loop.
+#[test]
+fn nested_loops() {
+    let out = transpile(concat!(
+        "        while {\n",
+        "            while {\n",
+        "                D=0? break\n",
+        "            }\n",
+        "            D=0? break\n",
+        "        }\n",
+    ))
+    .expect("transpiles");
+    // The inner break targets the inner loop's end (MOL_BK1), the outer the
+    // outer (MOL_BK0).
+    assert!(out.contains("BZ MOL_BK1_end"), "{out}");
+    assert!(out.contains("BZ MOL_BK0_end"), "{out}");
+    assert!(asm1802::assemble(&out).ok(), "{out}");
+}

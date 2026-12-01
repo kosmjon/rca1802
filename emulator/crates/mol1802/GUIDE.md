@@ -17,16 +17,23 @@ and `design.md` in this repository.
 
 - [Quick example](#quick-example)
 - [Pass-through lines](#pass-through-lines)
+- [Names: aliases](#names-aliases)
+- [What MOL1802 reads](#what-mol1802-reads)
 - [Operands](#operands)
 - [Register-transfer assignment](#register-transfer-assignment)
+- [ALU expressions](#alu-expressions)
 - [`INP`/`OUT`](#inpout)
 - [Branches and conditions](#branches-and-conditions)
+- [Skips](#skips)
 - [Call and return](#call-and-return)
+- [Control flow: blocks, loops, groups, switch](#control-flow-blocks-loops-groups-switch)
 - [Separate compilation (object mode)](#separate-compilation-object-mode)
 - [Stack: `STK`](#stack-stk)
 - [Arithmetic with a constant](#arithmetic-with-a-constant)
 - [Register-to-register arithmetic](#register-to-register-arithmetic)
+- [Wider moves, shorthand, counted loops, and `*n`](#wider-moves-shorthand-counted-loops-and-n)
 - [Comments](#comments)
+- [Dropped features](#dropped-features)
 - [What MOL1802 doesn't do](#what-mol1802-doesnt-do)
 - [Running the compiler](#running-the-compiler)
 
@@ -73,15 +80,17 @@ next section) -- they don't just always indent by a fixed amount.
 
 ## Pass-through lines
 
-A line is a MOL1802 statement only if it's a chain (`A:B`, including a
-`STK` push/pop chain) or a branch (`cond?/LABEL` or `/LABEL`). Everything
+A line is a MOL1802 statement only if its *shape* is one of the sugar forms
+below -- a chain (`A:B`, including a `STK` push/pop chain), a branch
+(`cond?/LABEL` or `/LABEL`), a skip (`>`/`>>`), a call (`@LABEL`), a conditional
+return (`cond? RETN`), or register shorthand (`Rn++`, `Rn+=k`). Everything
 else -- `asm1802` directives (`ORG`, `EQU`, `DB`, `DW`, `DS`, `ALIGN`,
 `INCLUDE`, `DEFINE`/`IFDEF`/`IFNDEF`/`ELSE`/`ENDIF`, and the object-mode
 directives `PUBLIC`/`EXTRN`/`PROC`/`ENDP`), labels, comments, and raw
-instruction lines you write yourself (including `CALL`, `RETURN`/`RETN`,
-and every `SEX Rn`) -- is copied straight through, completely unchanged.
-This is MOL1802's escape hatch: anything the sugar below doesn't cover,
-write as ordinary `asm1802`.
+instruction lines you write yourself (including `CALL`, the unconditional
+`RETURN`/`RETN`, and every `SEX Rn`) -- is copied straight through, completely
+unchanged. This is MOL1802's escape hatch: anything the sugar below doesn't
+cover, write as ordinary `asm1802`.
 
 A leading label works exactly as it does in `asm1802`: a line starting in
 column 1, with an optional trailing `:`, is a label. It can sit on its own
@@ -154,6 +163,48 @@ never running into the mnemonic.
 If a file has no established convention at all (no indented lines and no
 padded labels anywhere), generated lines fall back to a plain 4-space
 indent.
+
+## Names: aliases
+
+An alias gives a register, half, port, or flag line a meaningful name. Define
+one with `==` on a line starting in **column 1**:
+
+```
+CH      == RF.1             ; character in flight
+ADDR    == R8
+NUM     == RD
+KBD     == PORT(5)
+KEYRDY  == EF2
+```
+
+- The right-hand side must be a *place*: `D`, `Q`, `Rn`, `Rn.0`, `Rn.1` (`Rn'`),
+  `PORT(n)`, `EFk`, or another alias already defined. Anything else is an error
+  pointing you at `EQU`/`=` for naming a constant.
+- `==` (two equals) is the alias operator. A single `=` is the ordinary RCA
+  `EQU` form (`STACK = 0x3FFF`) and passes straight through to `asm1802`.
+- Substitution is textual and whole-word, only in statement operand positions,
+  never in labels, comments, or pass-through lines (`PRT` does not match inside
+  `PRTRDY`). An alias definition emits nothing.
+- An alias of a full register takes a half suffix: `NUM == RD`, then `D:NUM.1`
+  means `D:RD.1`.
+- A name can't shadow `D`, `DF`, `Q`, `X`, `P`, `T`, `EI`, `IE`, `STK`, `PORT`,
+  `R0`-`RF`, `EF1`-`EF4`, or a keyword, and can't be redefined.
+- Aliases are **per file**: they are not visible in an `INCLUDE`d file (define
+  them again in the child if it needs them).
+
+## What MOL1802 reads
+
+MOL1802 copies almost every literal through to `asm1802` **unevaluated** —
+numbers, labels, `LOW x`/`HIGH x`, and arithmetic all pass through so every
+`asm1802` expression form works unchanged. It reads a literal itself only where
+it must compute one:
+
+- a shift count (`D<<3`),
+- an unrolled-repeat count (`*n`),
+- a register-arithmetic offset (`Rn+k`),
+- a switch key (which it XORs against the next).
+
+Everywhere else, what you write is what `asm1802` sees.
 
 ## Operands
 
@@ -244,7 +295,9 @@ written from `D` in turn (`PLO`/`PHI`/`STR`, none of which change `D`, so
 the same value safely reaches every destination). Because of that, fan-out
 is restricted to the operands that are actually `D`-sized transfers:
 
-- **Source:** `D`, an immediate, `Rn.0`/`Rn.1`, or `(Rn...)`.
+- **Source:** `D`, an immediate, `Rn.0`/`Rn.1`, `(Rn...)`, or an
+  [ALU expression](#alu-expressions) whose computed `D` is then fanned out
+  (`D&#0F:R6.1:R6.0`).
 - **Each destination after it:** `D`, `Rn.0`/`Rn.1`, or `(Rn...)`.
 
 A full register (`Rn`, no `.0`/`.1`) isn't allowed as a destination in a
@@ -280,6 +333,41 @@ Rules:
     (R6++):R3.1     ; LDA R6 / PHI R3 -- classic SCRT address unpacking
     (R6++):R3.0     ; LDA R6 / PLO R3
 ```
+
+## ALU expressions
+
+The 1802 ALU is "`D` op something". MOL1802 writes those as a left-to-right
+chain of steps on `D`, each step exactly one 1802 ALU instruction:
+
+```
+    D+#05:D              ; ADI #05
+    D-#05:D              ; SMI #05
+    D&#0F:D              ; ANI #0F
+    D|#80:D              ; ORI #80
+    D^#FF:D              ; XRI #FF
+    R3.0&#0F|#80:D       ; GLO R3 / ANI #0F / ORI #80
+    NIB|(X):CH           ; GLO RF.0 / OR / PHI RF.1  (via aliases)
+    ~D:D                 ; XRI #FF   (ones' complement)
+    -D:D                 ; SDI #00   (negate)
+    D<<4:D               ; SHL SHL SHL SHL
+    D>>1:D               ; SHR
+    D>>DF:D              ; SHRC      (rotate through carry)
+```
+
+- **Strictly left to right, no precedence, no parentheses.** Each step operates
+  on `D`, so statement order is instruction order.
+- **First term:** `D`, `Rn.0`, `Rn.1`, `(Rn)` (any adjust), or an immediate; it
+  is loaded into `D` if not already there.
+- **Later terms:** an operator with an immediate (`+ - & | ^`), a shift
+  (`<<n`/`>>n` with a literal count 1-7, or `<<DF`/`>>DF`), or the memory
+  operand `(X)` (`M(R(X))` -- see [`INP`/`OUT`](#inpout) and `HOMEX` for how `X`
+  is managed). A register half or `(Rn)` as a *later* term is an error: the ALU
+  takes only an immediate or `(X)`, so load it through `D` first.
+- **Destination:** `D`, `Rn.0`, `Rn.1`, or `(Rn...)` (reusing the transfer
+  table's `D ->` store). A full register is not a valid destination here.
+- **`1:Q` / `0:Q`** emit `SEQ` / `REQ`.
+- Every ALU step **clobbers `D`**. `ADI`/`SMI`/`SDI` and the shifts leave `DF`
+  set; `ANI`/`ORI`/`XRI` do not.
 
 ## `INP`/`OUT`
 
@@ -323,23 +411,60 @@ have a polling loop between the `SEX` and the `OUT`/`INP` (a common real
 the `PORT(n)` sugar -- the loop's own branch line sits between the `SEX`
 and the `OUT`, which the one-line rule doesn't allow.
 
-Pairing `PORT(n)` with anything other than exactly `D` is an error too:
+Pairing `PORT(n)` with `D` requires you to own `X`; pairing it with a pointer
+register lets MOL1802 own the `SEX` instead (below). Anything else (a register
+half, an immediate) is an error -- move it through `D` or a pointer first.
+
+### Through a pointer register
+
+Pair `PORT(n)` with a memory operand `(Rn)` and MOL1802 manages the `SEX` for
+you:
+
+| Write | Emits |
+|---|---|
+| `PORT(n):(Rn)` | `SEX Rn` / `INP n` |
+| `PORT(n):(Rn++)` | `SEX Rn` / `INP n` / `INC Rn` |
+| `(Rn):PORT(n)` | `SEX Rn` / `OUT n` / `DEC Rn` |
+| `(Rn++):PORT(n)` | `SEX Rn` / `OUT n` |
+
+A plain `(Rn)` on an `OUT` **preserves the pointer**: `OUT` auto-increments
+`R(X)`, so MOL1802 adds a `DEC Rn` to put it back. Use `(Rn++)` when you want
+the advance kept.
+
+The `SEX Rn` is emitted lazily -- skipped when the line right before is already
+`SEX Rn` (the same one-line lookback as above).
+
+### `HOMEX Rn`
+
+`HOMEX Rn` declares that `X` is `Rn` between statements, for the lines that
+follow. With it in effect:
+
+- a port through the home register emits **no** `SEX` (`(R2):PRT` becomes a bare
+  `OUT 3` / `DEC R2` when `HOMEX R2` is in scope);
+- a port through a *different* register emits `SEX Rother` before and `SEX R2`
+  after, restoring the home.
 
 ```
-    R3.0:PORT(4)     ; ERROR -- move it through D first:
-    R3.0:D
-    D:PORT(4)
+        HOMEX R2
+        KBD:(R2)        ; INP 5            (no SEX -- R2 is home)
+        (R2):PRT        ; OUT 3 / DEC R2
+        PORT(5):(R3)    ; SEX R3 / INP 5 / SEX R2
 ```
+
+`HOMEX` documents an assumption MOL1802 can't otherwise see; a raw line that
+changes `X` yourself is still your responsibility.
 
 ## Branches and conditions
 
 A condition, followed by `/LABEL` (short branch) or `//LABEL` (long
 branch):
 
+Direct tests (no setup instruction, just the branch):
+
 | Condition | Short | Long |
 |---|---|---|
-| `EFk=0?` (`k`=1-4) | `BNk LABEL` | `LBNk LABEL` |
-| `EFk=1?` | `Bk LABEL` | `LBk LABEL` |
+| `EFk=0?` (`k`=1-4) | `BNk LABEL` | `Bk $+5` / `LBR LABEL` |
+| `EFk=1?` | `Bk LABEL` | `BNk $+5` / `LBR LABEL` |
 | `D=0?` | `BZ LABEL` | `LBZ LABEL` |
 | `D<>0?` | `BNZ LABEL` | `LBNZ LABEL` |
 | `DF=0?` | `BNF LABEL` | `LBNF LABEL` |
@@ -347,8 +472,36 @@ branch):
 | `Q=0?` | `BNQ LABEL` | `LBNQ LABEL` |
 | `Q=1?` | `BQ LABEL` | `LBQ LABEL` |
 
+**Flag lines have no long-branch opcode.** The 1802 has `Bk`/`BNk` (short) but
+no `LBk`/`LBNk`, so a long flag-line branch is synthesized as an inverted short
+branch over an `LBR`: `EF1=1? //FAR` emits `BN1 $+5` then `LBR FAR` (the short
+branch skips the 3-byte `LBR` when the flag is clear). Every other condition has
+a real long-branch opcode and emits one instruction.
+
+Compare `D` against an immediate (emits the compare, then the branch):
+
+| Condition | Emits |
+|---|---|
+| `D=#k?` | `XRI #k` / `BZ` |
+| `D<>#k?` | `XRI #k` / `BNZ` |
+| `D<#k?` | `SMI #k` / `BNF` |
+| `D>=#k?` | `SMI #k` / `BDF` |
+| `D>#k?` | `SDI #k` / `BNF` |
+| `D<=#k?` | `SDI #k` / `BDF` |
+
+Operand-first zero tests load/compute the operand into `D`, then branch:
+
+| Condition | Emits |
+|---|---|
+| `Rn.0=0?` | `GLO Rn` / `BZ` |
+| `(Rn)<>0?` | `LDN Rn` / `BNZ` |
+
 A bare `/LABEL` or `//LABEL` (no condition) is an unconditional `BR
 LABEL` or `LBR LABEL`.
+
+**Every compare clobbers `D`.** `D=#0F?` leaves `D` XORed with `#0F`, so a
+second `D=#08?` right after it would test the wrong value -- use a switch for
+several values, or write the second test explicitly (`D^#08:D`).
 
 ```
 WAIT:   EF1=0?/WAIT       ; BN1 WAIT
@@ -361,11 +514,10 @@ works the same as `EF1=0?/WAIT`) -- the examples just write it tight by
 convention.
 
 **`<>0?` only exists for `D`.** `DF` and `Q` are single bits, so `=0?`
-and `=1?` already cover both states -- there's no `DF<>0?` or `Q<>0?`.
-Writing one of those is a plain unrecognized-mnemonic error (the line
-doesn't match any condition, so it isn't treated as MOL1802 syntax at
-all, and gets passed straight through to `asm1802` broken). If you want
-"is `Q` currently on," write `Q=1?`.
+and `=1?` already cover both states -- there's no `DF<>0?` or `Q<>0?`. A
+condition-shaped line (`cond? /LABEL`) whose condition isn't one of the forms
+above is a diagnostic naming the condition, not silently passed through. If you
+want "is `Q` currently on," write `Q=1?`.
 
 MOL1802 never chooses short vs. long for you -- `/` vs. `//` is exactly
 what you wrote, matching how `asm1802` already requires this choice.
@@ -373,11 +525,203 @@ what you wrote, matching how `asm1802` already requires this choice.
 `asm1802`'s own existing check, surfaced the same way any other
 `--assemble` error is.)
 
+### Local, anonymous, and spin labels
+
+Besides ordinary labels, three shorthands let you branch to a nearby point
+without inventing a global name:
+
+```
+RDBYTE: @GETCH
+        DF=1? /.letter       ; branch to this routine's own .letter
+        D+#11:D
+.letter: D-#06:D             ; ".name" is local to the preceding global label
+
+        D=0? /+              ; branch to the next "+"
+        1:Q
++:      0:Q                  ; an anonymous forward target
+
+GETCH:  EF2=0? /.            ; "/." spins on this statement's own address
+```
+
+- **`.name`** is a *local* label, scoped to the most recent ordinary label.
+  It is mangled to `{global}__{name}`, so the same `.done`/`.ok`/`.next` can be
+  reused in every routine without colliding. `/.name` and `//.name` branch to
+  it.
+- **`+`** and **`-`** are *anonymous* labels. `/+` / `//+` branch to the
+  nearest `+` at or after the branch; `/-` / `//-` to the nearest `-` at or
+  before it. A branch with no matching `+`/`-` is an error.
+- **`/.`** (and `//.`) is a *spin*: it branches to the first instruction of its
+  own statement -- `EF2=0? /.` waits in place for the flag, and with a compare
+  it re-runs the compare. If the statement has no label of its own, MOL1802
+  gives it a generated one.
+
+Generated names use a reserved `MOL_` prefix and are per file.
+
+## Skips
+
+The 1802 can skip the next instruction by byte count, with no label:
+
+| Write | Emits | Skips |
+|---|---|---|
+| `>` | `SKP` | the next 1 byte, unconditionally |
+| `>>` | `LSKP` | the next 2 bytes, unconditionally |
+| `D=0? >>` / `D<>0? >>` | `LSZ` / `LSNZ` | the next 2 bytes, if the condition holds |
+| `DF=1? >>` / `DF=0? >>` | `LSDF` / `LSNF` | " |
+| `Q=1? >>` / `Q=0? >>` | `LSQ` / `LSNQ` | " |
+| `IE=1? >>` | `LSIE` | " |
+
+```
+        DF=0? >>           ; LSNF
+        D+#07:D            ; ADI, skipped when DF=0
+```
+
+The bare `>` is the code-sharing trick: one entry point falls into a one-byte
+instruction while a second jumps past it.
+
+- There is **no conditional one-byte skip**: `cond? >` is an error (the 1802 has
+  no such opcode), suggesting `cond? >>` for a two-byte instruction or
+  `cond? /+` to branch past anything.
+- A flag line (`EFk`) has no conditional-skip form.
+- You are responsible for the skipped instruction being the right size (1 byte
+  after `>`, 2 after `>>`); `asm1802` assembles whatever follows.
+
 ## Call and return
 
-`CALL LABEL`, `RETURN`, and `RETN` pass straight through to `asm1802`'s
-existing pseudo-ops (`SEP R4`/`DW addr` and `SEP R5`). MOL1802 adds no
-logic of its own here.
+`@LABEL` is a call: it lowers to `CALL LABEL` (the SCRT `SEP R4`/`DW addr`
+pseudo-op). The raw `CALL LABEL` still works too, as a pass-through; `@LABEL` is
+just the shorter spelling.
+
+```
+        @PUTS              ; CALL PUTS
+```
+
+**Inline arguments.** A comma-separated list after the target emits a `DB`
+(byte) list right after the call, for a subroutine that reads its arguments
+inline from the return address:
+
+```
+        @PUTS "Hello",0    ; CALL PUTS / DB "Hello",0
+        @VECTOR DW A,B     ; CALL VECTOR / DW A,B  (DW selects words)
+```
+
+The list is copied through to `asm1802` unchanged. The default directive is
+`DB`; write `DW` before the list for words. (Inline arguments are not allowed
+inside a one-line `{ ... }` group.)
+
+**Conditional call.** Because SCRT `CALL` is unconditional (`SEP R4`), a
+`cond? @LABEL` branches *around* the call on the inverse condition rather than
+making the call itself conditional:
+
+```
+        DF=1? @PUTS        ; BNF MOL_Cn / CALL PUTS / MOL_Cn:
+```
+
+The generated branch-around label (`MOL_Cn`) is short, so the call and any
+inline data must stay within short-branch reach -- the same rule a block guard
+follows. A guarded call with arguments branches over the data too.
+
+**Return.** The unconditional `RETURN` and `RETN` pass straight through to
+`asm1802`'s `SEP R5` pseudo-op (they are synonyms). A conditional
+`cond? RETN` / `cond? RETURN` branches around the `RETN` on the inverse
+condition, the same branch-around shape as a guarded call:
+
+```
+        D=0? RETN          ; BNZ MOL_Cn / RETN / MOL_Cn:
+```
+
+## Control flow: blocks, loops, groups, switch
+
+Structured control flow expands to the documented branch sequences. Every
+construct's first generated line carries a `; <original>` comment, and generated
+labels use a reserved `MOL_BK{n}_...` prefix (per file). Branch size is yours to
+choose: `{` is short, `//{` long; a `//` sizes only that construct's own
+branches (a `break` inside is sized separately).
+
+### Blocks
+
+A `cond? { ... }` block runs its body only when the condition holds. It expands
+to an inverse branch past the body (the guard is tested on entry, so the body
+may change `D`):
+
+```
+        DF=1? {
+            @STAR
+        }
+```
+```
+        BNF MOL_BK0_else   ; guard: skip the body when DF=0
+        CALL STAR
+MOL_BK0_else:
+```
+
+`cond? { ... } else { ... }` adds the then->past-else branch:
+
+```
+        D=0? { 1:Q } else { 0:Q }
+```
+expands to the guard (to the `else` label), the then-body, a `BR` past the else,
+the `else` label, the else-body, and the end label.
+
+### One-line groups
+
+`cond? { a, b, c }` guards several statements on one line. Elements split on
+top-level commas and are `STK`-aware (a `R10,R9:STK` chain's own commas stay
+with it). Each element is a MOL1802 statement or a raw `asm1802` line; a nested
+`{` is not allowed one-line (use the multi-line form).
+
+```
+        DF=0? { @SPACE }       ; BDF MOL_BK0_end / CALL SPACE / MOL_BK0_end:
+```
+
+### Loops
+
+```
+        while { ... }          ; endless; leave with break
+        while cond? { ... }    ; test at the top
+        do{ ... }while cond?   ; test at the bottom
+```
+
+- `while {` is an endless loop: a top label, the body, and an unconditional
+  branch back to the top. Leave it with `break`.
+- `while cond? {` tests at the top -- an inverse branch past the loop before the
+  body each pass.
+- `do{ ... }while cond?` tests at the bottom -- the body, then a branch back to
+  the top while the condition holds.
+- `break` / `continue` (and `cond? break` / `cond? continue`) leave / restart
+  the innermost loop; `continue` in a top-tested loop re-runs the test. Loops
+  nest. Long forms: `//break`, `//continue`.
+- `while` / `}while` without a `?` on the condition is an error, as is the
+  retired `loop` keyword (write `while {`).
+
+```
+        while {
+            @GETCH
+            D=0? break         ; BZ MOL_BK0_end
+        }
+```
+
+### Switch
+
+`D? { k1:/L1 k2:/L2 ... else:/LE }` branches on the value in `D`. Keys are
+literal or character constants only (a label or expression key is an error, as
+is a duplicate key). The compiler XOR-folds consecutive keys so `D` is never
+reloaded, which means **`D` is 0 at each matched target** and has been XORed
+along the way on fall-through:
+
+```
+        D? { 'D'://DUMP  'E'://ENTER  else://ERR }
+```
+```
+        XRI #44            ; 'D'; D==0 here iff the key was 'D'
+        LBZ DUMP
+        XRI #01            ; incremental: 0x44 ^ 0x45 ('E')
+        LBZ ENTER
+        LBR ERR            ; else
+```
+
+Write `D? keep { ... }` to restore `D` to its original value on fall-through (a
+final `XRI` undoing the accumulated fold). Each arm is `key:/L` (short) or
+`key://L` (long); `else:/L` is optional.
 
 ## Separate compilation (object mode)
 
@@ -443,8 +787,10 @@ Every byte read uses `LDXA` except the very last one overall, which uses
 points-to-next-free" stack convention used throughout this project's
 hand-written 1802 code.
 
-**The comma list is reserved for `STK`.** Writing a comma anywhere else
-(`R3,R4 : D`) is a parse error, not a general chain feature.
+**The comma list in a *chain* is for `STK`.** Writing a comma in a chain
+elsewhere (`R3,R4 : D`) is a parse error. (Commas do separate inline call
+arguments in `@L a,b` and the elements of a one-line `cond? { a, b }` group --
+those are different constructs, not chains.)
 
 **`STK` is always assumed to already be `R2`, set by a `SEX R2` you write
 yourself. Unlike everything else in this guide that touches `X`, a `STK`
@@ -515,6 +861,51 @@ register, `R6`:
   the line right before doesn't already guarantee `X` is `R6` (unlike
   `STK`, which never checks or inserts at all).
 
+## Wider moves, shorthand, counted loops, and `*n`
+
+**16-bit and memory-to-memory moves.** A full register moves through a
+post-increment pointer, high byte first (the SCRT address idiom), and one
+pointer copies a byte to another:
+
+```
+    (R6++):R3          ; LDA R6 / PHI R3 / LDA R6 / PLO R3
+    R3:(R4++)          ; GHI R3 / STR R4 / INC R4 / GLO R3 / STR R4 / INC R4
+    (R3++):(R4++)      ; LDA R3 / STR R4 / INC R4   (memory to memory)
+```
+
+**Register shorthand.**
+
+| Write | Emits |
+|---|---|
+| `Rn++` / `Rn--` | `INC Rn` / `DEC Rn` |
+| `Rn+=k` / `Rn-=k` | the same as `Rn+k:Rn` / `Rn-k:Rn` |
+| `Rn:P` | `SEP Rn` |
+| `Rn:X` | `SEX Rn` |
+
+**Counted loops** decrement and branch while nonzero:
+
+```
+LOOP:   ...
+        CNT--<>0? /LOOP      ; DEC CNT / GLO CNT / BNZ LOOP / GHI CNT / BNZ LOOP
+        CNT.0--<>0? /LOOP    ; GLO CNT / SMI 1 / PLO CNT / BNZ LOOP  (true 8-bit)
+```
+
+`Rn--<>0?` uses the 16-bit `DEC` and tests both halves (an 8-bit counter that
+starts at 0 borrows into the high byte). `Rn.0--<>0?` is a true 8-bit decrement
+that leaves `Rn.1` alone (and clobbers `DF`).
+
+**`*n` repeat** copies a statement `n` times -- a bare mnemonic, a chain, or an
+`@` call:
+
+```
+    NOP*5              ; five NOPs
+    (R3++):(R4++)*8    ; the byte move, unrolled eight times
+```
+
+`LDI 2*5` stays an arithmetic expression (two tokens, mnemonic + operand), not a
+repeat. A `*n` statement can't carry a label (it would define the label `n`
+times).
+
 ## Comments
 
 A `;` comment on a MOL1802 statement line is preserved, attached to the
@@ -540,6 +931,25 @@ file stays traceable back to what you wrote:
     LDI LOW(BUFF)
     PLO R4
 ```
+
+## Dropped features
+
+Some constructs from early MOL1802 drafts were removed; MOL1802 gives them no
+special meaning and passes them straight through to `asm1802`:
+
+- **`PROC` / `SAVE` / `ENDP`** as a *procedure-definition with automatic
+  register save* are gone. (`PROC` and `ENDP` still pass through as `asm1802`'s
+  own object-mode directives -- see "Separate compilation" above. Write any
+  register save yourself with a `STK` chain.)
+- **`RESERVED`** (a "these registers are off-limits" declaration) is gone; it is
+  passed through, so `asm1802` rejects it as an unknown mnemonic. Delete it.
+- **`PAGE`** as a MOL1802 keyword is gone (`PAGE` is fine as an ordinary label
+  or `EQU` name).
+- The **`loop`** keyword is gone; write `while { ... }` for an endless loop. A
+  stray `loop` is a diagnostic pointing you at `while`.
+
+Everything else a draft may have used that isn't documented in this guide is,
+as always, handed to `asm1802` untouched.
 
 ## What MOL1802 doesn't do
 
