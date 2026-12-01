@@ -64,13 +64,13 @@ OUTCR:  #0D:D
         @PUTC
         #0A:D                   ; LF
         >>
-COLON:  #3A:D
+COLON:  ':':D
         >>
-PROMPT: #3E:D
+PROMPT: '>':D
         >>
-SPACE:  #20:D
+SPACE:  ' ':D
         >>
-STAR:   #2A:D
+STAR:   '*':D
         D:CH
         //PUTC
 
@@ -220,7 +220,6 @@ JUMP:   NUM:R3
         R3:P
 
 ; ---- Keyboard in, printer out -----------------------------------------------
-        PAGE {                          ; short branches below must stay in one page
 GETCH:  KEYRDY=0? /.                    ; wait for a keypress
         KBD:(R2)                        ; INP 5 -> (R2) and D
         D:CH
@@ -235,13 +234,3 @@ PUTC:   CH:(R2)                         ; char staged for OUT
         (R2):PRT                        ; OUT 3, then put R2 back
 .done:  CH:D                            ; return the char in D
         RETURN
-        }
-
-; ---- Position-dependent code: its short branches assume this exact address --
-        ORG 0x01BA
-        DB 0xF8,0xDD,0xAC,0xF8,0x09,0xAF,0x7B,0xDC
-        DB 0x28,0x9F,0x76,0xBF,0x33,0xCA,0x7B,0x38
-        DB 0x7A,0x2F,0x8F,0x3A,0xC1,0x7A,0xDC,0x50
-        DB 0x72,0xBF,0x72,0xAF,0x72,0xAC,0xF0,0xBC
-        DB 0x9F,0xD5,0xD3,0x43,0xC4,0xC4,0xC4,0xC4
-        DB 0xC4,0xFF,0x01,0x3A,0xDE,0x30,0xDC

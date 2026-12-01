@@ -190,6 +190,13 @@ Any single-byte readable operand may start a chain, and ALU steps follow it:
 - **`DF` afterwards** is whatever the last instruction that affects it left
   (`ADI`, `SMI` and the shifts set it; `ANI`, `ORI`, `XRI` do not).
 
+## 5.5 Assigment Chaining
+Would like to have ability to chain assignments.
+
+  (R5):D  D:R6.1  D:R6.0   can be written as (R5):R6.1:R6.0
+  because of the nature of the 1802 the use and changed value of D is
+  assumed.
+
 ## 6. Conditions
 
 A condition ends in `?` and is followed by an action: a branch (`/L` short,
@@ -352,7 +359,7 @@ by `DEC Rn`. With `++` the increment is kept.
     R2:X               ; SEX R2
 ```
 
-## 12. Calls and procedures
+## 12. Calls
 
 ```
     @PUTS              ; CALL PUTS
@@ -362,31 +369,6 @@ by `DEC Rn`. With `++` the increment is kept.
 
 SCRT `CALL` is `SEP R4` plus a `DW`, so it cannot be conditional; the sugar
 branches around it.
-
-### Procedures
-
-```
-SEND:   PROC SAVE RF,RC
-        ...
-        D=0? RETURN
-        ...
-        RETURN
-        ENDP
-```
-
-- On entry `PROC SAVE a,b` pushes each register in list order
-  (`GHI` / `STXD` / `GLO` / `STXD`).
-- Every `RETURN` inside the procedure expands to the mirrored pops in reverse
-  order (`IRX` / `LDXA` / `PLO` / `LDX` / `PHI`) and then `RETN`. A conditional
-  `RETURN` gets its own copy. `RETURN` outside a `PROC` is the plain
-  pass-through.
-- **`PROC SAVE` requires `HOMEX R2`**, because it pushes with `STK`.
-- **`D` at the return.** The pops clobber `D`, and SCRT hands back whatever `D`
-  holds at `RETN`. The last register popped leaves its high byte in `D`, so
-  **list `RF` first**: it is then popped last, `D` = `RF.1`, and under SCRT
-  `RF.1` is the value `D` had on entry. This is the rule for any SCRT
-  procedure that returns its argument.
-- `RESERVED` is not applied to the pushes and pops (section 14).
 
 ### Inline call arguments
 
@@ -521,35 +503,7 @@ expands to
 - Compare conditions are the better tool for a single test; the switch is the
   one for several values.
 
-## 14. Checked conventions
-
-### `RESERVED`
-
-```
-        RESERVED R2,R4,R5,R6
-```
-
-From this line to the end of the file, a MOL1802 statement that **writes** a
-reserved register is an error. That includes `Rn`, `Rn.0`, `Rn.1`, the `++` and
-`--` forms, `Rn+=k`, register arithmetic, `STK` pops into it, and the pointer
-in `(Rn=expr)`. Reads are always fine.
-
-- Raw `asm1802` lines are not parsed and not checked; writing one is the
-  deliberate way to override.
-- The compiler's own use of `R2` (as the `STK` pointer) and `R6` (as scratch)
-  never triggers the check, nor do the `PROC SAVE` pushes and pops.
-- An alias may be named: with `PTR == R3`, `RESERVED PTR` reserves `R3`.
-- The scope is the rest of the file, so place it after the code that must
-  write those registers (for example after the SCRT routines).
-
-### Page placement
-
-There is no page directive. A short branch that does not reach is already an
-`asm1802` error, and that is the only hazard a page directive would guard, so
-the language adds nothing for it. Position-dependent data (for example code
-copied verbatim with `DB` whose short branches assume an address) is pinned with
-`ORG`; a backwards `ORG` is an assembler error, so growth cannot silently
-overwrite it.
+## 14. This topic has been removed on purpose.
 
 ## 15. Diagnostics
 
@@ -631,7 +585,7 @@ the waveform and cycle spacing for `41` are identical to the original block.
 
 - **Long branches on flag lines do not exist on the 1802.** The existing guide's
   condition table lists `LBNk` and `LBk`, but the CDP1802 has long branches only
-  on `Q`, `Z` and `DF`. Either `asm1802` synthesizes them (an inverted short
+  on `Q`, `Z` and `DF`. Either `mol1802` synthesizes them (an inverted short
   branch over an `LBR`) or the table needs correcting. The prototype rejects
   them.
 - **Expression forms.** The transpiler emits `LDI HIGH(expr)`, `LDI LOW(expr)`
@@ -660,41 +614,6 @@ the waveform and cycle spacing for `41` are identical to the original block.
 - **Comments.** The first generated line of a multi-instruction statement
   carries the original statement as written; character literals and alias names
   appear as the programmer typed them.
-- **Optional relaxation.** An opt-in flag could assemble, upgrade out-of-page
-  short branches to long, and repeat until stable. It stays a driver around the
-  existing assembler step, and the default remains the programmer's `/` or
-  `//`.
-- **Statement recognition.** Classify a line by shape: label, directive,
-  `NAME ==`, chain (`:` outside parentheses and quotes), condition (`?`),
-  block or keyword. Anything else is passed through verbatim.
-
-## 19. Rollout
-
-1. **Local rewrites.** Aliases, character literals, ALU ops and accumulator
-   expressions, compares, local and anonymous labels, skips, shorthand, `@` and
-   `RETURN`, `1:Q`/`0:Q`, the line map. No state beyond the label counters.
-2. **X-aware forms.** Port I/O and `HOMEX`, 16-bit and memory-to-memory moves,
-   `(Rn=expr)`, `*n`, `RESERVED`, `PROC SAVE`.
-3. **Control flow.** Blocks, `while`/`do`, `break`/`continue`, one-line groups,
-   switch, inline call arguments.
-4. **Optional.** Branch relaxation, 16-bit equality, the specified-only forms in
-   section 16.
-
-## 20. Considered and rejected
-
-- **`PAGE { }`.** Removed; see section 14.
-- **`loop{`.** Replaced by `while {`.
-- **Automatic save and restore of `D` around `(Rn=expr)`.** It would hide a
-  dependency on `X` being `R2`; the error with a manual workaround is clearer.
-- **Full expression precedence.** It would obscure which instructions are
-  generated.
-- **Register swap (`R3<>R7`).** It needs two temporaries the 1802 lacks, so the
-  expansion would be a surprise.
-- **A compiler-chosen branch size.** Needs address knowledge only the assembler
-  has, and breaks the rule that you choose.
-- **MOL-level macros.** It is not known how `asm1802` treats `DEFINE` bodies, so
-  this is deferred.
-- **A conditional 1-byte skip.** There is no such instruction.
 
 ## 21. Worked examples
 

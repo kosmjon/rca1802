@@ -1,0 +1,63 @@
+; Disassembly of "simple.code"
+;
+; Code  Code   Segment   Segment  Seg Machine   System
+; Addr  Leng   Name      Kind     Num Type      Version
+; ----- -----  --------  -------- --- --------- --------
+;     1    98  HELLO     LINKED     1 P-Code LE 3.0
+;
+; Procedure 1:
+0000: 00                p1_0:   SLDC    0
+0001: AB 03                     SRO     3
+0003: 01                        SLDC    1
+0004: AB 04                     SRO     4
+0006: EB                p1_2:   SLDO    4
+0007: 05                        SLDC    5
+0008: C8                        LEQI
+0009: A1 0C                     FJP     p1_3
+000B: EA                        SLDO    3
+000C: EB                        SLDO    4
+000D: 82                        ADI
+000E: AB 03                     SRO     3
+0010: EB                        SLDO    4
+0011: 01                        SLDC    1
+0012: 82                        ADI
+0013: AB 04                     SRO     4
+0015: B9 F6                     UJP     p1_2
+0017: B6 01 03          p1_3:   LOD     1, 3
+001A: D7                        NOP
+001B: A6 1B 55 43 53            LSA     27, "UCSD P-CODE TEST OK. SUM = "
+      44 20 50 2D 43
+      4F 44 45 20 54
+      45 53 54 20 4F
+      4B 2E 20 53 55
+      4D 20 3D 20
+0038: 00                        SLDC    0
+0039: CD 00 13                  CXP     0, 19           ; fwritestring
+003C: 9E 00                     CSP     IOCHECK
+003E: B6 01 03                  LOD     1, 3
+0041: EA                        SLDO    3
+0042: 00                        SLDC    0
+0043: CD 00 0D                  CXP     0, 13           ; fwriteint
+0046: 9E 00                     CSP     IOCHECK
+0048: B6 01 03                  LOD     1, 3
+004B: CD 00 16                  CXP     0, 22           ; fwriteln
+004E: 9E 00                     CSP     IOCHECK
+0050: C1 00             p1_1:   RBP     0
+; Procedure 1 Jump Table:
+0052: 4C 00                     .word   $ - p1_2
+; Procedure 1 Attribute Table:
+0054: 04 00                     .word   4               ; data size
+0056: 04 00                     .word   4               ; param size
+0058: 08 00                     .word   $ - p1_1        ; exit ic
+005A: 5A 00                     .word   $ - p1_0        ; enter ic
+005C: 01                p1_at:  .byte   1               ; procedure number
+005D: 00                        .byte   0               ; lex level
+
+;
+; Procedure dictionary:
+;
+005E: 02 00                     .word   $ - p1_at       ; procedure 1
+0060: 01                        .byte   1               ; segment number
+0061: 01                        .byte   1               ; number of procedures
+;
+; ------------------------------------------------------------------

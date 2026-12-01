@@ -1,226 +1,249 @@
-# Design: MOL1802 Enhancements (first batch)
+# Design: MOL1802 Enhancements
 
 ## Overview
 
 This design extends the v1 pipeline (`classify.rs` → `parser.rs` → `lower.rs`,
 with `xtrack.rs` for the one-line `SEX` lookback and `includes.rs` for `.m18`
-includes). It adds features in roughly dependency order; each maps to specific
-v1 modules and preserves v1's invariants except where a requirement amends them.
+includes) to the full feature set in `requirements.md`. Every feature is a
+local, statement-by-statement rewrite to `asm1802` text; none needs the
+assembler's address knowledge. V1 invariants hold except where a requirement
+amends them.
 
-The guiding constraints carried from v1:
+Carried-forward constraints:
 
-- **Transpiler only.** Every feature is a local, statement-by-statement rewrite
-  to `asm1802` text. No feature needs the assembler's address knowledge.
+- **Transpiler only.** The pass-through escape hatch and `asm1802`'s page check,
+  expression handling and output formats do the heavy lifting.
 - **Shape-based classification.** A line's kind is decided syntactically before
   any semantic parse.
-- **Minimal evaluation.** MOL1802 reads a literal only for shift counts and
-  `*n` repeat counts (Decision D1), reusing the existing number reader that
-  already handles `Rn+k`.
+- **Minimal evaluation.** MOL1802 reads a literal only for shift counts, `*n`,
+  `Rn+k`, and switch keys (Decision D1).
+- **Per-file state.** Aliases, the scratch byte, `xtrack`, and generated-label
+  prefixes are all per-file. Nothing crosses `INCLUDE` (Decision D3).
 
-New shared state, the one deliberate exception to "each file transpiles alone":
-an **alias table** threaded parent→child through the include pipeline
-(Requirement 12.6).
+The acceptance target (`requirements.md` §13) drives the test suite: the whole
+design must make `files2/enhvidmon_x.m18` transpile and assemble.
+
+## Pre-lexing pass: character literals (Decision D8, Req 1.3/1.4)
+
+Before classification, a single left-to-right scan rewrites every character
+literal `'c'` to `#NN`, honoring the escapes and the word-boundary rule
+(`R3'` is not a literal; quotes inside `"..."` and the `';'` case are skipped).
+This keeps every downstream rule written only in terms of `#NN`. The generated
+comment keeps the statement as originally written, so the scanner records the
+original text for the comment alongside the rewrite.
 
 ## Module impact map
 
-| Requirement | classify | ast | parser | lower | xtrack | includes |
-|---|---|---|---|---|---|---|
-| 12 Aliases | new shape | — | substitute | — | — | thread table |
-| 13 ALU expr | — | new nodes | new chain parse | new emit | — | — |
-| 14 Anon labels | new shape | — | target parse | label gen | — | per-file prefix |
-| 15 Port I/O | — | — | mem+PORT pair | lazy SEX | reuse | — |
-| 16 Wide moves | — | maybe | full-reg mem | new emit | — | — |
-| 17 Counted loop | cond shape | new cond | parse | new emit | — | — |
-| 18 Groups | new shape | new stmt | group split | expand | — | per-file prefix |
+| Requirement | prelex | classify | ast | parser | lower | xtrack | includes |
+|---|---|---|---|---|---|---|---|
+| 1 Lexical/char lits | rewrite | — | — | — | — | — | — |
+| 2 Aliases (`==`) | — | new shape | — | substitute | — | — | per-file table |
+| 3 ALU / `(X)` / Q | — | — | nodes | chain parse | emit | — | — |
+| 4 Assignment chain | — | — | multi-dest | split `:` | fan-out emit | — | — |
+| 5 Conditions | — | cond scan | cond kinds | — | branch emit | — | — |
+| 6 Labels (`.`/`+`/`-`/`/.`) | — | label/branch | — | target parse | name gen | — | per-file prefix |
+| 7 Skips | — | shape | — | — | emit + size check | — | — |
+| 8 Ports / HOMEX | — | HOMEX dir | — | mem+PORT | lazy SEX | reuse | — |
+| 9 Moves/loops/`*n`/`(Rn=expr)`/shorthand | — | cond shape | nodes | parse | emit | — | — |
+| 10 Calls | — | `@`/cond shape | — | parse | branch-around emit | — | — |
+| 11 Blocks/loops/groups/switch | — | shapes | stmts | split | expand | — | per-file prefix |
+| 12 Diagnostics | all | all | — | all | all | — | — |
+| Dropped (RESERVED/PROC/PAGE) | — | force pass-through | — | — | — | — | — |
 
 ## Stages
 
-### A. Aliases (Requirement 12)
+Stages are ordered by the proposal's maturity tiers (exercised features first),
+matching `requirements.md` §13 so the acceptance target is reachable early.
 
-**Classifier.** Add a fourth column-1 shape alongside "label" and
-"label + statement": a line matching `NAME = OPERAND` where `NAME` starts in
-column 1, there is a single top-level `=`, and no `?` appears. This is
-distinguishable from a condition (always indented, always has `?`) and from a
-chain (uses `:`, not `=`). The classifier returns a new `Classification::Alias
-{ name, operand_text }`, and the re-merge step emits nothing for it.
+### A. Character-literal pre-lex + lexical rules (Req 1)
 
-**Alias table.** A `BTreeMap<UpperName, String>` mapping the upper-cased alias
-name to the bound operand's source text. Substitution happens in the parser:
-when an operand token is about to be matched against the grammar, if its
-upper-cased form is an alias, the bound text is parsed in its place. Because the
-value is operand *text*, an alias can name `Rn.0`, `PORT(4)`, `EF1`, etc., and
-it slots into any operand position uniformly.
+A `prelex(source) -> (rewritten, comment_map)` pass. The scanner tracks string
+state and word-boundary context so `'('`→`#28`, `D-'A':D`→`D-#41:D`,
+`D<>','?`→`D<>#2C?`, while `R3'` and `"a';b"` are untouched. Downstream sees only
+`#NN`. Keyword recognition (Req 1.6) is a start-of-statement check in the
+classifier.
 
-**Validation** (parser/classifier): reject reserved names (12.4) via a fixed
-set; a bad RHS surfaces as the normal operand error from re-parsing the bound
-text (12.5); a reserved or malformed RHS that is not a place operand errors with
-the "use EQU for constants" hint (12.2); redefining an in-scope name errors
-(12.7).
+### B. Aliases (Req 2, Decision D2/D3)
 
-**Cross-include (12.6).** `transpile_tree` in `main.rs`/`includes.rs` currently
-transpiles each file independently. Change it to thread an `inherited: &AliasTable`
-argument: a file starts with its parent's table (empty for the root), collects
-its own aliases as it classifies, and passes the merged table to each child it
-`INCLUDE`s, in source order, so a child sees only aliases defined before its
-`INCLUDE`. The merged table is **not** returned to the parent (one-directional).
-Redefinition check spans the inherited table too (12.7). This is the sole
-cross-file state; the scratch byte and `xtrack` reset stay per-file.
+**Classifier.** A column-1 `NAME == OPERAND` (double `=`, no `?`) →
+`Classification::Alias { name, operand_text }`; emits nothing. A single-`=` line
+is a pass-through (RCA `EQU`). Distinguished from a chain (`:`) and a condition
+(indented, `?`).
 
-### B. ALU accumulator operations (Requirement 13)
+**Alias table.** Per-file `BTreeMap<UpperName, String>` from name to bound
+operand text. Substitution in the parser: when an operand token is matched, if
+its upper-cased form is an alias (whole word), parse the bound text in its place.
+A full-register alias plus a `.0`/`.1` suffix composes (`NUM == RD`, `D:NUM.1`).
 
-**AST.** Add an accumulator-expression statement: a first term (`D` or an
-immediate for the degenerate `imm:D`) followed by a list of ALU steps, then a
-destination. A step is `(Op, Imm)` for the binary immediate ops, a unary
-(`Not`, `Neg`), or a shift `(Dir, count | DF)`.
+**Validation.** Reserved-name set rejects shadowing (2.5); a bad RHS re-parses to
+the normal operand error, or the "use EQU/`=`" hint if not a place operand (2.2);
+redefinition errors (2.5). No cross-include threading — the table is created
+fresh per file in `transpile_tree`.
 
-**Parser.** When a chain's left side begins with `D` (or is `~D`/`-D`) and
-contains an ALU operator (`+ - & | ^ << >> ~`) outside the destination, parse it
-as an accumulator expression rather than a plain transfer. Split on the operator
-tokens left to right; each operator must be followed by an immediate (or `DF`
-for a shift). A register half or `(Rn)` as a later term is the 13.6 error.
+### C. Byte arithmetic / accumulator expressions / Q (Req 3, Decision D7)
 
-**Lowering.** Emit one instruction per step in order: `ADI/SMI/SDI/ANI/ORI/XRI`
-with the immediate text passed through; `~D`→`XRI #FF`; `-D`→`SDI 0`; shifts
-unrolled `count` times (count read by the number reader, 1..=7, else 13.4
-error); `SHLC/SHRC` for the `DF` shift. The final destination reuses the v1
-transfer table's "D → dest" rows (`PLO`/`PHI`/`STR`). The first-line comment is
-the original statement; the reference notes the `DF`-setting instruction (13.7).
+**AST.** An accumulator expression: a first term, an ordered list of steps, a
+destination. Step kinds: immediate op `(Op, Imm)`; memory op `(Op, X)` for the
+`(X)` forms, with a carry flag for `ADC`/`SMB`/`SDB`; unary `Not`/`Neg`/`DfIntoD`;
+shift `(Dir, count | DF)`. `1:Q`/`0:Q` is a tiny dedicated node (`SEQ`/`REQ`).
 
-### C. Anonymous labels (Requirement 14)
+**Parser.** A chain whose running value is `D` and that contains an ALU operator
+(`+ - & | ^ << >> ~`) outside the destination parses as an accumulator
+expression. Split left to right; each binary step is followed by an immediate or
+`(X)` (a register half or `(Rn)` after the first term is the 3.8 error). RMW
+shorthands `+= -=` ... apply to `(Rn)` and desugar to a step plus a store to the
+same pointer (3.10 self-modify check).
 
-**Classifier.** A line that is exactly `+` or `-` (optional trailing `:`) in a
-label position is an anonymous-label definition. A branch tail `/+`, `//+`,
-`/-`, `//-` is recognised by the existing branch classifier (extend
-`is_branch_tail` to accept `+`/`-` as the whole target).
+**Lowering.** One instruction per step in order (3.3/3.4/3.5/3.6); shifts unroll
+(count 1..=7, else error); final store via the v1 D→dest rows. First-line comment
+is the original statement; the reference documents `DF` effects (3.11).
 
-**Resolution.** During lowering, keep a per-file counter. Each `+`/`-` definition
-becomes a generated label `MOL_P{n}` / `MOL_M{n}` (per-file prefix like the
-scratch byte, for include hygiene, 14.3). A `/+` resolves to the next `+` label
-at or after it; `/-` to the previous `-`. Because MOL1802 emits in source order,
-this is a single forward/backward scan over the emitted label positions; if the
-one-pass model makes "next forward label" awkward, assign anonymous-label names
-on a pre-pass that walks the file once recording positions, then resolve
-branches against that list. No target is the 14.2 error.
+### D. Assignment chaining (Req 4)
 
-### D. Pointer-aware port I/O (Requirement 15)
+**Parser.** Split a chain on top-level `:` into N≥2 segments (STK-aware, so a
+`STK` list's commas are intact). Segment 0 is the source (half/mem/imm/accumulator
+expression); segments 1..N are destinations.
 
-**Parser.** Recognise a chain where one side is `PORT(k)` and the other is a
-memory operand `(Rn...)` (today only `D` pairs with `PORT`).
+**Lowering.** Lower segment 0 to leave the value in `D`; emit each destination's
+D→dest store in order (`PHI`/`PLO`/`STR`), relying on every store preserving `D`.
+A destination segment that the D→dest table cannot write (a full register, a
+second source) is the 4.3 error. `R0.1:R3.1:R4.1:R5.1` → `GHI R0`/`PHI R3`/
+`PHI R4`/`PHI R5`.
 
-**Lowering.** For `(Rn++):PORT(k)`: emit `SEX Rn` through the existing `xtrack`
-lazy-insert (only if the prior emitted line is not already that `SEX`), then
-`OUT k`, then the post-increment if present. For `PORT(k):(Rn...)`: `SEX Rn`
-(lazy), `INP k`, then the adjust. `HOMEX Rn` (15.4) is a directive the classifier
-records; when set, each generated port `SEX Rm` is followed by `SEX Rn`. Reuse
-`xtrack.rs` unchanged for the lookback (15.3).
+### E. Conditions (Req 5)
 
-### E. Wider memory moves and pointer loads (Requirement 16)
+**Classifier/AST.** The condition scan recognises each form in the 5.2 table
+plus the operand-first variants (5.3) and the counted-loop forms (5.4, stage I).
+Each condition carries its exact inverse for blocks/skips.
 
-**Lowering.** Extend the transfer table:
+**Lowering.** Emit the compare instructions (`XRI`/`SMI`/`SDI` as needed) then the
+branch opcode. Operand-first conditions emit the load/compute into `D` first.
+Flag-line long branches are synthesized (Decision D9, stage J).
 
-- `(Rn++):Rm` (full register dest) → `LDA Rn / PHI Rm / LDA Rn / PLO Rm`
-  (high byte first, matching the SCRT unpack idiom already in the guide).
-- `Rm:(Rn++)` → the mirror (`GHI Rm / STR Rn / INC Rn / GLO Rm / STR Rn / INC Rn`).
-- `(Rn++):(Rm++)` → `LDA Rn / STR Rm / INC Rm`.
-- `*n` suffix: the parser strips a trailing `*n` (n read by the number reader,
-  1..=256) and lowering repeats the whole emission `n` times.
+### F. Labels: local, anonymous, spin (Req 6, Decision D4)
 
-**`(Rn=expr)` pointer-load.** Parse `(Rn=expr)` as a memory operand variant
-carrying an `expr` to load into `Rn` first. Lowering sets the pointer
-(`LDI HIGH(expr)/PHI Rn/LDI LOW(expr)/PLO Rn`) before evaluating the other side.
-The D-clobber rules (16.4) are enforced in lowering: a source that needs `D`
-preserved across the pointer load (`D:(Rn=expr)`, an accumulator expression into
-it, or a fan-out destination), and a source that reads `Rn` itself, are errors
-with the suggested-fix messages. As a source (`(R7=BUF):D`) the clobber is
-harmless; as a destination with an immediate/half source, the source is read
-after the pointer is set.
+**Classifier.** `.name` (optional `:`) is a local-label definition; `+`/`-`
+(optional `:`) are anonymous; `is_branch_tail` is extended to accept `/.name`,
+`/+`, `/-`, `/.` (and `//` forms) as whole targets.
 
-### F. Counted-loop conditions (Requirement 17)
+**Resolution.** A per-file pre-pass walks the file recording label positions.
+`.name` mangles to `{most-recent-non-dot-label}__{name}` (valid `asm1802`
+identifier chars). `+`/`-` become per-file-prefixed generated names
+(`MOL_P{n}`/`MOL_M{n}`); `/+` resolves to the next `+` at/after, `/-` to the
+previous `-` at/before. `/.` resolves to a generated label emitted at the first
+instruction of the current statement. No target is the 6.2 error.
 
-**AST/parser.** Add a condition form `RegDecNonzero { reg, half: Option<Half> }`
-recognised by the classifier's condition scan (`Rn--<>0?` / `Rn.0--<>0?` before
-`/`/`//`).
+### G. Skips (Req 7)
 
-**Lowering.**
+**Lowering.** `>`→`SKP`, `>>`→`LSKP`; conditional `cond? >>` → the matching long
+skip (`LSZ`/`LSNZ`/`LSDF`/`LSNF`/`LSQ`/`LSNQ`/`LSIE`). `cond? >` is the 7.3 error.
+After emitting, measure the next statement's byte length and warn if it is not 1
+(after `>`) or 2 (after `>>`); the length is known because every statement's
+lowering is local.
 
-- `Rn--<>0? /L` → `DEC Rn` then the whole-register nonzero test. The short form
-  is the both-halves test: `GLO Rn / BNZ L / GHI Rn / BNZ L` is wrong (it would
-  branch on either half); the correct "nonzero if either half set" short test is
-  `GLO Rn / BNZ L / GHI Rn / BNZ L` only if both branch to `L`. Use:
-  `DEC Rn / GLO Rn / BNZ L / GHI Rn / BNZ L` for the short form (branch taken if
-  low **or** high byte nonzero). The long form uses `LBNZ`. (This matches the
-  proposal's 16-bit example shape.)
-- `Rn.0--<>0? /L` → `GLO Rn / SMI 1 / PLO Rn / BNZ L` (true 8-bit decrement, no
-  effect on `Rn.1`; clobbers `DF`). Long form uses `LBNZ`.
+### H. Ports and HOMEX (Req 8, Decision D11)
 
-The reference contrasts the two and notes the costs (17.3).
+**Parser.** A chain pairing `PORT(k)` with a memory operand `(Rn...)`.
 
-### G. Structured groups (Requirement 18)
+**Lowering.** `(Rn++):PORT(k)`→(lazy `SEX Rn` via `xtrack`)+`OUT k`+`INC`;
+`(Rn):PORT(k)`→`SEX Rn`+`OUT k`+`DEC Rn` (pointer preserved, 8.1);
+`PORT(k):(Rn...)`→`SEX Rn`+`INP k`(+adjust). `HOMEX Rn` is a classifier-recorded
+directive: when the home register matches, no `SEX` is emitted; when it differs,
+`SEX Rm` before and `SEX Rn` after. `(X)` ALU operands (stage C) rely on `HOMEX`
+the same way.
 
-**Classifier.** Recognise a group guard: a condition (or `loop`/`do`, if loop
-forms are in scope) followed by `{` (one-line, with a matching `}` on the same
-line) or by `{` at end of line (multi-line, body on following lines up to a `}`
-or `} else {`). The one-line case is a single `Classification`; the multi-line
-case spans lines, so the re-merge driver must collect lines from `{` to the
-matching `}` (tracking `} else {`), the one place this batch reads more than one
-line at a time.
+### I. Wider moves, counted loops, `(Rn=expr)`, `*n`, shorthand (Req 9)
 
-**One-line splitter (Decision D5).** Split the text between `{` and `}` on
-commas, but a comma that is part of a `STK` list stays with its element. Rule:
-while scanning, if the current element so far parses as the start of a `STK`
-chain (contains `:STK` or begins `STK:`), commas within it are not separators.
-Simplest robust implementation: first find the element boundaries by scanning
-for top-level commas, then re-join any split pieces where a piece ends in a
-partial `STK` chain. Document and test the `R10,R9:STK` case explicitly.
+**Lowering.** Full-register `(Rn++):Rm`/`Rm:(Rn++)`/`Rm:Rn` (high byte first);
+mem-to-mem `(Rn++):(Rm++)`. Counted loops: `Rn--<>0?` → `DEC Rn` then the
+both-halves nonzero short test (`GLO Rn/BNZ L/GHI Rn/BNZ L`, both branches to the
+same `L`), long form `LBNZ`; `Rn.0--<>0?` → `GLO/SMI 1/PLO/BNZ`. `(Rn=expr)`
+sets the pointer first then evaluates the other side, enforcing the 9.5 D-clobber
+and self-read errors. `*n` strips a trailing `*n` (1..=256) and repeats the whole
+emission. Shorthands: `Rn++`/`Rn--`/`Rn+=k`/`Rn:P`/`Rn:X`.
 
-**Expansion.** Emit the inverse branch of the guard to a generated end label,
-then each element (a MOL1802 statement is lowered normally; a raw `asm1802`
-element is passed through), then the end label. `else` emits a branch past the
-else-block after the then-block. `//{` forces the long inverse branch. The
-first generated line carries the `; <guard>` comment; element errors name the
-element index (18.8). Nesting is rejected in one-line groups (18.6).
+### J. Calls (Req 10, Decision D10)
 
-**Loop forms (18.7).** `loop { ... }` / `do { ... } while COND` / `break` are
-implemented only if the Groups task includes them (see tasks.md); otherwise they
-remain pass-through identifiers and the loop clause does not apply. The `if`/
-one-line-group forms are the core of this requirement; loops are a stretch item
-within it.
+**Lowering.** `@L`→`CALL L`. `cond? @L` → inverse branch over `CALL L` to a
+generated label. `cond? RETURN` → inverse branch over `SEP R5`. Inline args:
+`@L a,b` → `CALL L`/`DB a,b` (`DW` prefix selects words), the list copied
+verbatim; a conditional call branches over the data too. Inline args rejected in
+one-line groups (10.2).
+
+Flag-line long-branch synthesis (Decision D9) lives here as a shared helper:
+`EFk=c? //L` → `B(!k) $+5` (short, 2 bytes) `/ LBR L` (3 bytes). Used by any `//`
+action on a flag-line condition.
+
+### K. Blocks, loops, groups, switch (Req 11)
+
+**Classifier + re-merge driver.** One-line `cond? { ... }` is a single
+classification; multi-line `{`...`}`/`} else {`, `while`/`do` loops span lines,
+so the driver collects from the opening `{` to the matching `}` (tracking
+`} else {` and `}while cond?`), the one place more than one line is read at once.
+
+**One-line splitter (Decision D5).** Split between `{` and `}` on top-level
+commas, then re-join pieces where a split fell inside a `STK` chain
+(`R10,R9:STK`). Each element lowers as a statement or passes through as raw
+`asm1802`.
+
+**Expansion.** `cond? { ... }` → inverse branch to end label + body + end label;
+`else` adds the then→past-else branch. `while cond? {` → top label + inverse
+branch to end + body + `BR top` + end; `while {` omits the test; `do{ }while
+cond?` → top label + body + `cond?` branch to top. `break`/`continue` resolve to
+the innermost loop's end/top labels, each sized on its own `//`. The switch
+lowers to the incremental-XOR `XRI`/`BZ` chain (keys XORed pairwise), `keep`
+adding the restoring `XRI`, `else:` a final branch. All first lines carry the
+`; <guard>` comment; element errors name the index (11.7).
+
+### L. Dropped features (requirements "Dropped")
+
+The classifier forces any statement whose first token is `RESERVED`, `PROC`,
+`ENDP`, `SAVE`, or `PAGE` to `PassThrough`, so the text reaches `asm1802`
+(which rejects the unknown mnemonic) rather than being parsed as MOL1802. The
+guide documents their removal.
 
 ## Error handling
 
-All new diagnostics use the v1 shape `file:line: error: message` via the line
-map, naming the offending token/element. New cases: bad alias RHS and reserved
-alias name (12); ALU later-term-not-immediate and shift count out of range (13);
-anonymous branch with no target (14); `(Rn=expr)` D-clobber and self-read (16);
-group element errors with index, nesting-in-one-line (18).
+All diagnostics use `file:line: error|warning: message` via the line map,
+naming the offending token/element. New cases are enumerated in
+`requirements.md` §12. Byte-size skip checks and the "forgotten comment" case are
+warnings; everything else listed is an error. Assembler-stage errors (short
+branch unreachable, backwards `ORG`) surface through the same line map.
 
 ## Testing strategy
 
-Mirror v1: unit tests per module, plus end-to-end tests that **transpile then
-assemble** each example with `asm1802` and check the bytes, so "well-formed
-MOL1802 always assembles" holds (v1 Requirement 1.5). Specific coverage:
+Mirror v1: per-module unit tests, plus transpile-then-assemble end-to-end tests
+so "well-formed MOL1802 always assembles" holds. Required coverage:
 
-- Aliases: substitution in every operand position; reserved-name and
-  redefinition errors; a cross-include test with a parent defining aliases used
-  in a child (the first multi-file alias test).
-- ALU: each op's single-instruction lowering; shift unrolling; `~`/`-`;
-  later-term error; round-trip assemble.
-- Anonymous labels: forward `/+`, backward `/-`, no-target error, and two files
-  including each other without label collision.
-- Port I/O: lazy `SEX` not duplicated; `HOMEX` restore; `INP` writes D+memory.
-- Wide moves: 16-bit `(Rn++):Rm` byte order; mem-to-mem; `*n` unroll; every
-  `(Rn=expr)` D-clobber error path.
-- Counted loop: 16-bit both-halves test and 8-bit true decrement, each
-  round-tripped through the emulator to confirm the loop count.
-- Groups: one-line comma split including a `STK` element; multi-line with raw
-  `asm1802` inside; `else`; `//{` long guard; element-index error; nesting
-  rejected one-line.
+- **Acceptance (Req 13):** transpile `files2/enhvidmon_x.m18` with `RESERVED`
+  removed and assemble the output through `asm1802` with no errors — the headline
+  test. Keep a copy of the minimally-adjusted source as a fixture.
+- Char literals: `'('`→`#28`, `D-'A':D`, `D<>','?`, `R3'` not a literal,
+  `"a';b"` untouched.
+- Aliases: every operand position, `.0`/`.1` on a full-register alias,
+  reserved-name and redefinition errors, single-`=` passes through.
+- ALU: each immediate and `(X)` op, carry forms, shift unroll, `~`/`-`/`DF:D`,
+  `1:Q`/`0:Q`, later-term error, RMW self-modify error.
+- Assignment chain: `(R5):R6.1:R6.0`, `R0.1:R3.1:R4.1:R5.1`, bad-segment error.
+- Conditions: the 5.2 table, operand-first, inverse correctness.
+- Labels: `.name` mangling and reuse across routines, `/+`/`-`, `/.` spin,
+  no-target error, per-file prefix hygiene.
+- Skips: `>`/`>>`, conditional long skips, `cond? >` error, byte-size warning.
+- Ports/HOMEX: pointer-preserving `(Rn):PORT`, lazy `SEX` not duplicated, HOMEX
+  home vs. away.
+- Moves/loops: 16-bit `(Rn++):Rm` byte order, mem-to-mem, counted-loop trip
+  count across a page boundary (emulator round-trip), `(Rn=expr)` error paths,
+  `*n`, shorthands.
+- Calls: `@L`, `cond? @L` branch-around, `cond? RETURN`, inline args + `DW`,
+  flag-line `//` synthesis bytes.
+- Control flow: one-line comma split incl. `STK` element, multi-line with raw
+  `asm1802`, `else`, `//{` long, `while`/`do`/`break`/`continue`, switch with
+  char keys + `keep` + `else:`, nesting rejected one-line, element-index error.
 
 ## Open items carried into tasks
 
-- The counted-loop short-form both-halves sequence (stage F) should be verified
-  against the CPU in a test, since "nonzero if either half set" is easy to get
-  subtly wrong; the test asserts the exact loop trip count for a counter that
-  crosses a page boundary (e.g. starts at 0x0100).
-- Whether loop forms (`loop`/`do`/`break`) ship in this batch or defer is a task
-  decision; the `if`/group core does not depend on them.
+- The counted-loop both-halves short test is easy to get subtly wrong; the test
+  asserts the exact trip count for a counter that crosses a page (start 0x0100).
+- The `enhvidmon_x.m18` acceptance test is the integration backstop; build the
+  features in stage order and wire this test in once stages A-K are present,
+  since the file exercises nearly all of them at once.

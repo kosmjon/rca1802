@@ -1,0 +1,49 @@
+; =============================================================================
+;  SERPUT -- send the character in D out on the Q line (bit-banged serial)
+;
+;  Call with SCRT:   LDI 'A' / CALL SERPUT        (SCRT hands D to us in RF.1)
+;  Returns:          D = the character; RC and RF.0 preserved.
+;
+;  Frame: 1 start bit, 8 data bits LSB first, 2 stop bits.  Q is inverted:
+;  Q=1 is a low (space) line level.  About 293 baud at 1.8432 MHz.
+;  One bit = BITTIME * 19 machine cycles + ~16 of loop overhead.
+; =============================================================================
+BITTIME  EQU 40                 ; delay count for one bit
+STOPTIME EQU 80                 ; two bit times of stop bits
+
+CH      == RF.1                 ; the character, shifted out as we go
+BITS    == RF.0                 ; passes left
+COR     == RC                   ; delay coroutine pointer
+
+        HOMEX R2                ; PROC SAVE pushes with STK, so X must be R2
+
+SERPUT: RF,RC:STK               ; RF first in the list = popped last, so D leaves = RF.1
+        DELAY:COR               ; RC -> the delay routine, full address (no page assumption)
+        #09:BITS                ; 8 data bits + the stop-bit pass
+        1:Q                     ; start bit
+.bit:   COR:P                   ; SEP RC: wait one bit time
+        DB BITTIME              ;   (inline count, read by the delay routine)
+        CH:D
+        D>>DF:D                 ; next bit -> DF; the DF that enters at bit 7 ends up as the stop bit
+        D:CH
+        DF=1? /+
+        1:Q                     ; data 0: space
+        >                       ; skip the REQ
++:      0:Q                     ; data 1: mark
+        BITS--<>0? /.bit        ; DEC RF / GLO RF / BNZ
+        0:Q                     ; idle
+        COR:P
+        DB STOPTIME
+        STK:RC,RF               ; restore RC, RF; D = RF.1 = the character
+        RETN
+
+; ---- Delay: a coroutine entered with SEP RC.  The byte after the SEP RC is the
+;      count; R3 (the caller's PC) steps past it.  Returning with SEP R3 leaves RC
+;      pointing at DELAY again, ready for the next call.
+DELAYR: R3:P
+DELAY:  (R3++):D                ; D = inline count
+        do {
+            NOP*5               ; 15 cycles
+            D-#01:D
+        } while D<>0?           ; 19 cycles per count
+        /DELAYR

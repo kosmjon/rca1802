@@ -1,0 +1,11 @@
+PROGRAM HELLO;
+
+VAR
+  I, SUM: INTEGER;
+
+BEGIN
+  SUM := 0;
+  FOR I := 1 TO 5 DO
+    SUM := SUM + I;
+  WRITELN('UCSD P-CODE TEST OK. SUM = ', SUM);
+END.
