@@ -22,6 +22,7 @@ and `design.md` in this repository.
 - [`INP`/`OUT`](#inpout)
 - [Branches and conditions](#branches-and-conditions)
 - [Call and return](#call-and-return)
+- [Separate compilation (object mode)](#separate-compilation-object-mode)
 - [Stack: `STK`](#stack-stk)
 - [Arithmetic with a constant](#arithmetic-with-a-constant)
 - [Register-to-register arithmetic](#register-to-register-arithmetic)
@@ -75,11 +76,12 @@ next section) -- they don't just always indent by a fixed amount.
 A line is a MOL1802 statement only if it's a chain (`A:B`, including a
 `STK` push/pop chain) or a branch (`cond?/LABEL` or `/LABEL`). Everything
 else -- `asm1802` directives (`ORG`, `EQU`, `DB`, `DW`, `DS`, `ALIGN`,
-`INCLUDE`, `DEFINE`/`IFDEF`/`IFNDEF`/`ELSE`/`ENDIF`), labels, comments,
-and raw instruction lines you write yourself (including `CALL`,
-`RETURN`/`RETN`, and every `SEX Rn`) -- is copied straight through,
-completely unchanged. This is MOL1802's escape hatch: anything the sugar
-below doesn't cover, write as ordinary `asm1802`.
+`INCLUDE`, `DEFINE`/`IFDEF`/`IFNDEF`/`ELSE`/`ENDIF`, and the object-mode
+directives `PUBLIC`/`EXTRN`/`PROC`/`ENDP`), labels, comments, and raw
+instruction lines you write yourself (including `CALL`, `RETURN`/`RETN`,
+and every `SEX Rn`) -- is copied straight through, completely unchanged.
+This is MOL1802's escape hatch: anything the sugar below doesn't cover,
+write as ordinary `asm1802`.
 
 A leading label works exactly as it does in `asm1802`: a line starting in
 column 1, with an optional trailing `:`, is a label. It can sit on its own
@@ -377,6 +379,35 @@ what you wrote, matching how `asm1802` already requires this choice.
 existing pseudo-ops (`SEP R4`/`DW addr` and `SEP R5`). MOL1802 adds no
 logic of its own here.
 
+## Separate compilation (object mode)
+
+MOL1802 inherits `asm1802`'s relocatable-object mode for free, because the
+four directives it is built on -- `PUBLIC`, `EXTRN`, `PROC`, and `ENDP` --
+are pass-through lines (above). Write them as ordinary `asm1802`, mixed in
+with your MOL1802 chains, and build a Link/02 object you can link against
+other modules. `mol1802 --obj` (or `-r`) transpiles and assembles to the
+object in one step; or transpile with plain `mol1802` and run
+`asm1802 --obj` on the `.asm` yourself (handy in a makefile).
+
+The cross-module call pattern is just `EXTRN` plus a pass-through `CALL`:
+
+```
+        EXTRN   PUTS            ; defined in another module
+        PROC    GREET           ; this module's relocatable entry
+        PUBLIC  GREET
+        MSG : R7                ; MOL1802 sugar: address of MSG into R7
+        CALL    PUTS            ; resolved by the linker
+        RETN
+MSG:    DB      'hi', 0
+        ENDP
+```
+
+Assembled with `--obj`, the `CALL PUTS` becomes an external reference
+(`?PUTS`), `PROC GREET` a relocatable procedure (`{GREET` ... `}`), and
+`PUBLIC GREET` an exported symbol (`=GREET`), ready for Link/02. MOL1802
+adds no logic of its own here either; it only has to not get in the way,
+and it doesn't.
+
 ## Stack: `STK`
 
 `list:STK` pushes; `STK:list` pops. `list` is one or more `D`/`Rn`
@@ -534,8 +565,12 @@ mol1802 <source.m18> [options]
                        with .asm)
   --assemble           also assemble the transpiled output with asm1802
   --assemble-out <f>   assembled output path (default: the transpiled
-                       .asm path with .hex, or .bin with --bin)
+                       .asm path with .hex, .bin with --bin, or .obj in
+                       object mode)
   --bin                assemble to a flat binary instead of Intel HEX
+  --obj                assemble to a Link/02 relocatable object (implies
+                       --assemble); cannot combine with --bin
+  -r, --relax          like --obj, with relax-aware proc-local long branches
   -l, --listing        with --assemble, also write a listing (default:
                        <assemble-out> with .lst)
   --max-errors <n>     errors to print before stopping (default 50, 0 = all)
@@ -557,4 +592,13 @@ Example, transpiling and assembling in one step:
 $ mol1802 send.m18 --assemble -l
 send.asm: transpiled
 send.hex: 14 bytes in 0000-000D
+```
+
+Example, transpiling straight to a Link/02 object for separate
+compilation (see [Separate compilation](#separate-compilation-object-mode)):
+
+```
+$ mol1802 greet.m18 --obj
+greet.asm: transpiled
+greet.obj: 8 object record(s)
 ```

@@ -7,7 +7,8 @@ const USAGE: &str = "\
 usage: asm1802 [options] <source.asm>
 
 options:
-  -o <file>          output file (default: source name with .hex, or .bin with --bin)
+  -o <file>          output file (default: source name with .hex, .bin with
+                     --bin, or .obj in object mode)
   -I <dir>           also look for INCLUDE files in <dir> (after the including
                      file's own folder); may be repeated
   -D <name>          define <name> for IFDEF/IFNDEF from the start; may be
@@ -15,6 +16,11 @@ options:
   --hex              write Intel HEX (default; also chosen by a .hex/.ihx -o name)
   --bin              write a flat binary from the lowest to the highest address,
                      gaps filled with 00 (also chosen by a .bin -o name)
+  --obj              write a Link/02 relocatable object (<source>.obj);
+                     enables PUBLIC/EXTRN/PROC/ENDP. Cannot combine with
+                     --hex/--bin.
+  -r, --relax        like --obj, and emit relax-aware proc-local long branches
+                     (# records) the linker's -r pass may shorten to short
   -l, --listing      write a listing with a symbol table to <source>.lst
   --listing=<file>   write the listing to <file>
   --max-errors <n>   errors to print before stopping (default 50, 0 = all)
@@ -25,6 +31,8 @@ struct Args {
     source: PathBuf,
     output: Option<PathBuf>,
     bin: Option<bool>,
+    object: bool,
+    relax: bool,
     listing: Option<PathBuf>,
     include_dirs: Vec<PathBuf>,
     defines: Vec<String>,
@@ -35,6 +43,8 @@ fn parse_args() -> Result<Args, String> {
     let mut source = None;
     let mut output = None;
     let mut bin = None;
+    let mut object = false;
+    let mut relax = false;
     let mut listing = None;
     let mut want_listing = false;
     let mut max_errors = 50;
@@ -54,6 +64,11 @@ fn parse_args() -> Result<Args, String> {
             _ if a.starts_with("-D") && a.len() > 2 => defines.push(a[2..].to_string()),
             "--hex" => bin = Some(false),
             "--bin" => bin = Some(true),
+            "--obj" => object = true,
+            "-r" | "--relax" => {
+                object = true;
+                relax = true;
+            }
             "-l" | "--listing" => want_listing = true,
             "--max-errors" => {
                 max_errors = it
@@ -70,6 +85,24 @@ fn parse_args() -> Result<Args, String> {
         }
     }
     let source = source.ok_or("no source file given")?;
+    // Object mode produces relocatable text, not an absolute image, so the
+    // image-only format flags cannot combine with it.
+    if object && bin.is_some() {
+        return Err("--obj cannot be combined with --hex or --bin".into());
+    }
+    if object {
+        if let Some(ext) = output.as_deref().and_then(Path::extension) {
+            if ext.eq_ignore_ascii_case("hex")
+                || ext.eq_ignore_ascii_case("ihx")
+                || ext.eq_ignore_ascii_case("bin")
+            {
+                return Err(format!(
+                    "--obj writes a relocatable object, not {}; choose a different -o name",
+                    ext.to_string_lossy()
+                ));
+            }
+        }
+    }
     if want_listing && listing.is_none() {
         listing = Some(source.with_extension("lst"));
     }
@@ -77,6 +110,8 @@ fn parse_args() -> Result<Args, String> {
         source,
         output,
         bin,
+        object,
+        relax,
         listing,
         include_dirs,
         defines,
@@ -104,7 +139,11 @@ fn main() -> ExitCode {
 
 fn run(args: &Args) -> Result<bool, String> {
     let defines: Vec<&str> = args.defines.iter().map(String::as_str).collect();
-    let asm = asm1802::assemble_file(&args.source, &args.include_dirs, &defines)?;
+    let opts = asm1802::Options {
+        object: args.object,
+        relax: args.relax,
+    };
+    let asm = asm1802::assemble_file_opts(&args.source, &args.include_dirs, &defines, &opts)?;
 
     if let Some(path) = &args.listing {
         write(path, asm.listing_text().as_bytes())?;
@@ -131,6 +170,23 @@ fn run(args: &Args) -> Result<bool, String> {
         }
         eprintln!("{} error(s); no output written", asm.errors.len());
         return Ok(false);
+    }
+
+    if args.object {
+        let text = asm
+            .object()
+            .expect("object mode produces object text when there are no errors");
+        let output = args
+            .output
+            .clone()
+            .unwrap_or_else(|| args.source.with_extension("obj"));
+        write(&output, text.as_bytes())?;
+        println!(
+            "{}: {} object record(s)",
+            output.display(),
+            text.lines().filter(|l| !l.trim().is_empty()).count()
+        );
+        return Ok(true);
     }
 
     let bin = args.bin.unwrap_or_else(|| {

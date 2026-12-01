@@ -1,0 +1,247 @@
+; =============================================================================
+;  ENHVIDMON -- 1802 monitor, rewritten in extended MOL1802
+;
+;  Commands:  D aaaa,bbbb      dump aaaa..bbbb (hex + ASCII)
+;             E aaaa           enter bytes  (, byte)  (space = show + replace)
+;             F aaaa,bbbb,bb   fill aaaa..bbbb with a byte
+;             G aaaa           go to aaaa
+;             X                prompt again
+; =============================================================================
+STACK   EQU 0x3FFF
+
+; ---- Names ------------------------------------------------------------------
+CH      == RF.1             ; character in flight (SCRT also passes D through RF.1)
+NIB     == RF.0             ; scratch: first nibble / byte to fill with
+ADDR    == R8               ; current address (dump / enter / fill)
+LIMIT   == R9               ; end address
+ASCP    == R7               ; ASCII-column pointer during a dump
+NUM     == RD               ; 16-bit number read from the keyboard
+KBD     == PORT(5)
+PRT     == PORT(3)
+KEYRDY  == EF2
+PRTRDY  == EF1
+
+        ORG 0x0000
+        R0.1:R3.1:R4.1:R5.1     ; R0 is 0000 at reset: page 0 into R3/R4/R5 high bytes
+        START:R3.0
+        R3:P
+START:  STACK:R2                ; stack pointer
+        SCRTCALL:R4.0           ; R4 -> SCRT call handler
+        SCRTRET:R5.0            ; R5 -> SCRT return handler
+
+; ---- Main loop --------------------------------------------------------------
+MLOOP:  @OUTCR
+        @PROMPT
+        @GETCH                  ; key -> D
+        D? { 'D'://DUMP  'E'://ENTER  'F'://FILL  'G'://GO  'X'://MLOOP }
+ERR:    @STAR                   ; anything else: print * and loop
+        /MLOOP
+
+; ---- SCRT "CALL" ------------------------------------------------------------
+CALLE:  R3:P
+SCRTCALL: D:CH                  ; D rides through RF.1 across the call
+        R2:X
+        R6:STK
+        R3:R6
+        (R6++):R3
+        CH:D
+        /CALLE
+
+; ---- SCRT "RETN" ------------------------------------------------------------
+RETNE:  R3:P
+SCRTRET: D:CH
+        R2:X
+        R6:R3
+        STK:R6
+        CH:D
+        /RETNE
+
+        HOMEX R2                ; from here on X is R2 between statements
+        RESERVED R2,R4,R5,R6    ; stack and SCRT registers: monitor code may not write them
+
+; ---- Character output (entry points chain by skipping the next LDI) ---------
+OUTCR:  #0D:D
+        @PUTC
+        #0A:D                   ; LF
+        >>
+COLON:  #3A:D
+        >>
+PROMPT: #3E:D
+        >>
+SPACE:  #20:D
+        >>
+STAR:   #2A:D
+        D:CH
+        //PUTC
+
+; ---- Read a hex byte from the keyboard into D and RF.1 ----------------------
+RDBYTE: @GETCH
+        @HEXVAL
+        D<<4:D
+        D:NIB
+        @GETCH
+        @HEXVAL
+        D:(R2)
+        NIB|(X):CH              ; (R2) OR RF.0
+        RETURN
+
+; ---- ASCII char to hex nibble in D ------------------------------------------
+HEXVAL: D-#41:D                 ; D - 'A'
+        DF=1? /+                ; letter
+        D+#11:D                 ; digit: add 0x11
+        >>                      ; skip the letter adjustment
++:      D-#06:D                 ; letter: another 6 off
+        D&#0F:D
+        RETURN
+
+; ---- Print D as two hex digits; PNIB prints the high nibble, PLOW the low ---
+PHEX:   @PNIB
+        NIB:D                   ; PNIB parked the original byte in RF.0
+        /PLOW
+PNIB:   D:NIB
+        D>>4:D
+PLOW:   D&#0F:D
+        D+#F6:D
+        DF=0? >>                ; digits skip the +7 that makes A-F
+        D+#07:D
+        D-#C6:D
+        D:CH
+        //PUTC
+
+; ---- Read a 16-bit hex number into RD ---------------------------------------
+RDADDR: @RDBYTE
+        D:NUM.1
+        @RDBYTE
+        D:NUM.0
+        RETURN
+
+; ---- Read "start,end" into R8,R9 --------------------------------------------
+RDRANGE: @RDADDR
+        NUM:ADDR
+        @GETCH
+        D<>#2C? /ERR            ; comma?
+        @RDADDR
+        NUM:LIMIT
+        RETURN
+
+; ---- Go to MLOOP if R8 == R9 ------------------------------------------------
+CHKEND: LIMIT.1:(R2)
+        ADDR.1^(X):D
+        D<>0? /.done
+        LIMIT.0:(R2)
+        ADDR.0^(X):D
+        D=0? //MLOOP
+.done:  RETURN
+
+; ---- Print the address followed by ": " -------------------------------------
+PADDR:  ADDR.1:D
+        @PHEX
+        ADDR.0:D
+        @PHEX
+        @COLON
+        //SPACE
+
+; ---- Dump -------------------------------------------------------------------
+DUMP:   @RDRANGE
+        @OUTCR
+        loop //{                        ; one line per pass
+            @OUTCR
+            ADDR:ASCP                   ; remember the line start for the ASCII column
+            @PADDR
+            loop //{                    ; hex bytes
+                (ADDR):D
+                @PHEX
+                @CHKEND
+                ADDR.0:D
+                ADDR++
+                D&#0F:D
+                D=#0F? break            ; 16 bytes yet?
+                D>>1:D
+                DF=0? { @SPACE }        ; a space after every second byte
+            }
+            @SPACE
+            #28:D                       ; (
+            @PUTC
+            do{                         ; ASCII column
+                (ASCP)-#20:D
+                D<#5F? /.ok             ; printable if 0x20 <= c < 0x7F
+                #2E:D                   ; otherwise a '.'
+                >                       ; skip the reload below
+.ok:            (ASCP):D
+                @PUTC
+                ASCP.0:D
+                ASCP++
+                D&#0F:D
+            }while D<>#0F?
+            #29:D                       ; )
+            @PUTC
+        }
+
+; ---- Enter ------------------------------------------------------------------
+ENTER:  @RDADDR
+        NUM:ADDR
+.next:  @GETCH
+        D? { #0D://MLOOP  #2C:/.byte  #20:/.show  else://ERR }
+.show:  (ADDR):D                ; space: show the current byte first
+        @PHEX
+        @COLON
+.byte:  @RDBYTE
+        D:(ADDR)
+        ADDR.0:D
+        ADDR++
+        D&#0F:D
+        D=#0F? /.cr             ; end of a 16-byte row (leaves D = n^0F)
+        D^#08:D                 ; n == 7?  (0F^07 = 08)
+        D<>0? /.next
+.cr:    @OUTCR
+        /.next
+
+; ---- Fill -------------------------------------------------------------------
+FILL:   @RDRANGE
+        @GETCH
+        D<>#2C? //ERR           ; comma?
+        @RDBYTE
+        D:NIB
+        loop{
+            NIB:D
+            D:(ADDR)
+            @CHKEND
+            ADDR++
+        }
+
+; ---- Go ---------------------------------------------------------------------
+;  RD -> R3 can't be done while R3 is the program counter, so run the transfer
+;  from R9.  JUMP is a real label and R9 gets its full 16-bit address.
+GO:     @SPACE
+        @RDADDR
+        JUMP:R9
+        R9:P
+JUMP:   NUM:R3
+        R3:P
+
+; ---- Keyboard in, printer out -----------------------------------------------
+        PAGE {                          ; short branches below must stay in one page
+GETCH:  KEYRDY=0? /.                    ; wait for a keypress
+        KBD:(R2)                        ; INP 5 -> (R2) and D
+        D:CH
+        /PUTC                           ; echo it
+
+        DB 0x8C,0x73,0x8F,0x73          ; unreferenced bytes kept from the original image
+
+PUTC:   CH:(R2)                         ; char staged for OUT
+        #0A^(X):D                       ; LF?
+        D=0? /.done                     ; skip LF
+        PRTRDY=0? /.                    ; wait for the printer
+        (R2):PRT                        ; OUT 3, then put R2 back
+.done:  CH:D                            ; return the char in D
+        RETURN
+        }
+
+; ---- Position-dependent code: its short branches assume this exact address --
+        ORG 0x01BA
+        DB 0xF8,0xDD,0xAC,0xF8,0x09,0xAF,0x7B,0xDC
+        DB 0x28,0x9F,0x76,0xBF,0x33,0xCA,0x7B,0x38
+        DB 0x7A,0x2F,0x8F,0x3A,0xC1,0x7A,0xDC,0x50
+        DB 0x72,0xBF,0x72,0xAF,0x72,0xAC,0xF0,0xBC
+        DB 0x9F,0xD5,0xD3,0x43,0xC4,0xC4,0xC4,0xC4
+        DB 0xC4,0xFF,0x01,0x3A,0xDE,0x30,0xDC

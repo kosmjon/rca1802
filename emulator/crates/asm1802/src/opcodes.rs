@@ -33,6 +33,14 @@ pub(crate) enum Kind {
     Include,
     /// `PAGE`: listing page break (RCA/FIG style); a no-op, no operand.
     Page,
+    /// `PUBLIC name[, name...]`: export a module symbol (object mode only).
+    Public,
+    /// `EXTRN name[, name...]`: import a symbol defined elsewhere (object mode only).
+    Extrn,
+    /// `PROC name`: begin a relocatable procedure (object mode only).
+    Proc,
+    /// `ENDP`: end the current `PROC` (object mode only); takes no operand.
+    Endp,
     // Tiny BASIC IL (Pittman's interpretive language)
     /// `SX n`: 00 + n (0-7).
     IlSx,
@@ -58,7 +66,7 @@ impl Kind {
     pub(crate) fn takes_operand(self) -> bool {
         !matches!(
             self,
-            Kind::Implied(_) | Kind::End | Kind::Include | Kind::Page
+            Kind::Implied(_) | Kind::End | Kind::Include | Kind::Page | Kind::Endp
         )
     }
 
@@ -228,6 +236,10 @@ pub(crate) fn lookup(m: &str) -> Option<Kind> {
         "ALIGN" => Align,
         "INCLUDE" => Include,
         "PAGE" => Page,
+        "PUBLIC" => Public,
+        "EXTRN" | "EXTERN" => Extrn,
+        "PROC" => Proc,
+        "ENDP" => Endp,
         _ => return None,
     })
 }

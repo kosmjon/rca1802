@@ -73,3 +73,70 @@ fn mol1802_transpile_matches_the_hand_written_asm1802_byte_for_byte() {
          generated source was:\n{generated_source}"
     );
 }
+
+/// Object mode rides along for free: MOL1802 passes `public`/`extrn`/`proc`/
+/// `endp`/`CALL` through verbatim (they are not MOL1802 chain statements), so
+/// a `.m18` that uses them transpiles to `asm1802` text that, assembled in
+/// object mode, produces a valid Link/02 object. This is the cross-module
+/// pattern documented in the GUIDE: `extrn PUTS` + `CALL PUTS`.
+#[test]
+fn mol1802_passes_object_directives_through_to_a_valid_object() {
+    // A relocatable procedure `greet` that imports `puts`, sets up a pointer
+    // with MOL1802 chain sugar, calls the external routine, and returns.
+    const SRC: &str = concat!(
+        "    extrn puts\n",
+        "    public greet\n",
+        "    proc greet\n",
+        "    MSG : R7\n",
+        "    CALL puts\n",
+        "    RETN\n",
+        "MSG:    DB 'hi', 0\n",
+        "    endp\n",
+    );
+
+    let generated = mol1802::transpile(SRC)
+        .unwrap_or_else(|errs| panic!("mol1802 should transpile cleanly: {errs:?}"));
+
+    // The pass-through directives survive transpilation verbatim.
+    for needle in [
+        "extrn puts",
+        "public greet",
+        "proc greet",
+        "CALL puts",
+        "endp",
+    ] {
+        assert!(
+            generated.contains(needle),
+            "transpiled output should pass `{needle}` through:\n{generated}"
+        );
+    }
+
+    let opts = asm1802::Options {
+        object: true,
+        relax: false,
+    };
+    let asm = asm1802::assemble_with_opts(
+        "greet.m18",
+        &generated,
+        &[],
+        &mut |_, _| Err("no INCLUDE".into()),
+        &opts,
+    );
+    assert!(
+        asm.ok(),
+        "object-mode assembly of the transpiled source should succeed: {:?}\n{generated}",
+        asm.errors
+    );
+
+    let object = asm.object().expect("object mode produces object text");
+    // A well-formed object: byte-order header, the procedure, the public
+    // export, and an external reference for the CALL to `puts`.
+    assert!(object.starts_with(".big\n"), "{object}");
+    assert!(object.contains("{greet\n"), "{object}");
+    assert!(object.contains("\n}\n"), "{object}");
+    assert!(object.contains("=greet "), "{object}");
+    assert!(
+        object.contains("?puts "),
+        "the CALL puts must be an external ref:\n{object}"
+    );
+}

@@ -310,15 +310,15 @@ FLOOP:  GLO RF
 L018F:  CALL L006A;             Output space
         CALL L00AD;             16-bit number into RD
         GHI R3
-        PHI R9;                 Assume same page?
-        LDI LOW L009B;
+        PHI R9;                 Make R9 the PC at L019B
+        LDI LOW L019B;
         PLO R9
         SEP R9
-        GHI RD;                 RD:R3
+L019B:  GHI RD;                 RD:R3
         PHI R3
         GLO RD
         PLO R3
-        SEP R3                  R3:PC
+        SEP R3;                 R3:PC now running at user's entered addr
 L01A0:  LBR MLOOP
 ;
 ; ---- KB char to D and RF.1

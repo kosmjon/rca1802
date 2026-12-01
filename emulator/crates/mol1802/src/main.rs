@@ -12,8 +12,12 @@ options:
                        with .asm)
   --assemble           also assemble the transpiled output with asm1802
   --assemble-out <f>   assembled output path (default: the transpiled
-                       .asm path with .hex, or .bin with --bin)
+                       .asm path with .hex, .bin with --bin, or .obj in
+                       object mode)
   --bin                assemble to a flat binary instead of Intel HEX
+  --obj                assemble to a Link/02 relocatable object (implies
+                       --assemble); cannot combine with --bin
+  -r, --relax          like --obj, with relax-aware proc-local long branches
   -l, --listing        with --assemble, also write a listing (default:
                        <assemble-out> with .lst)
   --max-errors <n>     errors to print before stopping (default 50, 0 = all)
@@ -26,6 +30,8 @@ struct Args {
     assemble: bool,
     assemble_out: Option<PathBuf>,
     bin: bool,
+    object: bool,
+    relax: bool,
     listing: bool,
     max_errors: usize,
 }
@@ -36,6 +42,8 @@ fn parse_args() -> Result<Args, String> {
     let mut assemble = false;
     let mut assemble_out = None;
     let mut bin = false;
+    let mut object = false;
+    let mut relax = false;
     let mut listing = false;
     let mut max_errors = 50;
     let mut it = std::env::args().skip(1);
@@ -53,6 +61,15 @@ fn parse_args() -> Result<Args, String> {
                 ));
             }
             "--bin" => bin = true,
+            "--obj" => {
+                object = true;
+                assemble = true;
+            }
+            "-r" | "--relax" => {
+                object = true;
+                relax = true;
+                assemble = true;
+            }
             "-l" | "--listing" => listing = true,
             "--max-errors" => {
                 max_errors = it
@@ -66,12 +83,33 @@ fn parse_args() -> Result<Args, String> {
         }
     }
     let source = source.ok_or("no source file given")?;
+    // Object mode produces relocatable text, not an absolute image, so the
+    // image-only format flag cannot combine with it (mirrors asm1802's CLI).
+    if object && bin {
+        return Err("--obj cannot be combined with --bin".into());
+    }
+    if object {
+        if let Some(ext) = assemble_out.as_deref().and_then(Path::extension) {
+            if ext.eq_ignore_ascii_case("hex")
+                || ext.eq_ignore_ascii_case("ihx")
+                || ext.eq_ignore_ascii_case("bin")
+            {
+                return Err(format!(
+                    "--obj writes a relocatable object, not {}; choose a different \
+                     --assemble-out name",
+                    ext.to_string_lossy()
+                ));
+            }
+        }
+    }
     Ok(Args {
         source,
         output,
         assemble,
         assemble_out,
         bin,
+        object,
+        relax,
         listing,
         max_errors,
     })
@@ -111,41 +149,73 @@ fn run(args: &Args) -> Result<bool, String> {
         return Ok(true);
     }
 
-    // Reuse `asm1802::assemble_with` directly on the in-memory generated
+    // Reuse `asm1802::assemble_with_opts` directly on the in-memory generated
     // text (design.md section 8), with a loader that resolves any
     // pass-through `INCLUDE` relative to the written `.asm` file's own
     // folder -- the same rule `asm1802::assemble_file` itself follows.
     let name = output_path.display().to_string();
-    let asm = asm1802::assemble_with(&name, &generated, &[], &mut |req, from| {
-        let req_path = Path::new(req);
-        let candidate = if req_path.is_absolute() {
-            req_path.to_path_buf()
-        } else {
-            Path::new(from)
-                .parent()
-                .unwrap_or(Path::new(""))
-                .join(req_path)
-        };
-        std::fs::read(&candidate)
-            .map(|b| (candidate.display().to_string(), asm1802::decode_source(b)))
-            .map_err(|_| format!("can't find `{req}` (tried {})", candidate.display()))
-    });
+    let opts = asm1802::Options {
+        object: args.object,
+        relax: args.relax,
+    };
+    let asm = asm1802::assemble_with_opts(
+        &name,
+        &generated,
+        &[],
+        &mut |req, from| {
+            let req_path = Path::new(req);
+            let candidate = if req_path.is_absolute() {
+                req_path.to_path_buf()
+            } else {
+                Path::new(from)
+                    .parent()
+                    .unwrap_or(Path::new(""))
+                    .join(req_path)
+            };
+            std::fs::read(&candidate)
+                .map(|b| (candidate.display().to_string(), asm1802::decode_source(b)))
+                .map_err(|_| format!("can't find `{req}` (tried {})", candidate.display()))
+        },
+        &opts,
+    );
 
     if !asm.ok() {
         report_diagnostics(&asm.errors, &name, args.max_errors);
         return Ok(false);
     }
 
+    let default_ext = if args.object {
+        "obj"
+    } else if args.bin {
+        "bin"
+    } else {
+        "hex"
+    };
     let assemble_out = args
         .assemble_out
         .clone()
-        .unwrap_or_else(|| output_path.with_extension(if args.bin { "bin" } else { "hex" }));
+        .unwrap_or_else(|| output_path.with_extension(default_ext));
 
     if args.listing {
         write(
             &assemble_out.with_extension("lst"),
             asm.listing_text().as_bytes(),
         )?;
+    }
+
+    // Object mode: write the Link/02 object text and stop here (no absolute
+    // image to report a load range for).
+    if args.object {
+        let object = asm
+            .object()
+            .expect("object mode produces object text when there are no errors");
+        write(&assemble_out, object.as_bytes())?;
+        println!(
+            "{}: {} object record(s)",
+            assemble_out.display(),
+            object.lines().filter(|l| !l.trim().is_empty()).count()
+        );
+        return Ok(true);
     }
 
     let Some((lo, hi)) = asm.range() else {
@@ -263,5 +333,23 @@ fn report_diagnostics(diags: &[asm1802::Diagnostic], fallback_file: &str, max_er
 }
 
 fn write(path: &Path, data: &[u8]) -> Result<(), String> {
+    // A clearer message than the bare OS "Access is denied" when an output
+    // path names an existing directory (a common mix-up between `-o` and
+    // `--assemble-out`).
+    if path.is_dir() {
+        return Err(format!(
+            "{}: is a directory, not an output file (did you swap -o and \
+             --assemble-out?)",
+            path.display()
+        ));
+    }
+    // Create the output's parent directory if it doesn't exist, so
+    // `-o build\x.asm` / `--assemble-out build\x.obj` work without a separate
+    // mkdir step.
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() && !parent.exists() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+    }
     std::fs::write(path, data).map_err(|e| format!("{}: {e}", path.display()))
 }

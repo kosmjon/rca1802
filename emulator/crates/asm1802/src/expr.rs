@@ -18,9 +18,56 @@
 //! characters (`'A'`, `"A"`, `''''`), `$` or `*` for the current location,
 //! symbols, and parenthesised expressions.
 
+/// What a symbol resolves to, for relocatable-object output. In absolute
+/// assembly every symbol is `Absolute` and the `kind` machinery is inert.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SymKind {
+    /// A constant or an ORG-mode label: a fixed value, no relocation.
+    Absolute,
+    /// A label inside this module's relocatable `proc`: value is relative to
+    /// the module's load address, which the linker adds.
+    ModuleRel,
+    /// A symbol defined in another module (`extrn`); the linker resolves it.
+    External,
+}
+
 /// Symbol lookup used during evaluation.
 pub(crate) trait Symbols {
+    /// The symbol's value, or `None` if undefined.
     fn lookup(&self, name: &str) -> Option<i64>;
+
+    /// The symbol's relocation kind. The default is `Absolute`, so callers that
+    /// do only absolute assembly need not implement it and behave as before.
+    fn kind(&self, _name: &str) -> SymKind {
+        SymKind::Absolute
+    }
+}
+
+/// Which byte(s) of an address a (sub)expression represents, for byte-sized
+/// relocations (`LDI HIGH sym` / `LDI LOW sym`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ByteSel {
+    /// The whole 16-bit value.
+    Whole,
+    /// Only the high byte (`HIGH`).
+    High,
+    /// Only the low byte (`LOW`).
+    Low,
+}
+
+/// The relocation character of an evaluated expression: whether, and how, the
+/// linker must patch it. `Absolute` needs no relocation record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Reloc {
+    /// A fixed value; bake it, emit no relocation record.
+    Absolute,
+    /// References this module's own relocatable code; the linker adds the
+    /// module load address. `byte` says whether the whole word or one byte is
+    /// placed here.
+    Module { byte: ByteSel },
+    /// References exactly one external symbol (named); the linker resolves it.
+    /// `byte` says whether the whole word or one byte is placed here.
+    External { name: String, byte: ByteSel },
 }
 
 /// Result of a successful evaluation.
@@ -29,6 +76,31 @@ pub(crate) struct Value {
     pub value: i64,
     /// First undefined symbol encountered (its value was taken as 0).
     pub undefined: Option<String>,
+    /// How the linker must relocate this value (`Absolute` = not at all).
+    pub reloc: Reloc,
+}
+
+/// A sub-expression's value together with its relocation character, threaded
+/// through the recursive-descent evaluator so operators can combine kinds
+/// (e.g. `reloc + const` stays relocatable; `reloc - reloc` collapses to
+/// absolute; a non-additive operator on a relocatable value is an error).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Term {
+    value: i64,
+    reloc: Reloc,
+}
+
+impl Term {
+    fn abs(value: i64) -> Self {
+        Term {
+            value,
+            reloc: Reloc::Absolute,
+        }
+    }
+
+    fn is_abs(&self) -> bool {
+        matches!(self.reloc, Reloc::Absolute)
+    }
 }
 
 /// Evaluate `text` with `here` as the value of `$`.
@@ -45,14 +117,15 @@ pub(crate) fn eval(text: &str, here: i64, syms: &dyn Symbols) -> Result<Value, S
     if p.at_end() {
         return Err("missing expression".into());
     }
-    let value = p.expr()?;
+    let term = p.expr()?;
     p.skip_ws();
     if !p.at_end() {
         return Err(format!("unexpected `{}` in expression", &text[p.pos..]));
     }
     Ok(Value {
-        value,
+        value: term.value,
         undefined: p.undefined,
+        reloc: term.reloc,
     })
 }
 
@@ -103,89 +176,124 @@ impl Parser<'_> {
         }
     }
 
-    fn expr(&mut self) -> Result<i64, String> {
+    fn expr(&mut self) -> Result<Term, String> {
         self.compare()
     }
 
-    fn compare(&mut self) -> Result<i64, String> {
+    /// Require a term to be absolute; relocatable values are only valid as
+    /// `reloc ± const` (see `add`) and as the operand of `HIGH`/`LOW`.
+    fn need_abs(&self, t: Term, op: &str) -> Result<i64, String> {
+        if t.is_abs() {
+            Ok(t.value)
+        } else {
+            Err(format!(
+                "`{op}` cannot be applied to a relocatable value (only `+`/`-` with a constant, or HIGH/LOW, may be)"
+            ))
+        }
+    }
+
+    fn compare(&mut self) -> Result<Term, String> {
         let mut v = self.or()?;
         loop {
-            let test: fn(i64, i64) -> bool = if self.eat("==") {
-                |a, b| a == b
+            let (test, name): (fn(i64, i64) -> bool, &str) = if self.eat("==") {
+                (|a, b| a == b, "==")
             } else if self.eat("!=") {
-                |a, b| a != b
+                (|a, b| a != b, "!=")
             } else if self.eat("<=") {
-                |a, b| a <= b
+                (|a, b| a <= b, "<=")
             } else if self.eat(">=") {
-                |a, b| a >= b
+                (|a, b| a >= b, ">=")
             } else if self.eat("<") {
-                |a, b| a < b
+                (|a, b| a < b, "<")
             } else if self.eat(">") {
-                |a, b| a > b
+                (|a, b| a > b, ">")
             } else {
                 return Ok(v);
             };
+            let a = self.need_abs(v, name)?;
             let r = self.or()?;
-            v = i64::from(test(v, r));
+            let b = self.need_abs(r, name)?;
+            v = Term::abs(i64::from(test(a, b)));
         }
     }
 
-    fn or(&mut self) -> Result<i64, String> {
+    fn or(&mut self) -> Result<Term, String> {
         let mut v = self.xor()?;
         while self.eat("|") {
-            v |= self.xor()?;
+            let a = self.need_abs(v, "|")?;
+            let r = self.xor()?;
+            let b = self.need_abs(r, "|")?;
+            v = Term::abs(a | b);
         }
         Ok(v)
     }
 
-    fn xor(&mut self) -> Result<i64, String> {
+    fn xor(&mut self) -> Result<Term, String> {
         let mut v = self.and()?;
         while self.eat("^") {
-            v ^= self.and()?;
+            let a = self.need_abs(v, "^")?;
+            let r = self.and()?;
+            let b = self.need_abs(r, "^")?;
+            v = Term::abs(a ^ b);
         }
         Ok(v)
     }
 
-    fn and(&mut self) -> Result<i64, String> {
+    fn and(&mut self) -> Result<Term, String> {
         let mut v = self.shift()?;
         while self.eat("&") {
-            v &= self.shift()?;
+            let a = self.need_abs(v, "&")?;
+            let r = self.shift()?;
+            let b = self.need_abs(r, "&")?;
+            v = Term::abs(a & b);
         }
         Ok(v)
     }
 
-    fn shift(&mut self) -> Result<i64, String> {
+    fn shift(&mut self) -> Result<Term, String> {
         let mut v = self.add()?;
         loop {
-            let left = if self.eat("<<") {
-                true
+            let (left, name) = if self.eat("<<") {
+                (true, "<<")
             } else if self.eat(">>") {
+                (false, ">>")
+            } else {
+                return Ok(v);
+            };
+            let a = self.need_abs(v, name)?;
+            let r = self.add()?;
+            let n = self.need_abs(r, name)?;
+            if !(0..64).contains(&n) {
+                return Err(format!("shift count {n} out of range"));
+            }
+            v = Term::abs(if left { a << n } else { a >> n });
+        }
+    }
+
+    /// Additive level: the one place a relocatable value may combine with a
+    /// constant and stay relocatable, per the Link/02 model.
+    ///
+    /// - `abs ± abs` -> abs
+    /// - `reloc + abs`, `abs + reloc`, `reloc - abs` -> reloc (same kind/name)
+    /// - `module - module` -> abs (position-independent difference)
+    /// - any other mix (`reloc + reloc`, external with a different external,
+    ///   `abs - reloc`, a byte-selected reloc in arithmetic) -> error
+    fn add(&mut self) -> Result<Term, String> {
+        let mut v = self.mul()?;
+        loop {
+            let add = if self.eat("+") {
+                true
+            } else if self.eat("-") {
                 false
             } else {
                 return Ok(v);
             };
-            let n = self.add()?;
-            if !(0..64).contains(&n) {
-                return Err(format!("shift count {n} out of range"));
-            }
-            v = if left { v << n } else { v >> n };
+            let r = self.mul()?;
+            v = self.combine_add(v, r, add)?;
         }
     }
 
-    fn add(&mut self) -> Result<i64, String> {
-        let mut v = self.mul()?;
-        loop {
-            if self.eat("+") {
-                v = v.wrapping_add(self.mul()?);
-            } else if self.eat("-") {
-                v = v.wrapping_sub(self.mul()?);
-            } else {
-                return Ok(v);
-            }
-        }
-    }
-
-    fn mul(&mut self) -> Result<i64, String> {
+    fn mul(&mut self) -> Result<Term, String> {
         let mut v = self.unary()?;
         loop {
             self.skip_ws();
@@ -193,11 +301,20 @@ impl Parser<'_> {
                 Some(c @ (b'*' | b'/' | b'%')) => c,
                 _ => return Ok(v),
             };
+            let opname = if op == b'*' {
+                "*"
+            } else if op == b'/' {
+                "/"
+            } else {
+                "%"
+            };
+            let a = self.need_abs(v, opname)?;
             self.pos += 1;
             let r = self.unary()?;
-            v = match op {
-                b'*' => v.wrapping_mul(r),
-                _ if r == 0 => {
+            let b = self.need_abs(r, opname)?;
+            let value = match op {
+                b'*' => a.wrapping_mul(b),
+                _ if b == 0 => {
                     // Undefined symbols read as 0 in early passes; don't fail there.
                     if self.undefined.is_some() {
                         0
@@ -205,26 +322,84 @@ impl Parser<'_> {
                         return Err("division by zero".into());
                     }
                 }
-                b'/' => v.wrapping_div(r),
-                _ => v.wrapping_rem(r),
+                b'/' => a.wrapping_div(b),
+                _ => a.wrapping_rem(b),
             };
+            v = Term::abs(value);
         }
     }
 
-    fn unary(&mut self) -> Result<i64, String> {
+    /// Combine two additive operands, propagating relocation kind.
+    fn combine_add(&self, lhs: Term, rhs: Term, add: bool) -> Result<Term, String> {
+        use Reloc::*;
+        let value = if add {
+            lhs.value.wrapping_add(rhs.value)
+        } else {
+            lhs.value.wrapping_sub(rhs.value)
+        };
+        // A byte-selected reloc (HIGH/LOW already applied) can't take further
+        // arithmetic; only whole-word relocs may be offset by a constant.
+        let whole = |r: &Reloc| {
+            matches!(
+                r,
+                Absolute
+                    | Module {
+                        byte: ByteSel::Whole
+                    }
+                    | External {
+                        byte: ByteSel::Whole,
+                        ..
+                    }
+            )
+        };
+        if !whole(&lhs.reloc) || !whole(&rhs.reloc) {
+            return Err(
+                "cannot apply arithmetic to a HIGH/LOW byte of a relocatable symbol".into(),
+            );
+        }
+        let reloc = match (&lhs.reloc, &rhs.reloc, add) {
+            (Absolute, Absolute, _) => Absolute,
+            // reloc +/- const  ->  reloc
+            (r, Absolute, _) => r.clone(),
+            // const + reloc  ->  reloc  (only for +, not const - reloc)
+            (Absolute, r, true) => r.clone(),
+            (Absolute, _r, false) => {
+                return Err("cannot subtract a relocatable value from a constant".into())
+            }
+            // module - module  ->  absolute (position-independent difference)
+            (Module { .. }, Module { .. }, false) => Absolute,
+            // everything else (reloc + reloc, external +/- external/module) is
+            // not expressible as a single relocation record.
+            _ => {
+                return Err(
+                    "cannot relocate this expression: it combines two relocatable symbols".into(),
+                )
+            }
+        };
+        Ok(Term { value, reloc })
+    }
+
+    fn unary(&mut self) -> Result<Term, String> {
         self.skip_ws();
         if let Some(kw) = self.byte_keyword() {
-            let v = self.expr()?;
-            return Ok(if kw == ByteKw::Low {
-                v & 0xFF
+            let t = self.expr()?;
+            let high = kw == ByteKw::High;
+            let value = if high {
+                (t.value >> 8) & 0xFF
             } else {
-                (v >> 8) & 0xFF
-            });
+                t.value & 0xFF
+            };
+            // On a relocatable value, HIGH/LOW selects a byte of the symbol:
+            // the linker patches one byte (`/`/`\` external, `^`/`v` module).
+            let reloc = self.select_byte(t.reloc, high)?;
+            return Ok(Term { value, reloc });
         }
         match self.peek() {
             Some(b'-') => {
                 self.pos += 1;
-                Ok(self.unary()?.wrapping_neg())
+                let t = self.unary()?;
+                let v = self.need_abs(t, "unary -")?;
+                Ok(Term::abs(v.wrapping_neg()))
             }
             Some(b'+') => {
                 self.pos += 1;
@@ -232,13 +407,32 @@ impl Parser<'_> {
             }
             Some(b'~') => {
                 self.pos += 1;
-                Ok(!self.unary()?)
+                let t = self.unary()?;
+                let v = self.need_abs(t, "~")?;
+                Ok(Term::abs(!v))
             }
             _ => self.primary(),
         }
     }
 
-    fn primary(&mut self) -> Result<i64, String> {
+    /// Apply a HIGH/LOW byte selection to a reloc kind. Selecting a byte of an
+    /// already byte-selected reloc, or applying a second selection, is an error.
+    fn select_byte(&self, reloc: Reloc, high: bool) -> Result<Reloc, String> {
+        let want = if high { ByteSel::High } else { ByteSel::Low };
+        match reloc {
+            Reloc::Absolute => Ok(Reloc::Absolute),
+            Reloc::Module {
+                byte: ByteSel::Whole,
+            } => Ok(Reloc::Module { byte: want }),
+            Reloc::External {
+                name,
+                byte: ByteSel::Whole,
+            } => Ok(Reloc::External { name, byte: want }),
+            _ => Err("HIGH/LOW already applied to this relocatable value".into()),
+        }
+    }
+
+    fn primary(&mut self) -> Result<Term, String> {
         self.skip_ws();
         let Some(c) = self.peek() else {
             return Err("expression ends unexpectedly".into());
@@ -252,25 +446,25 @@ impl Parser<'_> {
                 }
                 Ok(v)
             }
-            b'0'..=b'9' => self.number(),
+            b'0'..=b'9' => self.number().map(Term::abs),
             b'#' => {
                 self.pos += 1;
-                self.radix_digits(16, "#")
+                self.radix_digits(16, "#").map(Term::abs)
             }
             b'H' | b'h' if self.peek2() == Some(b'\'') => {
                 // RCA/PL/M style: `H'4000` (no closing quote).
                 self.pos += 2;
-                self.radix_digits(16, "H'")
+                self.radix_digits(16, "H'").map(Term::abs)
             }
             b'$' if self.peek2().is_some_and(|d| d.is_ascii_hexdigit()) => {
                 self.pos += 1;
-                self.radix_digits(16, "$")
+                self.radix_digits(16, "$").map(Term::abs)
             }
             b'$' | b'*' => {
                 self.pos += 1;
-                Ok(self.here)
+                Ok(Term::abs(self.here))
             }
-            b'\'' | b'"' => self.char_literal(c),
+            b'\'' | b'"' => self.char_literal(c).map(Term::abs),
             c if is_symbol_start(c) => {
                 let start = self.pos;
                 while self.peek().is_some_and(is_symbol_char) {
@@ -278,12 +472,34 @@ impl Parser<'_> {
                 }
                 let name = &self.text[start..self.pos];
                 match self.syms.lookup(name) {
-                    Some(v) => Ok(v),
+                    Some(v) => {
+                        let reloc = match self.syms.kind(name) {
+                            SymKind::Absolute => Reloc::Absolute,
+                            SymKind::ModuleRel => Reloc::Module {
+                                byte: ByteSel::Whole,
+                            },
+                            SymKind::External => Reloc::External {
+                                name: name.to_string(),
+                                byte: ByteSel::Whole,
+                            },
+                        };
+                        Ok(Term { value: v, reloc })
+                    }
                     None => {
                         if self.undefined.is_none() {
                             self.undefined = Some(name.to_string());
                         }
-                        Ok(0)
+                        // An undefined symbol might be external (resolved later)
+                        // or just a forward reference; treat its kind via the
+                        // Symbols impl, defaulting Absolute. Value is 0.
+                        let reloc = match self.syms.kind(name) {
+                            SymKind::External => Reloc::External {
+                                name: name.to_string(),
+                                byte: ByteSel::Whole,
+                            },
+                            _ => Reloc::Absolute,
+                        };
+                        Ok(Term { value: 0, reloc })
                     }
                 }
             }
@@ -404,6 +620,110 @@ mod tests {
         let v = eval(text, 0x100, &m).unwrap();
         assert_eq!(v.undefined, None, "{text}");
         v.value
+    }
+
+    /// Symbol table for relocation tests: a name's kind is chosen by prefix so
+    /// the tests read clearly. `M*` is module-relative, `E*` is external,
+    /// anything else is absolute.
+    struct Kinds(HashMap<&'static str, i64>);
+    impl Symbols for Kinds {
+        fn lookup(&self, name: &str) -> Option<i64> {
+            self.0.get(name).copied()
+        }
+        fn kind(&self, name: &str) -> SymKind {
+            if name.starts_with('M') {
+                SymKind::ModuleRel
+            } else if name.starts_with('E') {
+                SymKind::External
+            } else {
+                SymKind::Absolute
+            }
+        }
+    }
+
+    fn kinds() -> Kinds {
+        Kinds(HashMap::from([
+            ("MLAB", 0x40),
+            ("MOTH", 0x60),
+            ("EXT", 0),
+            ("EOTH", 0),
+            ("CONST", 0x10),
+        ]))
+    }
+
+    fn reloc_of(text: &str) -> Reloc {
+        eval(text, 0x100, &kinds()).unwrap().reloc
+    }
+
+    fn ext(name: &str, byte: ByteSel) -> Reloc {
+        Reloc::External {
+            name: name.to_string(),
+            byte,
+        }
+    }
+
+    #[test]
+    fn absolute_symbol_is_not_relocatable() {
+        assert_eq!(reloc_of("CONST+1"), Reloc::Absolute);
+        assert_eq!(reloc_of("CONST*2"), Reloc::Absolute);
+    }
+
+    #[test]
+    fn module_symbol_plus_const_stays_module() {
+        let m = ByteSel::Whole;
+        assert_eq!(reloc_of("MLAB"), Reloc::Module { byte: m });
+        assert_eq!(reloc_of("MLAB+4"), Reloc::Module { byte: m });
+        assert_eq!(reloc_of("MLAB-4"), Reloc::Module { byte: m });
+        assert_eq!(reloc_of("4+MLAB"), Reloc::Module { byte: m });
+        // The documented Asm/02-compatible behavior: an absolute symbol added
+        // to a module label does not disturb the module relocation.
+        assert_eq!(reloc_of("MLAB+CONST"), Reloc::Module { byte: m });
+    }
+
+    #[test]
+    fn external_symbol_plus_const_stays_external() {
+        assert_eq!(reloc_of("EXT"), ext("EXT", ByteSel::Whole));
+        assert_eq!(reloc_of("EXT+9"), ext("EXT", ByteSel::Whole));
+        assert_eq!(reloc_of("EXT-1"), ext("EXT", ByteSel::Whole));
+        assert_eq!(reloc_of("2+EXT"), ext("EXT", ByteSel::Whole));
+    }
+
+    #[test]
+    fn module_minus_module_is_absolute() {
+        assert_eq!(reloc_of("MOTH-MLAB"), Reloc::Absolute);
+        assert_eq!(eval("MOTH-MLAB", 0x100, &kinds()).unwrap().value, 0x20);
+    }
+
+    #[test]
+    fn high_low_select_a_byte_of_the_reloc() {
+        assert_eq!(reloc_of("HIGH EXT"), ext("EXT", ByteSel::High));
+        assert_eq!(reloc_of("LOW EXT"), ext("EXT", ByteSel::Low));
+        assert_eq!(
+            reloc_of("HIGH MLAB"),
+            Reloc::Module {
+                byte: ByteSel::High
+            }
+        );
+        assert_eq!(reloc_of("LOW MLAB"), Reloc::Module { byte: ByteSel::Low });
+    }
+
+    #[test]
+    fn disallowed_reloc_combinations_error() {
+        let k = kinds();
+        // Two relocatable symbols cannot share one relocation record.
+        assert!(eval("MLAB+MOTH", 0x100, &k).is_err());
+        assert!(eval("EXT+EOTH", 0x100, &k).is_err());
+        assert!(eval("MLAB+EXT", 0x100, &k).is_err());
+        // Non-additive operators may not touch a relocatable value.
+        assert!(eval("MLAB*2", 0x100, &k).is_err());
+        assert!(eval("EXT&0xFF", 0x100, &k).is_err());
+        assert!(eval("MLAB<<1", 0x100, &k).is_err());
+        // Subtracting a reloc from a constant is not expressible.
+        assert!(eval("4-MLAB", 0x100, &k).is_err());
+        // Arithmetic on an already byte-selected reloc is not expressible.
+        // (`HIGH MLAB+1` would parse as `HIGH(MLAB+1)`, so parenthesize to
+        // apply the byte selection first.)
+        assert!(eval("(HIGH MLAB)+1", 0x100, &k).is_err());
     }
 
     #[test]

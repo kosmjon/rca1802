@@ -1,0 +1,9 @@
+                proc    delay
+                0xFF:RC.1:RC.0;
+delaylp:        RC-1:RC
+                RC.0:D;
+                D<>0? //delaylp;
+                RC.1:D;
+                D<>0? //delaylp
+                sep r5
+                endp

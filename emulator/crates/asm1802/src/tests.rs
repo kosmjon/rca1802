@@ -821,3 +821,446 @@ LEAVE   .MACRO  ARGS, LOCALS
     want.push(0xD5);
     assert_eq!(bytes_at(&a, 0, want.len()), want);
 }
+
+// ---------------------------------------------------------------------------
+// Object-mode directives: PUBLIC / EXTRN / PROC / ENDP (reloc-objects task 2).
+
+/// Assemble `src` in object mode (no INCLUDE).
+fn obj(src: &str) -> Assembly {
+    let opts = Options {
+        object: true,
+        ..Default::default()
+    };
+    assemble_with_opts("", src, &[], &mut |_, _| Err("no INCLUDE".into()), &opts)
+}
+
+fn obj_errors(src: &str) -> Vec<String> {
+    obj(src).errors.into_iter().map(|d| d.message).collect()
+}
+
+fn region(a: &Assembly, name: &str) -> Region {
+    a.symbols
+        .iter()
+        .find(|s| s.name.eq_ignore_ascii_case(name))
+        .unwrap_or_else(|| panic!("no symbol {name}"))
+        .region
+        .clone()
+}
+
+/// Assemble in object mode and parse the emitted object text back into records.
+fn records(src: &str) -> Vec<obj::Record> {
+    let a = obj(src);
+    assert!(a.ok(), "errors: {:?}\n{src}", a.errors);
+    let text = a.object().expect("object mode produces object text");
+    obj::read(text).unwrap_or_else(|e| panic!("emitted object does not parse: {e}\n{text}"))
+}
+
+/// Assemble in object mode and return the object text (for exact-shape checks).
+fn object_text(src: &str) -> String {
+    let a = obj(src);
+    assert!(a.ok(), "errors: {:?}\n{src}", a.errors);
+    a.object().expect("object mode produces object text").into()
+}
+
+#[test]
+fn proc_labels_are_module_relative_outside_labels_are_absolute() {
+    let a = obj(concat!(
+        "    ORG 0x100\n",
+        "TOP EQU 5\n",
+        "BEG LDI 0\n",
+        "    PROC sub\n",
+        "LOOP LDI 1\n",
+        "INNER EQU 9\n",
+        "    ENDP\n",
+        "AFTER LDI 2\n",
+    ));
+    assert!(a.ok(), "errors: {:?}", a.errors);
+    // Outside any PROC: absolute.
+    assert_eq!(region(&a, "TOP"), Region::Absolute);
+    assert_eq!(region(&a, "BEG"), Region::Absolute);
+    assert_eq!(region(&a, "AFTER"), Region::Absolute);
+    // A label inside the PROC is module-relative.
+    assert_eq!(region(&a, "LOOP"), Region::Proc("sub".into()));
+    // An EQU constant is absolute even inside the PROC.
+    assert_eq!(region(&a, "INNER"), Region::Absolute);
+}
+
+#[test]
+fn object_directives_require_object_mode() {
+    for src in [" PUBLIC foo", " EXTRN bar", " PROC p", " ENDP"] {
+        let errs = errors(src); // errors() uses absolute mode
+        assert!(
+            errs.iter().any(|e| e.contains("needs object mode")),
+            "{src:?} -> {errs:?}"
+        );
+    }
+    // In object mode a well-formed set of directives produces no error.
+    assert!(obj(" EXTRN x\n PROC p\n LDI 0\n ENDP\n").ok());
+}
+
+#[test]
+fn extrn_symbol_is_external_and_reads_as_zero() {
+    let a = obj(concat!(
+        "    EXTRN putchar\n",
+        "    PROC main\n",
+        "    LDI LOW putchar\n",
+        "    ENDP\n",
+    ));
+    assert!(a.ok(), "errors: {:?}", a.errors);
+    // The EXTRN name has no local definition, so it is not in the symbol table.
+    assert!(!a
+        .symbols
+        .iter()
+        .any(|s| s.name.eq_ignore_ascii_case("putchar")));
+}
+
+#[test]
+fn defining_an_extrn_name_locally_is_an_error() {
+    let errs = obj_errors(" EXTRN dup\ndup LDI 0\n");
+    assert!(
+        errs.iter().any(|e| e.contains("declared EXTRN")),
+        "{errs:?}"
+    );
+    // The reverse order (define then EXTRN) is caught too.
+    let errs = obj_errors("dup LDI 0\n EXTRN dup\n");
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("also be EXTRN") || e.contains("declared EXTRN")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn public_must_be_defined_in_this_module() {
+    // Defined: fine.
+    let a = obj(" PUBLIC go\n PROC p\ngo LDI 0\n ENDP\n");
+    assert!(a.ok(), "errors: {:?}", a.errors);
+    // Never defined: error.
+    let errs = obj_errors(" PUBLIC ghost\n LDI 0\n");
+    assert!(errs.iter().any(|e| e.contains("never defined")), "{errs:?}");
+}
+
+#[test]
+fn proc_nesting_and_stray_or_missing_endp_error() {
+    // Nested PROC.
+    let errs = obj_errors(" PROC a\n PROC b\n ENDP\n ENDP\n");
+    assert!(errs.iter().any(|e| e.contains("nested")), "{errs:?}");
+    // Stray ENDP.
+    let errs = obj_errors(" ENDP\n");
+    assert!(
+        errs.iter().any(|e| e.contains("without a matching PROC")),
+        "{errs:?}"
+    );
+    // Missing ENDP.
+    let errs = obj_errors(" PROC a\n LDI 0\n");
+    assert!(
+        errs.iter().any(|e| e.contains("not closed by ENDP")),
+        "{errs:?}"
+    );
+    // PROC without a name.
+    let errs = obj_errors(" PROC\n ENDP\n");
+    assert!(
+        errs.iter().any(|e| e.contains("PROC needs a name")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn public_and_extrn_accept_comma_separated_lists() {
+    let a = obj(concat!(
+        "    EXTRN a, b, c\n",
+        "    PUBLIC x, y\n",
+        "    PROC p\n",
+        "x   LDI 0\n",
+        "y   LDI 1\n",
+        "    ENDP\n",
+    ));
+    assert!(a.ok(), "errors: {:?}", a.errors);
+    assert_eq!(region(&a, "x"), Region::Proc("p".into()));
+    assert_eq!(region(&a, "y"), Region::Proc("p".into()));
+}
+
+// ---------------------------------------------------------------------------
+// Object-mode byte emission records (reloc-objects task 4).
+
+use obj::{Endian, Record};
+
+#[test]
+fn absolute_org_module_emits_big_data_and_start() {
+    // No proc, no reloc: just `.big`, a `:` data run, and `@`.
+    let recs = records(concat!(
+        "    ORG 0x2000\n",
+        "go  LDI 0x12\n", // f8 12
+        "    SEP R4\n",   // d4
+        "    END go\n",
+    ));
+    assert_eq!(recs[0], Record::ByteOrder(Endian::Big));
+    assert_eq!(
+        recs[1],
+        Record::Bytes {
+            addr: 0x2000,
+            data: vec![0xf8, 0x12, 0xd4],
+        }
+    );
+    assert_eq!(recs[2], Record::Start(0x2000));
+    assert_eq!(recs.len(), 3);
+}
+
+#[test]
+fn external_full_word_reference_emits_question_record() {
+    // `DW delay` and `DW delay+3` to an external symbol: `?delay` at each word,
+    // with the addend baked into the placeholder bytes.
+    let recs = records(concat!(
+        "    ORG 0x2000\n",
+        "    EXTRN delay\n",
+        "    DW delay\n",   // 00 00 at 2000, ?delay 2000
+        "    DW delay+3\n", // 00 03 at 2002, ?delay 2002
+    ));
+    assert!(recs.contains(&Record::Bytes {
+        addr: 0x2000,
+        data: vec![0x00, 0x00, 0x00, 0x03],
+    }));
+    assert!(recs.contains(&Record::ExternRef {
+        name: "delay".into(),
+        addr: 0x2000,
+    }));
+    assert!(recs.contains(&Record::ExternRef {
+        name: "delay".into(),
+        addr: 0x2002,
+    }));
+}
+
+#[test]
+fn external_high_low_bytes_emit_slash_and_backslash() {
+    // `LDI HIGH delay` / `LDI LOW delay`: `/delay` (high) and `\delay` (low),
+    // each at the immediate byte (opcode + 1).
+    let recs = records(concat!(
+        "    ORG 0x2000\n",
+        "    EXTRN delay\n",
+        "    LDI HIGH delay\n", // f8 00 at 2000; /delay 2001
+        "    LDI LOW delay\n",  // f8 00 at 2002; \delay 2003
+    ));
+    assert!(recs.contains(&Record::ExternHigh {
+        name: "delay".into(),
+        addr: 0x2001,
+    }));
+    assert!(recs.contains(&Record::ExternLow {
+        name: "delay".into(),
+        addr: 0x2003,
+    }));
+    // The immediate placeholder bytes are zero.
+    assert!(recs.contains(&Record::Bytes {
+        addr: 0x2000,
+        data: vec![0xf8, 0x00, 0xf8, 0x00],
+    }));
+}
+
+#[test]
+fn module_relative_proc_word_reference_emits_plus() {
+    // A `LBR` to a proc-local label: the target's proc-relative address is
+    // baked, and `+addr` tells the linker to add the module base.
+    let text = object_text(concat!(
+        "    PROC main\n",
+        "spin LBR spin\n", // c0 00 00 at 0000; target 0000; +0001
+        "    ENDP\n",
+    ));
+    let recs = obj::read(&text).unwrap();
+    assert_eq!(recs[0], Record::ByteOrder(Endian::Big));
+    assert_eq!(recs[1], Record::ProcBegin("main".into()));
+    assert_eq!(
+        recs[2],
+        Record::Bytes {
+            addr: 0x0000,
+            data: vec![0xc0, 0x00, 0x00],
+        }
+    );
+    assert_eq!(recs[3], Record::ModuleWord(0x0001));
+    assert_eq!(recs[4], Record::ProcEnd);
+}
+
+#[test]
+fn relax_mode_uses_hash_for_proc_local_long_branch() {
+    let def = concat!("    PROC main\n", "spin LBR spin\n", "    ENDP\n");
+    // Default: `+`.
+    assert!(records(def).contains(&Record::ModuleWord(0x0001)));
+    // Relax-aware: `#`.
+    let opts = Options {
+        object: true,
+        relax: true,
+    };
+    let a = assemble_with_opts("", def, &[], &mut |_, _| Err("no INCLUDE".into()), &opts);
+    assert!(a.ok(), "errors: {:?}", a.errors);
+    let recs = obj::read(a.object().unwrap()).unwrap();
+    assert!(recs.contains(&Record::LocalLongBranch(0x0001)));
+    assert!(!recs.contains(&Record::ModuleWord(0x0001)));
+}
+
+#[test]
+fn proc_local_short_branch_emits_angle_record() {
+    // A short branch (`BR`) to a proc-local label defers the page check to the
+    // linker via `<addr`; the low byte in the data is the target.
+    let recs = records(concat!(
+        "    PROC main\n",
+        "top BR top\n", // 30 00 at 0000; <0001
+        "    ENDP\n",
+    ));
+    assert!(recs.contains(&Record::ShortBranch(0x0001)));
+    // The opcode and target low byte are in the data.
+    assert!(recs.contains(&Record::Bytes {
+        addr: 0x0000,
+        data: vec![0x30, 0x00],
+    }));
+}
+
+#[test]
+fn proc_local_high_low_bytes_emit_caret_and_v() {
+    // `LDI HIGH label` / `LDI LOW label` for a proc-local label: `^` then `v`,
+    // emitted high-before-low and adjacent (the relaxation adjacency rule).
+    let recs = records(concat!(
+        "    PROC main\n",
+        "    LDI HIGH tgt\n", // f8 00; ^0001
+        "    LDI LOW tgt\n",  // f8 00; v0003
+        "tgt SEP R5\n",
+        "    ENDP\n",
+    ));
+    let hi = recs.iter().position(|r| *r == Record::ModuleHigh(0x0001));
+    let lo = recs.iter().position(|r| *r == Record::ModuleLow(0x0003));
+    let (hi, lo) = (hi.expect("^ record"), lo.expect("v record"));
+    assert!(hi < lo, "high byte record must precede low byte record");
+}
+
+#[test]
+fn public_symbol_emits_equals_record_with_its_value() {
+    let recs = records(concat!(
+        "    PUBLIC delay\n",
+        "    PROC delay\n",
+        "    SEP R5\n",
+        "    ENDP\n",
+    ));
+    // `delay` is the proc entry at proc-relative 0.
+    assert!(recs.contains(&Record::Public {
+        name: "delay".into(),
+        value: 0x0000,
+    }));
+}
+
+#[test]
+fn ds_inside_a_proc_emits_an_advance_record() {
+    let recs = records(concat!(
+        "    PROC buf\n",
+        "    LDI 0\n", // f8 00
+        "    DS 4\n",  // >0004
+        "    SEP R5\n",
+        "    ENDP\n",
+    ));
+    assert!(recs.contains(&Record::Advance(0x0004)));
+}
+
+#[test]
+fn a_bare_relocatable_immediate_without_high_low_is_an_error() {
+    // `LDI delay` (external, whole word) can't fit a byte: must use HIGH/LOW.
+    let errs = obj_errors(concat!("    EXTRN delay\n", "    LDI delay\n"));
+    assert!(errs.iter().any(|e| e.contains("HIGH or LOW")), "{errs:?}");
+}
+
+#[test]
+fn external_long_branch_is_bang_and_call_is_question() {
+    // An external `LBR` is `!` (never relaxed); an external `CALL` is `?`.
+    let recs = records(concat!(
+        "    ORG 0x2000\n",
+        "    EXTRN handler\n",
+        "    EXTRN sub\n",
+        "    LBR handler\n", // c0 00 00 at 2000; !handler 2001
+        "    CALL sub\n",    // d4 00 00 at 2003; ?sub 2004
+    ));
+    assert!(recs.contains(&Record::ExternLongBranch {
+        name: "handler".into(),
+        addr: 0x2001,
+    }));
+    assert!(recs.contains(&Record::ExternRef {
+        name: "sub".into(),
+        addr: 0x2004,
+    }));
+}
+
+#[test]
+fn full_object_text_of_a_proc_module_has_the_expected_shape() {
+    // A whole proc, equivalent to the `delay-proc` fixture but in asm1802
+    // dialect: `{`, one `:` data run, the `+` fixups after the data, `}`.
+    let text = object_text(concat!(
+        "          PROC delay\n",
+        "          LDI 0xFF\n",     // f8 ff
+        "          PHI RC\n",       // bc
+        "          LDI 0xFF\n",     // f8 ff
+        "          PLO RC\n",       // ac
+        "delaylp   DEC RC\n",       // 2c
+        "          GLO RC\n",       // 8c
+        "          LBNZ delaylp\n", // ca 00 06
+        "          GHI RC\n",       // 9c
+        "          LBNZ delaylp\n", // ca 00 06
+        "          SEP R5\n",       // d5
+        "          ENDP\n",
+    ));
+    let expect = "\
+.big
+{delay
+:0000 f8 ff bc f8 ff ac 2c 8c ca 00 06 9c ca 00 06 d5
++0009
++000d
+}
+";
+    assert_eq!(text, expect);
+}
+
+// Regression tests for the two documented Asm/02 relocation hazards, at the
+// object level (reloc-objects task 6.3).
+
+#[test]
+fn symbol_plus_const_keeps_its_relocation_end_to_end() {
+    // The Asm/02 `symbol+NAME` bug: a constant term must not clear the
+    // reference. `DW delay+3` to an external symbol stays a `?delay` relocation
+    // with the `+3` baked into the two placeholder bytes (00 03), not folded to
+    // a bare absolute 3.
+    let recs = records(concat!(
+        "    ORG 0x2000\n",
+        "    EXTRN delay\n",
+        "    DW delay+3\n",
+    ));
+    assert!(recs.contains(&Record::Bytes {
+        addr: 0x2000,
+        data: vec![0x00, 0x03],
+    }));
+    assert!(recs.contains(&Record::ExternRef {
+        name: "delay".into(),
+        addr: 0x2000,
+    }));
+    // The constant alone did NOT suppress the relocation record.
+    assert!(
+        recs.iter().any(|r| matches!(r, Record::ExternRef { .. })),
+        "the +3 constant must not clear the external reference: {recs:?}"
+    );
+}
+
+#[test]
+fn label_plus_n_low_byte_fixup_targets_the_offset_address() {
+    // `label+N` through a byte select: the low byte of a proc-local address
+    // plus an offset is a `v` fixup at the immediate byte, with the offset
+    // folded into the baked placeholder.
+    let recs = records(concat!(
+        "    PROC main\n",
+        "    LDI LOW (tgt+1)\n", // f8 01 ; v0001
+        "tgt SEP R5\n",          // tgt at proc-relative 0x0002
+        "    ENDP\n",
+    ));
+    // The whole proc is one contiguous `:` run: `f8 03` (LDI with the low byte
+    // of tgt+1 = 0x03 baked) then `d5` (SEP R5).
+    assert!(
+        recs.contains(&Record::Bytes {
+            addr: 0x0000,
+            data: vec![0xf8, 0x03, 0xd5],
+        }),
+        "{recs:?}"
+    );
+    // And the low-byte module fixup is recorded at the immediate byte.
+    assert!(recs.contains(&Record::ModuleLow(0x0001)), "{recs:?}");
+}

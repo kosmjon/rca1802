@@ -36,10 +36,38 @@
 //! | `CALL addr` | `SEP R4` then `DW addr` (standard call technique) |
 //! | `RETURN` / `RETN` | `SEP R5` |
 //! | `SEP R7 x` | `SEP R7` then `DB x` (Tiny BASIC "FECH" macro; written with one space) |
+//! | `PUBLIC name[,name]` | export a symbol from this module (object mode only) |
+//! | `EXTRN name[,name]` | import a symbol defined in another module (object mode only) |
+//! | `PROC name` ... `ENDP` | a relocatable procedure the linker places and relocates (object mode only) |
 //!
 //! Immediate operands are truncated to 8 bits, so `LDI BUFF` loads the low
 //! byte of `BUFF`. Short branches must target the page holding their
 //! operand byte. Expressions are described in the `expr` module docs.
+//!
+//! # Object mode (relocatable output)
+//!
+//! With `--obj` (or `-r`), `asm1802` emits a relocatable object in the
+//! [Link/02](https://github.com/arhefner/Link-02) ASCII format instead of an
+//! absolute image, so modules can be assembled separately and combined by the
+//! Link/02 linker. Without the flag nothing changes: output is byte-for-byte
+//! as before, and `PUBLIC`/`EXTRN`/`PROC`/`ENDP` are errors.
+//!
+//! - Code outside any `PROC` is ORG-mode (absolute); a `PROC` is a relocatable
+//!   region whose bytes are numbered from its own base (0) and which the
+//!   linker places anywhere. `PROC name` also exports `name` as its entry.
+//! - `EXTRN` names resolve to external relocations (`?`/`!`/`/`/`\`); a
+//!   `label+N` offset is baked into the placeholder bytes, not a separate
+//!   field, so the linker adds the resolved symbol to them.
+//! - **Short-branch caveat:** a short branch (`BR`, `BZ`, ...) to a label in
+//!   the *same* `PROC` emits a `<` record and the linker does the in-page check
+//!   at final placement; a short branch across procedures cannot be expressed
+//!   and is an error. Long branches (`LBR`, ...) work across procedures and
+//!   modules. ORG-mode short branches keep the assembler's own in-page check.
+//! - `-r` (relax) emits proc-local long branches as `#` records the linker may
+//!   shorten to a short branch when the target lands on the same page.
+//!
+//! See the crate README for the full object-mode walkthrough and a link
+//! example.
 //!
 //! # Tiny BASIC IL
 //!
@@ -126,14 +154,22 @@
 
 mod expr;
 mod macros;
+// The Link/02 object record model, writer, and reader. The writer and the
+// records the emit path produces are used in production; the reader (`read`
+// and friends) is a test-only round-trip oracle, and a few records
+// (`.requires`/`.library`/`.align`, `.little`) aren't emitted yet because
+// asm1802 has no directive for them. Allow those to look unused.
+#[allow(dead_code)]
+mod obj;
 mod opcodes;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 use std::path::{Path, PathBuf};
 
-use expr::{eval, is_symbol_char, is_symbol_start, parse_string, Symbols};
+use expr::{eval, is_symbol_char, is_symbol_start, parse_string, ByteSel, Reloc, SymKind, Symbols};
 use macros::{BlockLine, Macro};
+use obj::Record;
 use opcodes::Kind;
 
 const MAX_PASSES: usize = 20;
@@ -182,6 +218,21 @@ pub struct Symbol {
     /// Defining file and line.
     pub file: String,
     pub line: usize,
+    /// Where the symbol lives, for relocatable-object output. Every symbol is
+    /// `Absolute` in ordinary (non-object) assembly.
+    pub region: Region,
+}
+
+/// Where a defined symbol lives, for object output. A label defined inside a
+/// `PROC` is relative to that procedure's module base (`ModuleRel` to the
+/// evaluator); everything else is a fixed `Absolute` value.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Region {
+    /// A constant or a label defined outside any `PROC`: a fixed value.
+    #[default]
+    Absolute,
+    /// A label defined inside the named `PROC`: module-relative.
+    Proc(String),
 }
 
 /// Result of assembling a source file.
@@ -192,12 +243,21 @@ pub struct Assembly {
     pub listing: Vec<ListingLine>,
     /// Sorted by upper-case name.
     pub symbols: Vec<Symbol>,
+    /// The Link/02 object text, when assembled in object mode; `None` in
+    /// ordinary absolute assembly.
+    object: Option<String>,
 }
 
 impl Assembly {
     /// True when there were no errors.
     pub fn ok(&self) -> bool {
         self.errors.is_empty()
+    }
+
+    /// The Link/02 relocatable-object text, if assembled in object mode
+    /// (`Options::object`); `None` for ordinary absolute assembly.
+    pub fn object(&self) -> Option<&str> {
+        self.object.as_deref()
     }
 
     /// Byte at `addr`, if the program wrote one there.
@@ -308,6 +368,21 @@ pub type Loader<'a> = dyn FnMut(&str, &str) -> Result<(String, String), String> 
 
 const MAX_INCLUDE_DEPTH: usize = 16;
 
+/// Assembler options. The default is ordinary absolute assembly, identical to
+/// the behaviour before object mode existed.
+#[derive(Debug, Clone, Default)]
+pub struct Options {
+    /// Emit a relocatable object (Link/02 format) instead of an absolute image.
+    /// Enables the `PUBLIC`/`EXTRN`/`PROC`/`ENDP` directives; when off, those
+    /// directives are an error.
+    pub object: bool,
+    /// Relax-aware object output: a `PROC`-local long branch is emitted as a
+    /// `#` record (which the linker's `-r` pass may shorten) instead of a plain
+    /// `+`. Has no effect unless `object` is set. An external long branch is
+    /// always `!` regardless.
+    pub relax: bool,
+}
+
 /// Assemble `source`. `INCLUDE` is not available (use [`assemble_with`] or
 /// [`assemble_file`]). Always returns a result; check [`Assembly::ok`].
 pub fn assemble(source: &str) -> Assembly {
@@ -319,34 +394,51 @@ pub fn assemble(source: &str) -> Assembly {
 /// Assemble the file at `path`. Included files are looked up relative to the
 /// including file, then in each of `include_dirs`. `defines` are the names
 /// `IFDEF` sees as defined from the start (a command-line `-D`). Fails only
-/// if `path` itself can't be read.
+/// if `path` itself can't be read. Ordinary absolute assembly; for object
+/// mode use [`assemble_file_opts`].
 pub fn assemble_file(
     path: &Path,
     include_dirs: &[PathBuf],
     defines: &[&str],
 ) -> Result<Assembly, String> {
+    assemble_file_opts(path, include_dirs, defines, &Options::default())
+}
+
+/// Like [`assemble_file`], with explicit [`Options`] (e.g. object mode).
+pub fn assemble_file_opts(
+    path: &Path,
+    include_dirs: &[PathBuf],
+    defines: &[&str],
+    opts: &Options,
+) -> Result<Assembly, String> {
     let name = path.display().to_string();
     let text = std::fs::read(path)
         .map(decode_source)
         .map_err(|e| format!("{name}: {e}"))?;
-    Ok(assemble_with(&name, &text, defines, &mut |req, from| {
-        let req_path = Path::new(req);
-        let mut candidates = Vec::new();
-        if req_path.is_absolute() {
-            candidates.push(req_path.to_path_buf());
-        } else {
-            let dir = Path::new(from).parent().unwrap_or(Path::new(""));
-            candidates.push(dir.join(req_path));
-            candidates.extend(include_dirs.iter().map(|d| d.join(req_path)));
-        }
-        for c in &candidates {
-            if let Ok(bytes) = std::fs::read(c) {
-                return Ok((c.display().to_string(), decode_source(bytes)));
+    Ok(assemble_with_opts(
+        &name,
+        &text,
+        defines,
+        &mut |req, from| {
+            let req_path = Path::new(req);
+            let mut candidates = Vec::new();
+            if req_path.is_absolute() {
+                candidates.push(req_path.to_path_buf());
+            } else {
+                let dir = Path::new(from).parent().unwrap_or(Path::new(""));
+                candidates.push(dir.join(req_path));
+                candidates.extend(include_dirs.iter().map(|d| d.join(req_path)));
             }
-        }
-        let tried: Vec<String> = candidates.iter().map(|c| c.display().to_string()).collect();
-        Err(format!("can't find `{req}` (tried {})", tried.join(", ")))
-    }))
+            for c in &candidates {
+                if let Ok(bytes) = std::fs::read(c) {
+                    return Ok((c.display().to_string(), decode_source(bytes)));
+                }
+            }
+            let tried: Vec<String> = candidates.iter().map(|c| c.display().to_string()).collect();
+            Err(format!("can't find `{req}` (tried {})", tried.join(", ")))
+        },
+        opts,
+    ))
 }
 
 /// Source text from file bytes: UTF-8, or else Latin-1 (old sources are often
@@ -360,8 +452,20 @@ pub fn decode_source(bytes: Vec<u8>) -> String {
 
 /// Assemble `source`, named `name` in messages, reading `INCLUDE`d files
 /// through `load`. `defines` are the names `IFDEF` sees as defined from the
-/// start (a command-line `-D`).
+/// start (a command-line `-D`). Ordinary absolute assembly; for object mode
+/// use [`assemble_with_opts`].
 pub fn assemble_with(name: &str, source: &str, defines: &[&str], load: &mut Loader) -> Assembly {
+    assemble_with_opts(name, source, defines, load, &Options::default())
+}
+
+/// Like [`assemble_with`], with explicit [`Options`] (e.g. object mode).
+pub fn assemble_with_opts(
+    name: &str,
+    source: &str,
+    defines: &[&str],
+    load: &mut Loader,
+    opts: &Options,
+) -> Assembly {
     let mut files = vec![name.to_string()];
     let mut lines = Vec::new();
     let mut stack = vec![name.to_string()];
@@ -382,7 +486,7 @@ pub fn assemble_with(name: &str, source: &str, defines: &[&str], load: &mut Load
         0,
         None,
     );
-    let mut asm = assemble_lines(&files, &lines);
+    let mut asm = assemble_lines(&files, &lines, opts);
     if !cond.is_empty() {
         asm.errors.push(Diagnostic {
             file: files[0].clone(),
@@ -920,7 +1024,7 @@ pub fn include_name(line: &str) -> Option<String> {
     include_target(line).and_then(Result::ok)
 }
 
-fn assemble_lines(files: &[String], lines: &[SrcLine]) -> Assembly {
+fn assemble_lines(files: &[String], lines: &[SrcLine], opts: &Options) -> Assembly {
     let mut il_mode = false;
     let parsed: Vec<Parsed> = lines
         .iter()
@@ -938,7 +1042,7 @@ fn assemble_lines(files: &[String], lines: &[SrcLine]) -> Assembly {
     let mut prev = SymTab::new();
     let mut settled = false;
     for _ in 0..MAX_PASSES {
-        let cur = Pass::new(&prev, lines, files, None).run(&parsed);
+        let cur = Pass::new(&prev, lines, files, None, opts).run(&parsed);
         let same = cur.len() == prev.len()
             && cur
                 .iter()
@@ -955,8 +1059,9 @@ fn assemble_lines(files: &[String], lines: &[SrcLine]) -> Assembly {
         owner: vec![0; 0x10000],
         errors: Vec::new(),
         listing: Vec::new(),
+        object: Vec::new(),
     };
-    let syms = Pass::new(&prev, lines, files, Some(&mut out)).run(&parsed);
+    let syms = Pass::new(&prev, lines, files, Some(&mut out), opts).run(&parsed);
     if !settled {
         out.errors.push(Diagnostic {
             file: files[0].clone(),
@@ -966,11 +1071,13 @@ fn assemble_lines(files: &[String], lines: &[SrcLine]) -> Assembly {
     }
     let mut symbols: Vec<(String, Symbol)> = syms.into_iter().collect();
     symbols.sort_by(|a, b| a.0.cmp(&b.0));
+    let object = opts.object.then(|| obj::write(&out.object));
     Assembly {
         memory: out.memory,
         errors: out.errors,
         listing: out.listing,
         symbols: symbols.into_iter().map(|(_, s)| s).collect(),
+        object,
     }
 }
 
@@ -1074,6 +1181,16 @@ fn parse_line<'a>(text: &'a str, il_mode: &mut bool) -> Parsed<'a> {
         p.error = Some(format!("unknown mnemonic `{mnemonic}`"));
         return p;
     };
+    // `END` may carry an optional start-address expression (`end start`),
+    // used only in object mode to emit `@addr`; capture it without requiring
+    // it. Other no-operand mnemonics treat the rest of the line as a comment.
+    if kind == Kind::End {
+        let operand = take_operand(&text[after..]);
+        if !operand.is_empty() {
+            p.operand = Some(operand);
+        }
+        return p;
+    }
     if !kind.takes_operand() {
         return p;
     }
@@ -1239,6 +1356,36 @@ struct Output {
     owner: Vec<usize>,
     errors: Vec<Diagnostic>,
     listing: Vec<ListingLine>,
+    /// Link/02 object records, built only in object mode.
+    object: Vec<Record>,
+}
+
+/// How many bytes of a symbol an operand places, for choosing the relocation
+/// record. Recorded per operand site during `encode` in object mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RelocWidth {
+    /// A full 16-bit address that is not a branch (`CALL`, `DW`): external
+    /// `?`, module-relative `+`.
+    Word,
+    /// A full 16-bit long-branch operand (`LBR`, `LBNZ`, ...): external `!`
+    /// (never relaxed), module-relative `#` under `-r` else `+`.
+    LongBranch,
+    /// A short (page-relative) branch in a `PROC`: `<`. The low byte in the
+    /// data is the target.
+    ShortBranch,
+    /// A single byte, `HIGH`/`LOW` of a symbol: `/`/`\`/`^`/`v`.
+    Byte,
+}
+
+/// A deferred relocation: the byte address being emitted, the kind the
+/// evaluator computed, and how wide the placed value is. Collected per line in
+/// `encode` and turned into object records in `emit`.
+#[derive(Debug, Clone)]
+struct RelocSite {
+    /// Module-relative address of the first placeholder byte.
+    addr: u32,
+    reloc: Reloc,
+    width: RelocWidth,
 }
 
 struct Pass<'a, 'o> {
@@ -1254,11 +1401,48 @@ struct Pass<'a, 'o> {
     errs: Vec<String>,
     /// Address of the first IL instruction; `J` / `JS` are relative to it.
     il_base: Option<u32>,
+    /// Object mode: `PUBLIC`/`EXTRN`/`PROC`/`ENDP` are allowed and labels
+    /// inside a `PROC` are module-relative. When off, those directives error.
+    obj: bool,
+    /// The `PROC` currently open, and the line it opened on (for a
+    /// missing-`ENDP` diagnostic). `None` outside any proc.
+    cur_proc: Option<(String, usize)>,
+    /// Names declared `EXTRN`: a lookup returns `External` with value 0.
+    extrn: BTreeSet<String>,
+    /// Names declared `PUBLIC`, with the line each was declared on, so an
+    /// undefined `PUBLIC` can be reported against its own line.
+    public: Vec<(String, usize)>,
+    /// Relax-aware object output (`#` vs `+` for proc-local long branches).
+    relax: bool,
+    /// `pc` saved when a `PROC` opens, so `ENDP` can restore ORG-mode address;
+    /// inside a `PROC` the `pc` is reset to 0 (proc-relative).
+    saved_pc: Option<u32>,
+    /// Relocation sites recorded while encoding the current line, consumed by
+    /// `emit` to build object records. Cleared each line.
+    relocs: Vec<RelocSite>,
+    /// Object mode: the open `:` data run. `start` is its address, `bytes` the
+    /// accumulated data, `relocs` the fixups within it; `None` when no run is
+    /// open. A run is flushed (one `:addr ...` record plus its fixups) on any
+    /// address discontinuity (`ORG`, `PROC`/`ENDP`, `DS` gap, `END`).
+    region: Option<Region02>,
+}
+
+/// An open `:` data run being accumulated for object output.
+#[derive(Debug, Default)]
+struct Region02 {
+    start: u32,
+    bytes: Vec<u8>,
+    relocs: Vec<RelocSite>,
+    /// Whether this run is inside a `PROC`. ORG regions emit their fixup
+    /// records before the `:` data (matching the reference assembler); PROC
+    /// regions emit the `:` data first, then their fixups.
+    in_proc: bool,
 }
 
 struct Lookup<'p> {
     cur: &'p SymTab,
     prev: &'p SymTab,
+    extrn: &'p BTreeSet<String>,
 }
 
 impl Symbols for Lookup<'_> {
@@ -1267,7 +1451,25 @@ impl Symbols for Lookup<'_> {
         if let Some(s) = self.cur.get(&key).or_else(|| self.prev.get(&key)) {
             return Some(s.value);
         }
+        if self.extrn.contains(&key) {
+            // An external symbol has no value here; the linker supplies it.
+            return Some(0);
+        }
         builtin_register(&key)
+    }
+
+    fn kind(&self, name: &str) -> SymKind {
+        let key = name.to_ascii_uppercase();
+        if let Some(s) = self.cur.get(&key).or_else(|| self.prev.get(&key)) {
+            return match s.region {
+                Region::Absolute => SymKind::Absolute,
+                Region::Proc(_) => SymKind::ModuleRel,
+            };
+        }
+        if self.extrn.contains(&key) {
+            return SymKind::External;
+        }
+        SymKind::Absolute
     }
 }
 
@@ -1286,6 +1488,7 @@ impl<'a, 'o> Pass<'a, 'o> {
         lines: &'a [SrcLine],
         files: &'a [String],
         out: Option<&'o mut Output>,
+        opts: &Options,
     ) -> Self {
         Pass {
             prev,
@@ -1297,6 +1500,14 @@ impl<'a, 'o> Pass<'a, 'o> {
             out,
             errs: Vec::new(),
             il_base: None,
+            obj: opts.object,
+            cur_proc: None,
+            extrn: BTreeSet::new(),
+            public: Vec::new(),
+            relax: opts.relax,
+            saved_pc: None,
+            relocs: Vec::new(),
+            region: None,
         }
     }
 
@@ -1305,9 +1516,18 @@ impl<'a, 'o> Pass<'a, 'o> {
     }
 
     fn run(mut self, parsed: &[Parsed]) -> SymTab {
+        // The object begins with a byte-order record (`.big`, this project's
+        // convention). Emitted directly so `emit_record`'s region flush (a
+        // no-op here) doesn't reorder it.
+        if self.obj && self.final_pass() {
+            if let Some(out) = self.out.as_mut() {
+                out.object.push(Record::ByteOrder(obj::Endian::Big));
+            }
+        }
         for (line, p) in parsed.iter().enumerate() {
             let here = self.pc;
             self.errs.clear();
+            self.relocs.clear();
             if let Some(e) = &p.error {
                 self.errs.push(e.clone());
             }
@@ -1321,7 +1541,8 @@ impl<'a, 'o> Pass<'a, 'o> {
                     Some(l) => {
                         let v = self.eval(p.operand, here);
                         value = Some(v);
-                        self.define(l, v, line);
+                        // An EQU constant is absolute even inside a PROC.
+                        self.define_in(l, v, line, Region::Absolute);
                     }
                     // RCA/FIG style: `.EQU NAME, expr` names the symbol as
                     // the operand's first item instead of a label.
@@ -1335,7 +1556,7 @@ impl<'a, 'o> Pass<'a, 'o> {
                         if ok {
                             let v = self.eval(Some(parts[1]), here);
                             value = Some(v);
-                            self.define(name, v, line);
+                            self.define_in(name, v, line, Region::Absolute);
                         } else {
                             self.errs.push("EQU needs a label".into());
                         }
@@ -1350,7 +1571,35 @@ impl<'a, 'o> Pass<'a, 'o> {
                     }
                     addr = Some(self.pc as u16);
                     if let Some(l) = p.label {
-                        self.define(l, i64::from(self.pc), line);
+                        // An ORG fixes an absolute address.
+                        self.define_in(l, i64::from(self.pc), line, Region::Absolute);
+                    }
+                }
+                Some(Kind::Public) => self.directive_public(p, line),
+                Some(Kind::Extrn) => self.directive_extrn(p, line),
+                Some(Kind::Proc) => {
+                    self.directive_proc(p, line);
+                    // On entering a PROC, emit `{name` and restart the address
+                    // at the proc-relative base 0; `ENDP` restores it.
+                    if let Some((name, _)) = self.cur_proc.clone() {
+                        self.emit_record(Record::ProcBegin(name.clone()));
+                        self.saved_pc = Some(self.pc);
+                        self.pc = 0;
+                        addr = Some(0);
+                        // `{name` also defines `name` as a module-relative
+                        // symbol at the proc base (0), so `PUBLIC name` and
+                        // references to the proc entry resolve.
+                        self.define_in(&name, 0, line, Region::Proc(name.clone()));
+                    }
+                }
+                Some(Kind::Endp) => {
+                    let was_open = self.cur_proc.is_some();
+                    self.directive_endp(p, line);
+                    if was_open {
+                        self.emit_record(Record::ProcEnd);
+                        if let Some(saved) = self.saved_pc.take() {
+                            self.pc = saved;
+                        }
                     }
                 }
                 kind => {
@@ -1361,8 +1610,18 @@ impl<'a, 'o> Pass<'a, 'o> {
                         self.il_base = Some(here);
                     }
                     if let Some(kind) = kind {
+                        // `end expr` in object mode records the start address.
+                        if kind == Kind::End && self.obj && p.operand.is_some() {
+                            let start = self.eval(p.operand, here);
+                            self.emit_record(Record::Start(start as u16));
+                        }
                         let (b, reserve) = self.encode(kind, p, here);
                         bytes = b;
+                        // A `DS`/`ALIGN` reserve inside a PROC advances the
+                        // linker's address without emitting bytes: `>inc`.
+                        if reserve > 0 && self.obj && self.in_proc() {
+                            self.emit_record(Record::Advance(reserve as u16));
+                        }
                         self.pc += (bytes.len() as u32) + reserve;
                         stop = kind == Kind::End;
                     }
@@ -1379,7 +1638,58 @@ impl<'a, 'o> Pass<'a, 'o> {
                 break;
             }
         }
+        self.finish();
         self.cur
+    }
+
+    /// End-of-pass checks: an unclosed `PROC` and any `PUBLIC` name that was
+    /// never defined. Reported only on the final pass.
+    fn finish(&mut self) {
+        if !self.final_pass() {
+            return;
+        }
+        if let Some((name, idx)) = self.cur_proc.take() {
+            self.push_file_error(idx, format!("PROC `{name}` is not closed by ENDP"));
+        }
+        // Flush the last open `:` data run before any trailer records.
+        self.flush_region();
+        let publics = std::mem::take(&mut self.public);
+        for (key, idx) in publics {
+            match self.cur.get(&key) {
+                Some(s) => {
+                    // Emit the export with the symbol's module-relative value.
+                    // A `PROC` label's value is proc-relative; the `{name`
+                    // record already told the linker the proc's base, so the
+                    // exported value is that local value.
+                    let name = s.name.clone();
+                    let value = s.value as u16;
+                    if self.obj {
+                        if let Some(out) = self.out.as_mut() {
+                            out.object.push(Record::Public { name, value });
+                        }
+                    }
+                }
+                None => self.push_file_error(
+                    idx,
+                    format!("PUBLIC `{key}` is never defined in this module"),
+                ),
+            }
+        }
+    }
+
+    /// Push a diagnostic tied to a specific source line directly into the
+    /// output (used for end-of-pass errors with no line being emitted).
+    fn push_file_error(&mut self, idx: usize, message: String) {
+        let src = &self.lines[idx];
+        let file = self.files[src.file].clone();
+        let line = src.line;
+        if let Some(out) = self.out.as_mut() {
+            out.errors.push(Diagnostic {
+                file,
+                line,
+                message,
+            });
+        }
     }
 
     /// Where line `idx` is, as seen from line `from`: "line N", or
@@ -1401,6 +1711,39 @@ impl<'a, 'o> Pass<'a, 'o> {
                 .push(format!("`{name}` is already defined at {at}"));
             return;
         }
+        if self.extrn.contains(&key) {
+            self.errs.push(format!(
+                "`{name}` is declared EXTRN; it cannot be defined here"
+            ));
+            return;
+        }
+        // A label defined inside a PROC is module-relative; everything else
+        // (constants, ORG-mode labels) is absolute. Constants defined via EQU
+        // are always absolute even inside a proc, so callers pass the region
+        // explicitly through `define_in`.
+        let region = match &self.cur_proc {
+            Some((name, _)) => Region::Proc(name.clone()),
+            None => Region::Absolute,
+        };
+        self.define_in(name, value, idx, region);
+    }
+
+    /// Define a symbol with an explicit region (EQU constants are always
+    /// `Absolute`, even inside a `PROC`).
+    fn define_in(&mut self, name: &str, value: i64, idx: usize, region: Region) {
+        let key = name.to_ascii_uppercase();
+        if let Some(&old) = self.defined_at.get(&key) {
+            let at = self.location(old, idx);
+            self.errs
+                .push(format!("`{name}` is already defined at {at}"));
+            return;
+        }
+        if self.extrn.contains(&key) {
+            self.errs.push(format!(
+                "`{name}` is declared EXTRN; it cannot be defined here"
+            ));
+            return;
+        }
         let src = &self.lines[idx];
         self.defined_at.insert(key.clone(), idx);
         self.cur.insert(
@@ -1410,29 +1753,337 @@ impl<'a, 'o> Pass<'a, 'o> {
                 value,
                 file: self.files[src.file].clone(),
                 line: src.line,
+                region,
             },
         );
     }
 
+    /// Guard the object-mode-only directives. In absolute assembly they are an
+    /// error; returns `false` (and records the error) when object mode is off.
+    fn require_object(&mut self, directive: &str) -> bool {
+        if self.obj {
+            true
+        } else {
+            self.errs.push(format!(
+                "`{directive}` needs object mode (assemble with --obj)"
+            ));
+            false
+        }
+    }
+
+    /// The comma-separated symbol names in a `PUBLIC`/`EXTRN` operand, each
+    /// validated as a symbol. Reports an error and returns `None` on a bad name
+    /// or an empty list.
+    fn name_list(&mut self, p: &Parsed, directive: &str) -> Option<Vec<String>> {
+        let items = split_items(p.operand.unwrap_or_default());
+        if items.is_empty() || items.iter().any(|s| s.is_empty()) {
+            self.errs
+                .push(format!("{directive} needs one or more names"));
+            return None;
+        }
+        let mut names = Vec::new();
+        for item in items {
+            let b = item.as_bytes();
+            if !is_symbol_start(b[0]) || !b.iter().all(|&c| is_symbol_char(c)) {
+                self.errs.push(format!("`{item}` is not a valid name"));
+                return None;
+            }
+            names.push(item.to_string());
+        }
+        Some(names)
+    }
+
+    fn directive_public(&mut self, p: &Parsed, line: usize) {
+        if !self.require_object("PUBLIC") {
+            return;
+        }
+        if let Some(names) = self.name_list(p, "PUBLIC") {
+            for name in names {
+                self.public.push((name.to_ascii_uppercase(), line));
+            }
+        }
+    }
+
+    fn directive_extrn(&mut self, p: &Parsed, line: usize) {
+        if !self.require_object("EXTRN") {
+            return;
+        }
+        if let Some(names) = self.name_list(p, "EXTRN") {
+            for name in names {
+                let key = name.to_ascii_uppercase();
+                // An EXTRN name that is already defined locally is a conflict.
+                if self.defined_at.contains_key(&key) {
+                    self.errs.push(format!(
+                        "`{name}` is defined in this module; it cannot also be EXTRN"
+                    ));
+                    continue;
+                }
+                self.extrn.insert(key);
+                let _ = line;
+            }
+        }
+    }
+
+    fn directive_proc(&mut self, p: &Parsed, line: usize) {
+        if !self.require_object("PROC") {
+            return;
+        }
+        let name = match p.operand.map(str::trim) {
+            Some(n) if !n.is_empty() => n,
+            _ => {
+                self.errs.push("PROC needs a name".into());
+                return;
+            }
+        };
+        let b = name.as_bytes();
+        if !is_symbol_start(b[0]) || !b.iter().all(|&c| is_symbol_char(c)) {
+            self.errs.push(format!("`{name}` is not a valid PROC name"));
+            return;
+        }
+        if let Some((open, _)) = &self.cur_proc {
+            self.errs.push(format!(
+                "PROC `{name}` is nested inside PROC `{open}` (close it with ENDP first)"
+            ));
+            return;
+        }
+        self.cur_proc = Some((name.to_string(), line));
+    }
+
+    fn directive_endp(&mut self, _p: &Parsed, _line: usize) {
+        if !self.require_object("ENDP") {
+            return;
+        }
+        if self.cur_proc.take().is_none() {
+            self.errs.push("ENDP without a matching PROC".into());
+        }
+    }
+
+    /// Whether code is currently inside an open `PROC`.
+    fn in_proc(&self) -> bool {
+        self.cur_proc.is_some()
+    }
+
+    /// Append one record to the object, on the final pass in object mode. Any
+    /// open `:` data run is flushed first so records keep source order.
+    fn emit_record(&mut self, record: Record) {
+        if !self.obj || !self.final_pass() {
+            return;
+        }
+        self.flush_region();
+        if let Some(out) = self.out.as_mut() {
+            out.object.push(record);
+        }
+    }
+
+    /// Accumulate a line's bytes (and their relocation sites) into the open
+    /// data run, opening one at `here` if none is open or if `here` is not
+    /// contiguous with the current run.
+    fn object_line(&mut self, here: u32, bytes: &[u8]) {
+        if !self.obj || !self.final_pass() {
+            return;
+        }
+        // Relocation sites for this line, taken whole.
+        let sites = std::mem::take(&mut self.relocs);
+        if bytes.is_empty() && sites.is_empty() {
+            return;
+        }
+        let contiguous = self
+            .region
+            .as_ref()
+            .is_some_and(|r| r.start + r.bytes.len() as u32 == here);
+        if !contiguous {
+            self.flush_region();
+            self.region = Some(Region02 {
+                start: here,
+                bytes: Vec::new(),
+                relocs: Vec::new(),
+                in_proc: self.in_proc(),
+            });
+        }
+        if let Some(r) = self.region.as_mut() {
+            r.bytes.extend_from_slice(bytes);
+            r.relocs.extend(sites);
+        }
+    }
+
+    /// Flush the open `:` data run into records. ORG regions emit their fixup
+    /// records before the `:` data; PROC regions emit the `:` data first, then
+    /// the fixups (matching the reference assembler's output, hence the golden
+    /// `.prg` fixtures).
+    fn flush_region(&mut self) {
+        let Some(region) = self.region.take() else {
+            return;
+        };
+        if region.bytes.is_empty() && region.relocs.is_empty() {
+            return;
+        }
+        let data = if region.bytes.is_empty() {
+            None
+        } else {
+            Some(Record::Bytes {
+                addr: region.start as u16,
+                data: region.bytes,
+            })
+        };
+        let fixups: Vec<Record> = region.relocs.iter().map(|s| self.reloc_record(s)).collect();
+        let mut records = Vec::new();
+        if region.in_proc {
+            records.extend(data);
+            records.extend(fixups);
+        } else {
+            records.extend(fixups);
+            records.extend(data);
+        }
+        if let Some(out) = self.out.as_mut() {
+            out.object.extend(records);
+        }
+    }
+
+    /// The object record for one relocation site, chosen from its kind and
+    /// width.
+    fn reloc_record(&self, site: &RelocSite) -> Record {
+        let addr = site.addr as u16;
+        match (&site.reloc, site.width) {
+            // External symbol.
+            (Reloc::External { name, .. }, RelocWidth::Word) => Record::ExternRef {
+                name: name.clone(),
+                addr,
+            },
+            (Reloc::External { name, .. }, RelocWidth::LongBranch) => {
+                // An external long branch is never relaxed: `!`.
+                Record::ExternLongBranch {
+                    name: name.clone(),
+                    addr,
+                }
+            }
+            (Reloc::External { name, byte }, RelocWidth::Byte) => match byte {
+                ByteSel::High => Record::ExternHigh {
+                    name: name.clone(),
+                    addr,
+                },
+                ByteSel::Low => Record::ExternLow {
+                    name: name.clone(),
+                    addr,
+                },
+                ByteSel::Whole => Record::ExternRef {
+                    name: name.clone(),
+                    addr,
+                },
+            },
+            (Reloc::External { name, .. }, RelocWidth::ShortBranch) => {
+                // A short branch cannot reach an external symbol; treat as a
+                // full external ref so the linker reports it.
+                Record::ExternRef {
+                    name: name.clone(),
+                    addr,
+                }
+            }
+            // Module-relative.
+            (Reloc::Module { .. }, RelocWidth::Word) => Record::ModuleWord(addr),
+            (Reloc::Module { .. }, RelocWidth::LongBranch) => {
+                // A proc-local long branch is relax-eligible (`#`) under `-r`,
+                // else a plain module word fixup (`+`).
+                if self.relax {
+                    Record::LocalLongBranch(addr)
+                } else {
+                    Record::ModuleWord(addr)
+                }
+            }
+            (Reloc::Module { byte }, RelocWidth::Byte) => match byte {
+                ByteSel::High => Record::ModuleHigh(addr),
+                ByteSel::Low => Record::ModuleLow(addr),
+                ByteSel::Whole => Record::ModuleWord(addr),
+            },
+            (Reloc::Module { .. }, RelocWidth::ShortBranch) => Record::ShortBranch(addr),
+            // Absolute values carry no relocation record and never reach here.
+            (Reloc::Absolute, _) => {
+                unreachable!("absolute values are not recorded as relocation sites")
+            }
+        }
+    }
+
     /// Evaluate an operand. Errors are recorded (and the value taken as 0).
     fn eval(&mut self, text: Option<&str>, here: u32) -> i64 {
-        let Some(text) = text else { return 0 };
+        self.eval_full(text, here).0
+    }
+
+    /// Evaluate an operand, returning the value and its relocation kind. Errors
+    /// are recorded (and the value taken as 0, kind `Absolute`).
+    fn eval_full(&mut self, text: Option<&str>, here: u32) -> (i64, Reloc) {
+        let Some(text) = text else {
+            return (0, Reloc::Absolute);
+        };
         let lookup = Lookup {
             cur: &self.cur,
             prev: self.prev,
+            extrn: &self.extrn,
         };
         match eval(text, i64::from(here), &lookup) {
             Ok(v) => {
                 if let Some(name) = v.undefined {
                     self.errs.push(format!("undefined symbol `{name}`"));
                 }
-                v.value
+                (v.value, v.reloc)
             }
             Err(e) => {
                 self.errs.push(e);
-                0
+                (0, Reloc::Absolute)
             }
         }
+    }
+
+    /// Record a relocation site at `addr` if the kind is not absolute and we
+    /// are producing an object. Absolute values bake their bytes with no
+    /// record, so object mode and absolute mode emit identical bytes.
+    fn record_reloc(&mut self, addr: u32, reloc: Reloc, width: RelocWidth) {
+        if self.obj && !matches!(reloc, Reloc::Absolute) {
+            self.relocs.push(RelocSite { addr, reloc, width });
+        }
+    }
+
+    /// Evaluate a 16-bit operand and record a full-word relocation at `addr`
+    /// with the given width (`Word` for `CALL`/`DW`, `LongBranch` for a long
+    /// branch, which affects the external `?`-vs-`!` and module `+`-vs-`#`
+    /// choice).
+    fn word_reloc(
+        &mut self,
+        text: Option<&str>,
+        here: u32,
+        addr: u32,
+        width: RelocWidth,
+    ) -> [u8; 2] {
+        let (v, reloc) = self.eval_full(text, here);
+        if !(-0x8000..=0xFFFF).contains(&v) {
+            self.errs.push(format!("value {v} does not fit in 16 bits"));
+        }
+        self.record_reloc(addr, reloc, width);
+        [(v >> 8) as u8, v as u8]
+    }
+
+    /// Evaluate a single-byte operand and record a byte relocation at `addr`.
+    /// A relocatable byte must be a `HIGH`/`LOW` byte select of a symbol; the
+    /// evaluator carries the selected byte in the `Reloc`.
+    fn byte_reloc(&mut self, text: Option<&str>, here: u32, addr: u32) -> u8 {
+        let (v, reloc) = self.eval_full(text, here);
+        if !(-0x8000..=0xFFFF).contains(&v) {
+            self.errs.push(format!("value {v} does not fit in 16 bits"));
+        }
+        if self.obj {
+            match &reloc {
+                Reloc::Absolute => {}
+                Reloc::Module { byte } | Reloc::External { byte, .. }
+                    if matches!(byte, ByteSel::High | ByteSel::Low) =>
+                {
+                    self.record_reloc(addr, reloc, RelocWidth::Byte);
+                }
+                // A whole-word relocatable value placed in one byte has no
+                // meaning: the user wrote e.g. `LDI label` (needs HIGH/LOW).
+                _ => self.errs.push(
+                    "a relocatable address needs HIGH or LOW to be placed in one byte".into(),
+                ),
+            }
+        }
+        v as u8
     }
 
     fn word(&mut self, text: Option<&str>, here: u32) -> [u8; 2] {
@@ -1530,27 +2181,52 @@ impl<'a, 'o> Pass<'a, 'o> {
                 vec![op | (r as u8 & 0x0F)]
             }
             Kind::Port(op) => vec![op + self.ranged(operand, here, 1, 7, "port")],
-            Kind::Imm(op) => vec![op, self.byte(operand, here)],
+            Kind::Imm(op) => {
+                let b = self.byte_reloc(operand, here, here + 1);
+                vec![op, b]
+            }
             Kind::Short(op) => {
-                let [hi, lo] = self.word(operand, here);
-                let operand_page = ((here + 1) >> 8) & 0xFF;
-                if u32::from(hi) != operand_page && operand.is_some() {
-                    self.errs.push(format!(
-                        "short branch target {:04X} is not in page {operand_page:02X}",
-                        u16::from_be_bytes([hi, lo])
-                    ));
+                let (v, reloc) = self.eval_full(operand, here);
+                if !(-0x8000..=0xFFFF).contains(&v) {
+                    self.errs.push(format!("value {v} does not fit in 16 bits"));
+                }
+                let [hi, lo] = [(v >> 8) as u8, v as u8];
+                match &reloc {
+                    // A PROC-local short branch defers its in-page check to the
+                    // linker (`<`); the low byte in the data is the target.
+                    Reloc::Module { .. } if self.obj => {
+                        self.record_reloc(here + 1, reloc, RelocWidth::ShortBranch);
+                    }
+                    // An external short branch can't reach across modules.
+                    Reloc::External { .. } if self.obj => {
+                        self.errs
+                            .push("a short branch cannot target an external symbol".into());
+                    }
+                    // ORG-mode (absolute) short branch: check the page now.
+                    _ => {
+                        let operand_page = ((here + 1) >> 8) & 0xFF;
+                        if u32::from(hi) != operand_page && operand.is_some() {
+                            self.errs.push(format!(
+                                "short branch target {:04X} is not in page {operand_page:02X}",
+                                u16::from_be_bytes([hi, lo])
+                            ));
+                        }
+                    }
                 }
                 vec![op, lo]
             }
             Kind::Long(op) => {
-                let [hi, lo] = self.word(operand, here);
+                let [hi, lo] = self.word_reloc(operand, here, here + 1, RelocWidth::LongBranch);
                 vec![op, hi, lo]
             }
             Kind::Call => {
-                let [hi, lo] = self.word(operand, here);
+                let [hi, lo] = self.word_reloc(operand, here, here + 1, RelocWidth::Word);
                 vec![0xD4, hi, lo]
             }
-            Kind::Fetch => vec![0xD7, self.byte(operand, here)],
+            Kind::Fetch => {
+                let b = self.byte_reloc(operand, here, here + 1);
+                vec![0xD7, b]
+            }
             Kind::Db => {
                 let mut out = Vec::new();
                 for item in split_items(operand.unwrap_or_default()) {
@@ -1583,7 +2259,7 @@ impl<'a, 'o> Pass<'a, 'o> {
                         }
                     }
                     let here_now = here + out.len() as u32;
-                    out.push(self.byte(Some(item), here_now));
+                    out.push(self.byte_reloc(Some(item), here_now, here_now));
                 }
                 out
             }
@@ -1595,7 +2271,7 @@ impl<'a, 'o> Pass<'a, 'o> {
                         continue;
                     }
                     let here_now = here + out.len() as u32;
-                    out.extend(self.word(Some(item), here_now));
+                    out.extend(self.word_reloc(Some(item), here_now, here_now, RelocWidth::Word));
                 }
                 out
             }
@@ -1620,7 +2296,9 @@ impl<'a, 'o> Pass<'a, 'o> {
                 return (Vec::new(), pad);
             }
             Kind::End | Kind::Include | Kind::Page => Vec::new(),
-            Kind::Equ | Kind::Org => unreachable!("handled by the caller"),
+            Kind::Equ | Kind::Org | Kind::Public | Kind::Extrn | Kind::Proc | Kind::Endp => {
+                unreachable!("handled by the caller")
+            }
         };
         (bytes, 0)
     }
@@ -1670,11 +2348,13 @@ impl<'a, 'o> Pass<'a, 'o> {
             file,
             line: src.line,
             addr,
-            bytes,
+            bytes: bytes.clone(),
             value,
             source: src.text.trim_end().to_string(),
             errors: self.errs.clone(),
         });
+        // Accumulate this line's bytes and relocation sites into the object.
+        self.object_line(here, &bytes);
     }
 }
 

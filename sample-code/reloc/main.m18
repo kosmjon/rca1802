@@ -1,0 +1,7 @@
+        org     0x0000
+;
+        extrn   delay;
+;
+start   delay:RD;
+        SEP RF
+        end start;
