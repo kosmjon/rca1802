@@ -3,8 +3,8 @@
 ; register names changed) from the Netronics Tiny BASIC recreation
 ; (sample-code/asm/Tinybasi.asm: OUTPUTR, INPUTR, BRKTST and the Z296/Z158
 ; delay loop), which is proven working against this emulator's
-; BitBangSerial model. Q is the transmit line; EF3 is the receive line
-; (this emulator's defaults: tx_inverted=false, rx_ef=3, rx_inverted=false).
+; BitBangSerial model. Q is the transmit line; EF2 is the receive line
+; (this emulator's defaults: tx_inverted=false, rx_ef=2, rx_inverted=false).
 ;
 ; Tiny BASIC measures its delay constant from the user's first keypress
 ; (autobaud); that measurement code is tangled up with its own boot
@@ -44,28 +44,31 @@
 ;   BSINIT   call once before the first SEROUT/SERIN; sets BSTIME from BSBAUD
 ;   SEROUT   byte to send in D; sends it; clobbers D, DF; returns via RETURN
 ;   SERIN    waits for a byte; returns it in D; clobbers DF; returns via RETURN
-;   SERBRK   break test: DF = 1 if EF3 is asserted (break held)
+;   SERBRK   break test: DF = 1 if EF2 is asserted (break held)
 ;
             IFNDEF BSTIME
 BSTIME      EQU     RE
             ENDIF
+;
             IFNDEF BSOUT
 BSOUT       EQU     RC
             ENDIF
+;
             IFNDEF BSIN
 BSIN        EQU     RF
             ENDIF
+;
             IFNDEF BSBAUD
 BSBAUD      EQU     0x3C
             ENDIF
 ;
 BSINIT      LDI     BSBAUD
             PHI     BSTIME
-            RETURN
+            RETN
 ;
 ; ---------------------------------------------------------- SERBRK (break)
 ;
-SERBRK      ADI     0           BREAK TEST: DF = EF3 asserted
+SERBRK      ADI     0           BREAK TEST: DF = EF2 asserted
             GHI     BSTIME
             BNZ     BSBRKC
             BN3     BSBRKR
@@ -85,14 +88,14 @@ BSDWAIT     PLO     BSTIME
             DEC     BSTIME
             GLO     BSTIME
             BNZ     BSDWAIT
-BSBRKR      RETURN
+BSBRKR      RETN
 ;
 ; -------------------------------------------------------------- SERIN
 ;
 SERIN       GHI     BSTIME      ; BSTIME.1 is never 0 (BSINIT sets it from
             BZ      BSBRKR          BSBAUD); this guards against calling
                                     ; SERIN before BSINIT
-BSRXWAIT    BN3     BSRXWAIT    ; wait for the start bit (EF3 asserted)
+BSRXWAIT    BN3     BSRXWAIT    ; wait for the start bit (EF2 asserted)
             SHR                 ; half a bit, to land mid-bit
             CALL    BSDWAIT
             BN3     SERIN       ; glitch: re-synchronise
@@ -115,7 +118,7 @@ BSRXSTOP    BDF     BSRXBIT
             REQ
             CALL    BSDELAY
             GLO     BSIN
-            RETURN
+            RETN
 ;
 ; ------------------------------------------------------------- SEROUT
 ;
@@ -129,6 +132,9 @@ BSTXSER     LDI     0x0A
             PLO     BSIN
             CALL    BSDELAY
             ADI     0
+;
+            ALIGN 4
+;
 BSTXBIT     CALL    BSDELAY
             LSNF
             REQ
@@ -142,4 +148,4 @@ BSTXBIT     CALL    BSDELAY
             GLO     BSIN
             BNZ     BSTXBIT
             GLO     BSOUT
-            RETURN
+            RETN

@@ -150,6 +150,10 @@ function runCycles(n) {
       for (const e of emu.events()) noteEvent(e);
     }
     stoppedAt = emu.stopped_at();
+    // Hitting a breakpoint (a fresh stop) focuses the disassembly on the PC,
+    // the same as a manual step, so the instruction about to run is visible.
+    if (stoppedAt >= 0 && stoppedAt !== lastStoppedAt) snapToPc = true;
+    lastStoppedAt = stoppedAt;
     n -= c;
     rateCycles += c;
     totalCycles += c;
@@ -194,6 +198,8 @@ function loop() {
 let paused = false;            // stopped by the debugger's Stop button
 let debugOpen = false;         // send disassembly/memory with updates
 let followPc = true;
+let snapToPc = false;          // one-shot: focus the window on the PC next update
+let lastStoppedAt = -1;        // to detect a fresh breakpoint stop
 let disStart = 0;
 let memStart = 0;
 const DIS_LINES = 18;
@@ -211,13 +217,60 @@ function applyBreakpoints() {
   for (const a of breakpoints) emu.set_breakpoint(a, true);
 }
 
+// Lines of lead-in context kept above the PC when the disassembly window is
+// re-centred on it, so a jump/SEP target lands a few lines down rather than
+// at the very top with no surrounding code.
+const DIS_LEAD = 3;
+
+// Choose a window start that keeps the PC's instruction on screen when
+// following it. The disassembler only decodes forward from a start address, so
+// the window start must itself be an instruction boundary that reaches the PC;
+// we walk a few bytes back from the PC looking for a start whose decode lands
+// exactly on the PC (giving DIS_LEAD lines of context), and fall back to
+// starting at the PC if no clean lead-in is found. Returns the chosen start.
+function windowStartFor(pc) {
+  // Try to place the PC `DIS_LEAD` lines below the top: search backward for a
+  // start address that decodes forward and hits `pc` as a boundary within the
+  // first DIS_LEAD+1 lines. 1802 instructions are 1-3 bytes, so DIS_LEAD lines
+  // span at most 3*DIS_LEAD bytes.
+  for (let back = 3 * DIS_LEAD; back >= 1; back--) {
+    const start = (pc - back) & 0xFFFF;
+    const probe = JSON.parse(emu.disasm_json(start, DIS_LEAD + 1));
+    const idx = probe.findIndex((l) => l.addr === pc);
+    if (idx >= 1 && idx <= DIS_LEAD) return start;
+  }
+  // No clean lead-in (e.g. pc is at 0000, or sits mid-way through what the
+  // bytes above decode as): show the PC at the top of the window.
+  return pc;
+}
+
 function debugInfo(state) {
   if (!debugOpen) return null;
   const pc = state.pc;
   let lines = JSON.parse(emu.disasm_json(disStart, DIS_LINES));
-  if (followPc && !lines.slice(0, DIS_LINES - 3).some((l) => l.addr === pc)) {
-    disStart = pc;
-    lines = JSON.parse(emu.disasm_json(disStart, DIS_LINES));
+  // Following the PC: re-centre the window whenever the PC's instruction is not
+  // comfortably visible. "Comfortably" means it is one of the lines shown and
+  // has at least one line after it, so the *next* instruction is always on
+  // screen too. A plain jump, a branch, or a SEP can move the PC anywhere -- to
+  // an address outside the window, or to one inside its byte range that was
+  // decoded as an operand (so it is not a line boundary here) -- and either way
+  // `pc` won't be comfortably visible, so this re-syncs and the target
+  // instruction (with a little lead-in) stays on screen.
+  // `snapToPc` is a one-shot request (set by Step, and when a breakpoint stops
+  // the CPU) to focus the window on the PC even if the user had turned follow
+  // off by scrolling -- stepping should always reveal the instruction about to
+  // run. It re-enables following from here on, matching the checkbox.
+  if (snapToPc) {
+    snapToPc = false;
+    followPc = true;
+  }
+  if (followPc) {
+    const idx = lines.findIndex((l) => l.addr === pc);
+    const comfortable = idx >= 0 && idx <= DIS_LINES - 2;
+    if (!comfortable) {
+      disStart = windowStartFor(pc);
+      lines = JSON.parse(emu.disasm_json(disStart, DIS_LINES));
+    }
   }
   return {
     lines,
@@ -228,6 +281,7 @@ function debugInfo(state) {
     serial: serialLog.slice(-60),
     serialSeq,
     paused,
+    followPc,
   };
 }
 
@@ -386,7 +440,7 @@ async function handle(m) {
       break;
     case 'term-clear': emu.vid1_clear(); break;
     case 'speed': maxSpeed = !!m.max; break;
-    case 'continue': stoppedAt = -1; paused = false; break;
+    case 'continue': stoppedAt = -1; lastStoppedAt = -1; paused = false; break;
     case 'stop': paused = true; break;
     case 'debug-reset': {
       // RUN off and back on: the CPU resets, memory and peripherals' contents stay.
@@ -396,7 +450,7 @@ async function handle(m) {
       stoppedAt = -1;
       break;
     }
-    case 'step': paused = true; stoppedAt = -1; stepInstruction(); break;
+    case 'step': paused = true; stoppedAt = -1; snapToPc = true; stepInstruction(); break;
     case 'debug-open': debugOpen = !!m.open; break;
     case 'dis-at':
       followPc = !!m.follow;

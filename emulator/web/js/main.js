@@ -138,12 +138,20 @@ function tabGroup(key, names, onShow) {
   show(names.includes(saved) ? saved : names[0]);
   return show;
 }
-const showTab = tabGroup('elf2.tab', ['vid1', 'pixie', 'printer'], (name) => {
+const showTab = tabGroup('elf2.tab', ['vid1', 'pixie'], (name) => {
   if (name === 'vid1') term.draw();
   else if (name === 'pixie') pixie.draw();
 });
 tabGroup('elf2.tab.files', ['load', 'asm', 'roms']);
 loadSampleList();
+
+// The hex keypad starts collapsed (bulky and seldom needed); the switches,
+// display and LEDs stay visible. The open/closed choice is remembered.
+const keypadDetails = $('keypad-details');
+keypadDetails.open = localStorage.getItem('elf2.keypad') === 'open';
+keypadDetails.addEventListener('toggle', () => {
+  localStorage.setItem('elf2.keypad', keypadDetails.open ? 'open' : 'closed');
+});
 
 // Bring the Pixie tab forward when a program turns the display on.
 let pixieWasOn = null;
@@ -152,24 +160,19 @@ function followPixie(on) {
   pixieWasOn = on;
 }
 
-// Printer tab: shown only when a printer is fitted; its paper mirrors the
-// emulated printout, and it comes forward the first time a program prints.
+// Printer: its own panel beside the displays, shown only when a printer is
+// fitted, so the paper and the VID-1 (or Pixie) are visible at the same time.
 const printerPaper = $('printer-paper');
 let printerShown = false;
-let printerPrinted = false;
 function updatePrinter(u) {
   if (u.printerFitted && !printerShown) {
-    $('tab-printer').hidden = false;
+    $('printer-panel').hidden = false;
     printerShown = true;
   }
   if (u.printerText !== null && u.printerText !== undefined) {
     printerPaper.textContent = u.printerText;
     // Keep the latest line in view, like paper feeding out.
     printerPaper.parentElement.scrollTop = printerPaper.parentElement.scrollHeight;
-    if (!printerPrinted) {
-      printerPrinted = true;
-      if ($('printer-auto').checked) showTab('printer');
-    }
   }
 }
 $('printer-tear').addEventListener('click', () => {
@@ -234,11 +237,84 @@ $('config-apply').addEventListener('click', () => {
   panel.resetSwitches();
   send({ type: 'power-cycle', config: configText.value.trim() || '{}' });
 });
-$('config-default').addEventListener('click', () => {
+$('config-default').addEventListener('click', async () => {
+  // Clear this browser's saved config and reset to the project default from
+  // `config/default.json` (or the built-in `{}` if that file isn't served).
+  localStorage.removeItem(CONFIG_KEY);
   configText.value = '';
+  $('config-preset').value = '';
   panel.resetSwitches();
-  send({ type: 'power-cycle', config: '{}' });
+  send({ type: 'power-cycle', config: await fetchDefaultConfig() });
 });
+
+// Fetch a config file served next to the page (under `config/`). Returns its
+// text, or null if it is not available. The page's `?v=` cache-bust is appended
+// so a rebuilt config is not hidden by a stale cache.
+async function fetchConfigFile(name) {
+  try {
+    const res = await fetch(new URL('../config/' + name + V, import.meta.url));
+    if (res.ok) return (await res.text()).trim();
+  } catch {
+    // Not served (or offline).
+  }
+  return null;
+}
+
+// The project default configuration (`config/default.json`), or the built-in
+// `{}` if it is not available.
+async function fetchDefaultConfig() {
+  return (await fetchConfigFile('default.json')) || '{}';
+}
+
+// ---- Preset dropdown: named machine configs listed in `config/presets.json`.
+const configPreset = $('config-preset');
+const configPresetDesc = $('config-preset-desc');
+let presets = [];
+
+async function loadPresets() {
+  const manifest = await fetchConfigFile('presets.json');
+  if (!manifest) {
+    // No manifest served: hide the preset control, leave the JSON editor usable.
+    configPreset.closest('.toolbar').hidden = true;
+    return;
+  }
+  try {
+    presets = JSON.parse(manifest);
+  } catch {
+    configPreset.closest('.toolbar').hidden = true;
+    return;
+  }
+  configPreset.innerHTML = '';
+  const hint = document.createElement('option');
+  hint.value = '';
+  hint.textContent = 'Choose a preset…';
+  configPreset.appendChild(hint);
+  for (const p of presets) {
+    const o = document.createElement('option');
+    o.value = p.file;
+    o.textContent = p.label || p.file;
+    configPreset.appendChild(o);
+  }
+}
+
+configPreset.addEventListener('change', async () => {
+  const file = configPreset.value;
+  const preset = presets.find((p) => p.file === file);
+  configPresetDesc.textContent = preset ? preset.description || '' : '';
+  if (!file) return;
+  const text = await fetchConfigFile(file);
+  if (text === null) {
+    message(`Could not load preset "${file}".`, true);
+    return;
+  }
+  // Load it into the editor and apply it, the same as pasting it and clicking
+  // Apply. It is saved as this browser's config by the worker's `config-ok`.
+  configText.value = text;
+  panel.resetSwitches();
+  send({ type: 'power-cycle', config: text || '{}' });
+});
+
+loadPresets();
 
 // ------------------------------------------------------------------ options, terminal
 $('max-speed').addEventListener('change', (e) => send({ type: 'speed', max: e.target.checked }));
@@ -536,6 +612,17 @@ window.addEventListener('pagehide', () => send({ type: 'save-now' }));
 // For the browser console and automated tests.
 window.elf2 = { send, panel, pixie, term, debug };
 
+// The starting configuration: a config saved in this browser (from the config
+// panel) wins; otherwise the project default from `config/default.json`;
+// otherwise the built-in `{}` default.
+async function initialConfig() {
+  const saved = localStorage.getItem(CONFIG_KEY);
+  if (saved && saved.trim()) return saved;
+  return fetchDefaultConfig();
+}
+
 setStatus('starting…');
-send({ type: 'init', config: localStorage.getItem(CONFIG_KEY) || '{}', fresh: params.get('fresh') === '1' });
+initialConfig().then((config) => {
+  send({ type: 'init', config, fresh: params.get('fresh') === '1' });
+});
 $('front-panel').focus();

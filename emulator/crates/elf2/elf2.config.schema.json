@@ -1,0 +1,328 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/rca1802/emulator/elf2.config.schema.json",
+  "title": "Elf II (elf2) machine configuration",
+  "description": "JSON configuration for the elf2 CDP1802 emulator. Every field is optional and has a default, so `{}` is a valid document describing the default Elf II. Mirrors `Config` in crates/elf2/src/config.rs; the runtime also enforces one cross-field rule the schema cannot express (see `serial.baud`).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "clock_hz": {
+      "type": "integer",
+      "description": "CPU clock in Hz. One machine cycle is 8 clocks. Default is a 3.579545 MHz NTSC colour-burst crystal divided by 2.",
+      "minimum": 8,
+      "maximum": 4294967295,
+      "default": 1789773
+    },
+    "ram_size": {
+      "type": "integer",
+      "description": "RAM size in bytes, mapped from address 0000.",
+      "minimum": 256,
+      "maximum": 65536,
+      "default": 24576
+    },
+    "unmapped_read": {
+      "$ref": "#/$defs/byte",
+      "description": "Value read from addresses backed by neither RAM nor ROM (the floating bus).",
+      "default": 255
+    },
+    "roms": {
+      "type": "array",
+      "description": "ROM images the configuration expects. The image bytes are supplied to the emulator separately; each slot identifies an image by name and SHA-256 and gives its load address.",
+      "items": { "$ref": "#/$defs/romSlot" },
+      "default": []
+    },
+    "start_at_f000": {
+      "type": "boolean",
+      "description": "Giant Board start-up jumper: when true, leaving reset jumps to F000 instead of running from 0000.",
+      "default": false
+    },
+    "pixie": {
+      "description": "CDP1861 Pixie video. null means not fitted.",
+      "default": { "on_is_inp": true },
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/pixieConfig" }
+      ]
+    },
+    "serial": {
+      "description": "Giant Board bit-banged serial port. null means not fitted.",
+      "default": {
+        "rx_ef": 3,
+        "tx_inverted": false,
+        "rx_inverted": false,
+        "baud": 300,
+        "data_bits": 8,
+        "parity": "None",
+        "stop_bits": 1,
+        "paste_gap_ms": 40,
+        "paste_cr_gap_ms": 200
+      },
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/serialConfig" }
+      ]
+    },
+    "vid1": {
+      "$ref": "#/$defs/vid1Config",
+      "description": "VID-1 terminal settings."
+    },
+    "parallel_1852": {
+      "type": "boolean",
+      "description": "Giant Board CDP1852 parallel ports fitted.",
+      "default": false
+    },
+    "parallel_sr_to_int": {
+      "type": "boolean",
+      "description": "Jumper: the CDP1852 input service request drives /INT.",
+      "default": false
+    },
+    "cassette": {
+      "type": "boolean",
+      "description": "Cassette interface fitted (a stub in v1).",
+      "default": false
+    },
+    "parallel_keyboard": {
+      "description": "Parallel ASCII keyboard read with INP 5. null means not fitted.",
+      "default": null,
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/parallelKeyboardConfig" }
+      ]
+    },
+    "printer": {
+      "description": "Parallel dot-matrix printer written with OUT 3. null means not fitted.",
+      "default": null,
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/printerConfig" }
+      ]
+    }
+  },
+  "$defs": {
+    "byte": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 255
+    },
+    "efLine": {
+      "type": "integer",
+      "description": "An external flag line, EF1-EF4.",
+      "minimum": 1,
+      "maximum": 4
+    },
+    "romSlot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "sha256", "base"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Human-readable name of the ROM image."
+        },
+        "sha256": {
+          "type": "string",
+          "description": "Lower-case hex SHA-256 digest of the image (64 hex characters).",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "base": {
+          "type": "integer",
+          "description": "Load address (16-bit).",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      }
+    },
+    "pixieConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "on_is_inp": {
+          "type": "boolean",
+          "description": "true: INP 1 turns the display on and OUT 1 turns it off (RCA COSMAC VIP convention). false: the reverse.",
+          "default": true
+        }
+      }
+    },
+    "parity": {
+      "type": "string",
+      "description": "Serial parity.",
+      "enum": ["None", "Even", "Odd"]
+    },
+    "serialConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rx_ef": {
+          "type": "integer",
+          "description": "EF line receiving serial data from the VID-1: 1-4. The Giant Board jumper selects 3 (default) or 4; other lines model non-standard wiring (serial RX is OR-ed onto whatever that line already carries).",
+          "minimum": 1,
+          "maximum": 4,
+          "default": 3
+        },
+        "tx_inverted": {
+          "type": "boolean",
+          "description": "Invert the TX line (Q).",
+          "default": false
+        },
+        "rx_inverted": {
+          "type": "boolean",
+          "description": "Invert the RX line (EF).",
+          "default": false
+        },
+        "baud": {
+          "type": "integer",
+          "description": "Baud rate. The runtime additionally requires baud <= (clock_hz / 8) / 4, a cross-field rule this schema cannot express.",
+          "minimum": 1,
+          "default": 300
+        },
+        "data_bits": {
+          "type": "integer",
+          "description": "Data bits per frame.",
+          "enum": [7, 8],
+          "default": 8
+        },
+        "parity": {
+          "$ref": "#/$defs/parity",
+          "default": "None"
+        },
+        "stop_bits": {
+          "type": "integer",
+          "description": "Stop bits per frame.",
+          "enum": [1, 2],
+          "default": 1
+        },
+        "paste_gap_ms": {
+          "type": "integer",
+          "description": "Pause between pasted characters, in milliseconds of emulated time.",
+          "minimum": 0,
+          "default": 40
+        },
+        "paste_cr_gap_ms": {
+          "type": "integer",
+          "description": "Pause after a pasted carriage return (the monitor needs time to process a line), in milliseconds of emulated time.",
+          "minimum": 0,
+          "default": 200
+        }
+      }
+    },
+    "vid1Action": {
+      "type": "string",
+      "description": "What a control code does on the VID-1 screen.",
+      "enum": [
+        "CursorLeft",
+        "CursorRight",
+        "CursorUp",
+        "LineFeed",
+        "CursorDown",
+        "CarriageReturn",
+        "Home",
+        "ClearScreen",
+        "EraseToEol",
+        "EraseToEos",
+        "Delete",
+        "Rubout"
+      ]
+    },
+    "controlCode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "action"],
+      "properties": {
+        "code": {
+          "type": "integer",
+          "description": "The control code: 00-1F or 7F (a control character, not a printable one).",
+          "oneOf": [
+            { "minimum": 0, "maximum": 31 },
+            { "const": 127 }
+          ]
+        },
+        "action": { "$ref": "#/$defs/vid1Action" }
+      }
+    },
+    "vid1Config": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "columns": {
+          "type": "integer",
+          "description": "Characters per line.",
+          "enum": [32, 64],
+          "default": 64
+        },
+        "codes": {
+          "type": "array",
+          "description": "Control-code table. Codes not listed are ignored (nothing displayed). Later entries override earlier ones for the same code.",
+          "items": { "$ref": "#/$defs/controlCode" },
+          "default": [
+            { "code": 8, "action": "CursorLeft" },
+            { "code": 10, "action": "LineFeed" },
+            { "code": 12, "action": "ClearScreen" },
+            { "code": 13, "action": "CarriageReturn" },
+            { "code": 127, "action": "Delete" }
+          ]
+        }
+      }
+    },
+    "parallelKeyboardConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ef": {
+          "$ref": "#/$defs/efLine",
+          "description": "EF line raised while a key byte is waiting (the strobe). Default EF2.",
+          "default": 2
+        },
+        "port": {
+          "type": "integer",
+          "description": "Port the byte is read from with `INP` (1-7, the 1802's N range). Default 5. Avoid ports other fitted input devices use (4 = hex keypad, 7 = CDP1852): an `INP` decodes to one device, so a shared port would shadow the other.",
+          "minimum": 1,
+          "maximum": 7,
+          "default": 5
+        }
+      }
+    },
+    "printerConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ef": {
+          "$ref": "#/$defs/efLine",
+          "description": "EF line that reads high when the printer is ready. Default EF1.",
+          "default": 1
+        },
+        "port": {
+          "type": "integer",
+          "description": "Port the byte is written to with `OUT` (1-7, the 1802's N range). Default 3. Avoid ports other fitted output devices use (4 = hex display, 7 = CDP1852): an `OUT` drives one device, so a shared port would reach both.",
+          "minimum": 1,
+          "maximum": 7,
+          "default": 3
+        },
+        "width": {
+          "type": "integer",
+          "description": "Characters per line before an automatic wrap.",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 80
+        },
+        "page_lines": {
+          "type": "integer",
+          "description": "Lines per page (for form feed).",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 66
+        },
+        "cr_feeds": {
+          "type": "boolean",
+          "description": "A carriage return also feeds a line (CR = CR+LF).",
+          "default": true
+        },
+        "busy_ms": {
+          "type": "integer",
+          "description": "Milliseconds the printer is busy (EF low) after accepting a byte.",
+          "minimum": 0,
+          "default": 5
+        }
+      }
+    }
+  }
+}

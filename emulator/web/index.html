@@ -16,9 +16,7 @@
 
   <main>
     <section id="front-panel" class="panel" tabindex="0" aria-label="Front panel">
-      <h2>Front panel</h2>
-      <div class="panel-row">
-        <div id="hex-display" class="hex-display" aria-label="Hex display"></div>
+      <div class="panel-row leds-row">
         <div class="leds">
           <div class="led-box"><span id="led-q" class="led red"></span>Q</div>
           <div class="led-box"><span id="led-ef1" class="led small"></span>EF1</div>
@@ -28,25 +26,31 @@
         </div>
       </div>
       <div class="panel-row">
-        <div id="keypad" class="keypad"></div>
+        <div id="hex-display" class="hex-display" aria-label="Hex display"></div>
+      </div>
+      <div class="panel-row">
         <div class="switches">
           <button id="sw-run" class="switch" data-sw="0">RUN</button>
           <button id="sw-load" class="switch" data-sw="1">LOAD</button>
           <button id="sw-mp" class="switch" data-sw="2">MP</button>
           <button id="btn-in" class="in-button">IN</button>
         </div>
+        <details id="keypad-details">
+          <summary>Hex keypad</summary>
+          <div id="keypad" class="keypad"></div>
+          <p class="hint">Type 0-F when the panel has focus · Enter = IN · R / L / M = switches</p>
+        </details>
       </div>
       <div id="cpu-state" class="cpu-state">reset</div>
       <p id="cpu-warning" class="warning" hidden></p>
       <p id="rom-list" class="dim">ROMs: none loaded</p>
-      <p class="hint">Click here, then type 0-F · Enter = IN · R / L / M = switches</p>
     </section>
 
+    <div class="display-group">
     <section class="panel display-panel" aria-label="Displays">
       <div class="tabs" role="tablist">
         <button id="tab-vid1" class="tab active" role="tab" aria-selected="true" aria-controls="pane-vid1">VID-1 terminal</button>
         <button id="tab-pixie" class="tab" role="tab" aria-selected="false" aria-controls="pane-pixie">CDP1861 Pixie <span id="pixie-state" class="tab-badge">off</span></button>
-        <button id="tab-printer" class="tab" role="tab" aria-selected="false" aria-controls="pane-printer" hidden>Printer</button>
       </div>
       <div id="pane-vid1" class="pane" role="tabpanel">
         <canvas id="vid1" class="vid1" tabindex="0"></canvas>
@@ -66,17 +70,19 @@
           <label class="opt"><input type="checkbox" id="pixie-auto" checked> switch to this tab when the display turns on</label>
         </div>
       </div>
-      <div id="pane-printer" class="pane" role="tabpanel" hidden>
-        <div class="printer" aria-label="Dot-matrix printer paper">
-          <pre id="printer-paper" class="printer-paper"></pre>
-        </div>
-        <div class="toolbar">
-          <button id="printer-tear">Tear off</button>
-          <label class="opt"><input type="checkbox" id="printer-auto" checked> switch to this tab when printing</label>
-          <span class="hint">OUT 3 prints · EF1 = ready</span>
-        </div>
+    </section>
+
+    <section id="printer-panel" class="panel printer-panel" aria-label="Printer" hidden>
+      <h2>Printer</h2>
+      <div class="printer" aria-label="Dot-matrix printer paper">
+        <pre id="printer-paper" class="printer-paper"></pre>
+      </div>
+      <div class="toolbar">
+        <button id="printer-tear">Tear off</button>
+        <span class="hint">OUT 3 prints · EF1 = ready</span>
       </div>
     </section>
+    </div>
 
 
     <section id="files-panel" class="panel files-panel" aria-label="Files and machine">
@@ -140,6 +146,11 @@
         <details>
           <summary>Machine configuration (JSON)</summary>
           <p class="dim">RAM size, clock, serial settings, VID-1 columns and control codes. Applying it power-cycles the machine. Empty = defaults.</p>
+          <div class="toolbar">
+            <label class="opt" for="config-preset">Preset</label>
+            <select id="config-preset"></select>
+          </div>
+          <p id="config-preset-desc" class="dim"></p>
           <textarea id="config-text" rows="8" spellcheck="false"></textarea>
           <div class="toolbar">
             <button id="config-apply">Apply and power cycle</button>
@@ -201,6 +212,6 @@
 
   <!-- BUILD VERSION: the ?v= below busts caches of the whole module graph on
        each deploy. build-web.cmd / the Pages workflow stamp a fresh value in. -->
-  <script type="module" src="js/main.js?v=20261126041021"></script>
+  <script type="module" src="js/main.js?v=20261202015455"></script>
 </body>
 </html>

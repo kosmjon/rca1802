@@ -80,7 +80,6 @@ SCRTRET: PHI R15
         GHI R15
         BR RETNE
 
-        RESERVED R2,R4,R5,R6    ; stack and SCRT registers: monitor code may not write them
 
 ; ---- Character output (entry points chain by skipping the next LDI) ---------
 OUTCR:  LDI #0D

@@ -88,12 +88,19 @@ h3 button, h3 input { font-size: 12px; }
 
 main {
   display: grid;
-  /* front panel | displays | files and machine; the debugger spans all three */
-  grid-template-columns: max-content 760px minmax(320px, 1fr);
+  /* front panel | displays+printer | files and machine; debugger spans all. */
+  grid-template-columns: max-content minmax(760px, 1.7fr) minmax(320px, 1fr);
   align-items: start;
   gap: 12px;
   padding: 0 16px 12px;
 }
+
+/* Displays and the printer share one grid cell, side by side (printer appears
+   only when fitted), so the VID-1/Pixie and the paper are visible together.
+   They wrap under each other when the cell is too narrow. */
+.display-group { display: flex; flex-wrap: wrap; gap: 12px; align-items: start; }
+.display-group .display-panel { flex: 1 1 420px; min-width: 0; }
+.display-group .printer-panel { flex: 1 1 300px; min-width: 0; }
 .panel {
   background: var(--panel);
   border: 1px solid var(--edge);
@@ -127,7 +134,7 @@ h2 { font-size: 14px; margin: 0 0 8px; }
   font: bold 16px ui-monospace, monospace; cursor: pointer;
 }
 .keypad button:active, .keypad button.pressed { background: #b9b4a6; }
-.switches { display: grid; grid-template-columns: repeat(2, 72px); gap: 8px; }
+.switches { display: grid; grid-template-columns: 72px; gap: 8px; align-content: start; }
 .switch { background: #444; color: #ddd; font-size: 13px; }
 .switch.on { background: #c43c2c; color: #fff; }
 .in-button { background: #2f6fbe; color: #fff; font-size: 13px; }
@@ -140,10 +147,23 @@ canvas.pixie {
 
 /* Front panel: compact column */
 #front-panel { width: max-content; }
-#front-panel .panel-row { gap: 12px; margin: 6px 0; }
+#front-panel .panel-row { gap: 12px; margin: 6px 0; align-items: start; }
 #front-panel .hint { margin: 6px 0 0; }
 #front-panel p { margin: 4px 0; max-width: 360px; }
 .cpu-state { margin-top: 4px; }
+
+/* Collapsible hex keypad: only the 4x4 keys hide; the switches, display and
+   LEDs stay visible. The summary is a small disclosure toggle. */
+#keypad-details > summary {
+  list-style: none; cursor: pointer; color: var(--dim); font-size: 13px;
+  display: inline-flex; align-items: center; gap: 6px; user-select: none;
+}
+#keypad-details > summary::-webkit-details-marker { display: none; }
+#keypad-details > summary::before {
+  content: "\25BC"; font-size: 10px; transition: transform 0.1s;
+}
+#keypad-details:not([open]) > summary::before { transform: rotate(-90deg); }
+#keypad-details .keypad { margin-top: 8px; }
 
 /* Display tabs */
 .display-panel { padding-top: 6px; }

@@ -65,8 +65,17 @@ fn config_validation() {
             ..
         }
     ));
+    // Serial RX may use any EF line 1-4; 0 and 5 are out of range.
+    assert_eq!(
+        Config::from_json(r#"{"serial": {"rx_ef": 2}}"#)
+            .unwrap()
+            .serial
+            .unwrap()
+            .rx_ef,
+        2
+    );
     assert!(matches!(
-        err(r#"{"serial": {"rx_ef": 2}}"#),
+        err(r#"{"serial": {"rx_ef": 5}}"#),
         ConfigError::Invalid {
             field: "serial.rx_ef",
             ..

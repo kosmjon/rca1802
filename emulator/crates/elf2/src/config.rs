@@ -2,6 +2,12 @@
 //!
 //! Serialised as JSON. Every field has a default, so a partial JSON document (or
 //! `{}`) gives the owner's default Elf II.
+//!
+//! A JSON Schema (Draft 2020-12) for this format lives at
+//! `crates/elf2/elf2.config.schema.json`. Keep it in step with this module:
+//! the field names, enum spellings, defaults, and the ranges in
+//! [`Config::validate`] are all encoded there (except the one cross-field rule
+//! on `serial.baud`, which a static schema cannot express).
 
 use crate::error::ConfigError;
 use serde::{Deserialize, Serialize};
@@ -36,7 +42,8 @@ pub struct Config {
     pub cassette: bool,
     /// Parallel ASCII keyboard read with `INP 5`; `None` = not fitted.
     pub parallel_keyboard: Option<ParallelKeyboardConfig>,
-    /// Parallel dot-matrix printer written with `OUT 3`; `None` = not fitted.
+    /// Parallel dot-matrix printer written with `OUT` (default port 3); `None`
+    /// = not fitted.
     pub printer: Option<PrinterConfig>,
 }
 
@@ -61,27 +68,38 @@ impl Default for Config {
 }
 
 /// Parallel ASCII keyboard: a key press raises `ef` and the byte is read with
-/// `INP 5` (requirement: parallel keyboard input).
+/// `INP <port>` (requirement: parallel keyboard input).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ParallelKeyboardConfig {
     /// EF line raised while a key byte is waiting (the strobe). Default EF2.
     pub ef: u8,
+    /// Port the byte is read from with `INP`. 1-7 (the 1802's whole N range);
+    /// default 5. Avoid the ports other fitted input devices already use (4 =
+    /// hex keypad, 7 = CDP1852): an `INP` decodes to exactly one device, so a
+    /// shared port would shadow the other.
+    pub port: u8,
 }
 
 impl Default for ParallelKeyboardConfig {
     fn default() -> Self {
-        ParallelKeyboardConfig { ef: 2 }
+        ParallelKeyboardConfig { ef: 2, port: 5 }
     }
 }
 
-/// Parallel dot-matrix printer: `OUT 3` prints a byte; `ef` reads high when the
-/// printer is ready to accept one (requirement: parallel printer output).
+/// Parallel dot-matrix printer: `OUT <port>` (default 3) prints a byte; `ef`
+/// reads high when the printer is ready to accept one (requirement: parallel
+/// printer output).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PrinterConfig {
     /// EF line that reads high when the printer is ready. Default EF1.
     pub ef: u8,
+    /// Port the byte is written to with `OUT`. 1-7 (the 1802's whole N range);
+    /// default 3. Avoid the ports other fitted output devices already use (4 =
+    /// hex display, 7 = CDP1852): an `OUT` drives exactly one device, so a
+    /// shared port would reach both.
+    pub port: u8,
     /// Characters per line before an automatic wrap.
     pub width: u16,
     /// Lines per page (for form feed).
@@ -96,6 +114,7 @@ impl Default for PrinterConfig {
     fn default() -> Self {
         PrinterConfig {
             ef: 1,
+            port: 3,
             width: 80,
             page_lines: 66,
             cr_feeds: true,
@@ -138,7 +157,9 @@ pub enum Parity {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SerialConfig {
-    /// EF line receiving serial data from the VID-1: 3 (default) or 4 (Giant Board jumper).
+    /// EF line receiving serial data from the VID-1: 1-4. The Giant Board jumper
+    /// selects 3 (default) or 4; other lines model non-standard wiring (serial RX
+    /// is OR-ed onto whatever that line already carries).
     pub rx_ef: u8,
     /// Invert the TX line (Q).
     pub tx_inverted: bool,
@@ -277,8 +298,8 @@ impl Config {
             }
         }
         if let Some(s) = &self.serial {
-            if !(3..=4).contains(&s.rx_ef) {
-                return bad("serial.rx_ef", format!("EF{}; must be 3 or 4", s.rx_ef));
+            if !(1..=4).contains(&s.rx_ef) {
+                return bad("serial.rx_ef", format!("EF{}; must be 1..=4", s.rx_ef));
             }
             if s.baud == 0 || s.baud > self.cycles_per_second() / 4 {
                 return bad("serial.baud", format!("{} baud is out of range", s.baud));
@@ -317,10 +338,19 @@ impl Config {
             if !(1..=4).contains(&k.ef) {
                 return bad("parallel_keyboard.ef", format!("EF{}; must be 1..=4", k.ef));
             }
+            if !(1..=7).contains(&k.port) {
+                return bad(
+                    "parallel_keyboard.port",
+                    format!("INP {}; must be 1..=7", k.port),
+                );
+            }
         }
         if let Some(p) = &self.printer {
             if !(1..=4).contains(&p.ef) {
                 return bad("printer.ef", format!("EF{}; must be 1..=4", p.ef));
+            }
+            if !(1..=7).contains(&p.port) {
+                return bad("printer.port", format!("OUT {}; must be 1..=7", p.port));
             }
             if p.width == 0 {
                 return bad("printer.width", "must be at least 1".into());

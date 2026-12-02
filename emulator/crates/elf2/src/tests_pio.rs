@@ -5,7 +5,18 @@ use crate::*;
 
 fn with_keyboard(ef: u8) -> Machine {
     Machine::new(Config {
-        parallel_keyboard: Some(ParallelKeyboardConfig { ef }),
+        parallel_keyboard: Some(ParallelKeyboardConfig {
+            ef,
+            ..ParallelKeyboardConfig::default()
+        }),
+        ..Config::default()
+    })
+    .unwrap()
+}
+
+fn with_keyboard_on(ef: u8, port: u8) -> Machine {
+    Machine::new(Config {
+        parallel_keyboard: Some(ParallelKeyboardConfig { ef, port }),
         ..Config::default()
     })
     .unwrap()
@@ -76,6 +87,36 @@ fn keyboard_ef_line_is_configurable() {
 }
 
 #[test]
+fn keyboard_port_is_configurable() {
+    // Keyboard on port 6, EF2. `INP 6` (0x6E) reads the key; `INP 5` (0x6D)
+    // does not (floating bus, 0xFF by default).
+    let mut m = with_keyboard_on(2, 6);
+    m.parallel_key(b'K');
+    // LDI 20, PLO R2, SEX R2, INP 6 (-> M(0020)), INC R2, INP 5 (-> M(0021)), IDL.
+    // INP writes M(R(X)) itself, so no STR is needed; R2 is advanced between the
+    // two so they land in separate bytes.
+    let prog = [0xF8, 0x20, 0xA2, 0xE2, 0x6E, 0x12, 0x6D, 0x00];
+    m.poke(0, &prog);
+    run(&mut m);
+    assert_eq!(m.peek(0x20, 1), [b'K'], "INP 6 returns the key byte");
+    assert_eq!(
+        m.peek(0x21, 1),
+        [0xFF],
+        "INP 5 is the floating bus; the keyboard is on 6, not 5"
+    );
+    assert!(!m.ef(2), "strobe clears once the byte is read via INP 6");
+}
+
+#[test]
+fn keyboard_port_out_of_range_is_rejected() {
+    let bad = Machine::new(Config {
+        parallel_keyboard: Some(ParallelKeyboardConfig { ef: 2, port: 8 }),
+        ..Config::default()
+    });
+    assert!(bad.is_err(), "port 8 is outside the 1-7 range");
+}
+
+#[test]
 fn printer_out3_prints_to_paper() {
     let mut m = with_printer(PrinterConfig::default());
     // Print "HI": LDI 'H', STR R2 is overkill; use immediate OUT via a buffer.
@@ -88,6 +129,42 @@ fn printer_out3_prints_to_paper() {
     run(&mut m);
     let paper = m.printer_paper().unwrap();
     assert_eq!(paper[0], "HI", "printed text on the first line");
+}
+
+#[test]
+fn printer_port_is_configurable() {
+    // Printer on port 6 (OUT 6 = 0x66). OUT 3 then reaches no device.
+    let mut m = Machine::new(Config {
+        printer: Some(PrinterConfig {
+            port: 6,
+            ..PrinterConfig::default()
+        }),
+        ..Config::default()
+    })
+    .unwrap();
+    m.poke(0x20, b"Z");
+    // LDI 20, PLO R2, SEX R2, OUT 6, OUT 3, IDL.
+    // OUT 6 prints 'Z'; the following OUT 3 (R2 now 0x21, M=0) reaches nothing.
+    let prog = [0xF8, 0x20, 0xA2, 0xE2, 0x66, 0x63, 0x00];
+    m.poke(0, &prog);
+    run(&mut m);
+    assert_eq!(
+        m.printer_paper().unwrap()[0],
+        "Z",
+        "OUT 6 printed; OUT 3 did nothing (printer is on 6)"
+    );
+}
+
+#[test]
+fn printer_port_out_of_range_is_rejected() {
+    let bad = Machine::new(Config {
+        printer: Some(PrinterConfig {
+            port: 0,
+            ..PrinterConfig::default()
+        }),
+        ..Config::default()
+    });
+    assert!(bad.is_err(), "port 0 is outside the 1-7 range");
 }
 
 #[test]
@@ -153,4 +230,61 @@ fn serial_and_vid1_still_work_with_parallel_devices() {
     // And the parallel keyboard is independent.
     m.parallel_key(b'P');
     assert!(m.ef(2), "parallel strobe independent of serial");
+}
+
+#[test]
+fn regr_default_config_does_not_fit_printer_or_keyboard() {
+    // Regression: fitting the printer (EF1) and parallel keyboard (EF2) in the
+    // default machine pinned EF1 high (printer idles ready, OR-ed onto the
+    // Pixie's EF1), breaking Pixie programs. The default must fit neither, so
+    // EF1 belongs solely to the Pixie.
+    let json = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../config/default.json"
+    ))
+    .unwrap();
+    let c = Config::from_json(&json).unwrap();
+    assert!(c.printer.is_none(), "default must not fit a printer");
+    assert!(
+        c.parallel_keyboard.is_none(),
+        "default must not fit a parallel keyboard"
+    );
+    // With no printer/keyboard and the Pixie fitted, EF1 at rest is the Pixie's
+    // line (low here, not pinned high by a printer).
+    let m = Machine::new(c).unwrap();
+    assert!(
+        !m.ef(1),
+        "EF1 at rest is the Pixie's, not a stuck printer-ready"
+    );
+}
+
+#[test]
+fn regr_enhvidmon_config_fits_parallel_io_cleanly() {
+    // The enhvidmon machine: parallel keyboard on EF2/INP 5, printer on
+    // EF1/OUT 3, with Pixie and serial off so neither shares EF1/EF2.
+    let json = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../config/enhvidmon.json"
+    ))
+    .unwrap();
+    let mut m = Machine::new(Config::from_json(&json).unwrap()).unwrap();
+
+    // Printer idle-ready drives EF1 high; nothing else touches it.
+    assert!(m.ef(1), "printer ready -> EF1 high at rest");
+    // No key waiting -> EF2 low (so `BN2 GETCH` waits, as enhvidmon expects).
+    assert!(!m.ef(2), "no key waiting -> EF2 low");
+    m.parallel_key(b'A');
+    assert!(m.ef(2), "a waiting key raises EF2");
+
+    // `OUT 3` reaches the printer and produces paper (enhvidmon's output path).
+    m.poke(0x20, b"HI");
+    // LDI 20, PLO R2, SEX R2, OUT 3, OUT 3, IDL
+    m.poke(0, &[0xF8, 0x20, 0xA2, 0xE2, 0x63, 0x63, 0x00]);
+    m.set_switch(Switch::Run, true);
+    m.run(5000);
+    assert_eq!(
+        m.printer_paper().unwrap()[0],
+        "HI",
+        "OUT 3 prints to the printer"
+    );
 }

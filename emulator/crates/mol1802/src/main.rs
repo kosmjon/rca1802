@@ -179,8 +179,24 @@ fn run(args: &Args) -> Result<bool, String> {
         &opts,
     );
 
+    // A listing is most useful when assembly fails, so write it (if `-l` was
+    // given) before reporting errors and bailing -- the same order `asm1802`'s
+    // own CLI uses. The listing carries addresses and the error line, so you can
+    // find the offending branch.
+    let listing_path = args
+        .assemble_out
+        .clone()
+        .unwrap_or_else(|| output_path.with_extension("hex"))
+        .with_extension("lst");
+    if args.listing {
+        write(&listing_path, asm.listing_text().as_bytes())?;
+    }
+
     if !asm.ok() {
-        report_diagnostics(&asm.errors, &name, args.max_errors);
+        report_diagnostics(&asm.errors, &name, Some(&asm), args.max_errors);
+        if args.listing {
+            eprintln!("(listing written to {})", listing_path.display());
+        }
         return Ok(false);
     }
 
@@ -196,12 +212,8 @@ fn run(args: &Args) -> Result<bool, String> {
         .clone()
         .unwrap_or_else(|| output_path.with_extension(default_ext));
 
-    if args.listing {
-        write(
-            &assemble_out.with_extension("lst"),
-            asm.listing_text().as_bytes(),
-        )?;
-    }
+    // The listing was already written above (before the error check), so a
+    // failing assembly still leaves one to diagnose with.
 
     // Object mode: write the Link/02 object text and stop here (no absolute
     // image to report a load range for).
@@ -280,7 +292,7 @@ fn transpile_tree(
     let generated = match mol1802::transpile(&source_text) {
         Ok(text) => text,
         Err(diags) => {
-            report_diagnostics(&diags, &source.to_string_lossy(), max_errors);
+            report_diagnostics(&diags, &source.to_string_lossy(), None, max_errors);
             return Ok(None);
         }
     };
@@ -312,7 +324,12 @@ fn transpile_tree(
 /// assemble) produced it. `d.file` is used when set (real `asm1802`
 /// diagnostics already carry the right name); `fallback_file` covers
 /// `mol1802::transpile` diagnostics, which leave it empty.
-fn report_diagnostics(diags: &[asm1802::Diagnostic], fallback_file: &str, max_errors: usize) {
+fn report_diagnostics(
+    diags: &[asm1802::Diagnostic],
+    fallback_file: &str,
+    asm: Option<&asm1802::Assembly>,
+    max_errors: usize,
+) {
     let shown = if max_errors == 0 {
         diags.len()
     } else {
@@ -325,6 +342,17 @@ fn report_diagnostics(diags: &[asm1802::Diagnostic], fallback_file: &str, max_er
             d.file.as_str()
         };
         eprintln!("{file}:{}: error: {}", d.line, d.message);
+        // Echo the offending source line (when an assembly is available), the
+        // same aid `asm1802`'s own CLI prints.
+        if let Some(asm) = asm {
+            if let Some(l) = asm
+                .listing
+                .iter()
+                .find(|l| l.line == d.line && l.file == d.file)
+            {
+                eprintln!("    {}", l.source);
+            }
+        }
     }
     if shown < diags.len() {
         eprintln!("... and {} more", diags.len() - shown);

@@ -1,2 +1,6 @@
 /target/
 /web/pkg/
+# Build artifact: build-web.cmd copies config/default.json here so the dev
+# server and GitHub Pages (which serve web/ as the root) can fetch it. The
+# single source of truth is config/default.json; never edit this copy.
+/web/config/

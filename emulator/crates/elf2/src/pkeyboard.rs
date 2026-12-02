@@ -1,7 +1,7 @@
-//! Parallel ASCII keyboard, read with `INP 5`.
+//! Parallel ASCII keyboard, read with `INP` on a configurable port (default 5).
 //!
 //! A key press strobes a byte into the port and raises an EF "data ready" line
-//! (EF2 by convention). Software polls that EF and reads the byte with `INP 5`,
+//! (EF2 by convention). Software polls that EF and reads the byte with `INP`,
 //! which clears the strobe. This is independent of the VID-1 serial keyboard: a
 //! machine may have either or both. The front end feeds the same key presses to
 //! whichever input devices are fitted.

@@ -49,14 +49,18 @@ pub struct System {
     pub(crate) parallel: Option<Cdp1852Ports>,
     /// Cassette interface slot, if fitted (v1 stub).
     pub(crate) cassette: Option<Cassette>,
-    /// Parallel ASCII keyboard (INP 5), if fitted.
+    /// Parallel ASCII keyboard (read with `INP pkeyboard_port`), if fitted.
     pub(crate) pkeyboard: Option<crate::pkeyboard::ParallelKeyboard>,
-    /// Parallel dot-matrix printer (OUT 3), if fitted.
+    /// Parallel dot-matrix printer (written with `OUT printer_port`), if fitted.
     pub(crate) printer: Option<crate::printer::Printer>,
     /// EF line (1-4) the parallel keyboard strobes, when fitted.
     pub(crate) pkeyboard_ef: u8,
+    /// Port (1-7) the parallel keyboard is read from with `INP`, when fitted.
+    pub(crate) pkeyboard_port: u8,
     /// EF line (1-4) the printer "ready" drives, when fitted.
     pub(crate) printer_ef: u8,
+    /// Port (1-7) the printer is written to with `OUT`, when fitted.
+    pub(crate) printer_port: u8,
     /// Machine cycles elapsed (same count as `Cpu::cycles`, kept here for peripherals).
     pub(crate) cycle: u64,
 }
@@ -116,15 +120,20 @@ impl Bus for System {
     }
 
     fn out(&mut self, port: u8, val: u8) {
+        // The printer sits on a configurable port (default 3), so it is checked
+        // before the fixed-port devices. If placed on a port a fixed device also
+        // uses, the printer wins (an `OUT` drives one device).
+        if self.printer.is_some() && port == self.printer_port {
+            // EF is sampled during execute; the printer accepts on this cycle.
+            let cycle = self.cycle + 1;
+            if let Some(p) = &mut self.printer {
+                p.write(val, cycle);
+            }
+            self.events.push(Event::PrinterChar(val));
+            return;
+        }
         match port {
             1 => self.pixie_switch(false),
-            3 => {
-                if let Some(p) = &mut self.printer {
-                    // EF is sampled during execute; the printer accepts on this cycle.
-                    p.write(val, self.cycle + 1);
-                    self.events.push(Event::PrinterChar(val));
-                }
-            }
             4 => self.show(val),
             7 => {
                 if let Some(p) = &mut self.parallel {
@@ -136,6 +145,14 @@ impl Bus for System {
     }
 
     fn inp(&mut self, port: u8) -> u8 {
+        // The parallel keyboard sits on a configurable port (default 5), so it
+        // is checked before the fixed-port devices. If it is placed on a port a
+        // fixed device also uses, the keyboard wins (an `INP` reads one device).
+        if let Some(k) = &mut self.pkeyboard {
+            if port == self.pkeyboard_port {
+                return k.read();
+            }
+        }
         match port {
             1 => {
                 // The 1861 does not drive the data bus.
@@ -143,10 +160,6 @@ impl Bus for System {
                 self.config.unmapped_read
             }
             4 => self.keypad.byte(),
-            5 => match &mut self.pkeyboard {
-                Some(k) => k.read(),
-                None => self.config.unmapped_read,
-            },
             7 => match &mut self.parallel {
                 Some(p) => p.cpu_read(),
                 None => self.config.unmapped_read,
@@ -309,7 +322,9 @@ impl Machine {
             pkeyboard: config_pkeyboard.map(|_| crate::pkeyboard::ParallelKeyboard::new()),
             printer: config_printer.map(|c| crate::printer::Printer::new(&c, cycles_per_second)),
             pkeyboard_ef: config_pkeyboard.map_or(0, |c| c.ef),
+            pkeyboard_port: config_pkeyboard.map_or(0, |c| c.port),
             printer_ef: config_printer.map_or(0, |c| c.ef),
+            printer_port: config_printer.map_or(0, |c| c.port),
             cycle: 0,
         };
         let mut cpu = Cpu::new();

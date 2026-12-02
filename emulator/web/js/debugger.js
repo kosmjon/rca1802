@@ -177,6 +177,9 @@ export class Debugger {
     this.disStart = d.disStart;
     this.memStart = d.memStart;
     this.lines = d.lines;
+    // The worker owns "follow PC": a step (or a breakpoint stop) re-enables it
+    // even if a prior scroll had turned it off, so keep the checkbox in sync.
+    if (d.followPc !== undefined) $('dbg-follow').checked = d.followPc;
 
     // Disassembly.
     const key = JSON.stringify([d.lines, s.pc, d.breakpoints]);

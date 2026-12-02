@@ -1,6 +1,8 @@
 ; Standard Call and Return Technique (SCRT) CALL
+; Interrupt-safe version
+;
 ; User must have set up
-; Define a macro "CALL addr" which expands to 
+; Define a macro "CALL addr" which expands to
 ;       SEP R4
 ;       DW addr
 ;
