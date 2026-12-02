@@ -69,9 +69,9 @@ fn comma_chained_stack_transpiles_to_the_worked_example() {
     assert_eq!(
         lines,
         vec![
-            "    GHI R10 ; R10,R9,R8,R7:STK",
+            "    GHI RA ; R10,R9,R8,R7:STK",
             "    STXD",
-            "    GLO R10",
+            "    GLO RA",
             "    STXD",
             "    GHI R9",
             "    STXD",
@@ -99,15 +99,31 @@ fn comma_chained_stack_transpiles_to_the_worked_example() {
             "    LDXA",
             "    PHI R9",
             "    LDXA",
-            "    PLO R10",
+            "    PLO RA",
             "    LDX",
-            "    PHI R10",
+            "    PHI RA",
         ]
     );
     assert!(!output.contains("SEX"));
-
     let asm = asm1802::assemble(&output);
     assert!(asm.ok(), "errors: {:?}\n{output}", asm.errors);
+}
+
+/// A single register half pushes/pops as one byte (`RF.1:STK` / `STK:RF.1`).
+/// Mixing a half with other elements is rejected.
+#[test]
+fn half_register_stack_push_pop() {
+    let out = transpile("    SEX R2\n    RF.1:STK\n    STK:RF.1\n").expect("transpiles");
+    let i = insns(&out);
+    assert_eq!(i, vec!["SEX R2", "GHI RF", "STXD", "IRX", "LDX", "PHI RF"]);
+    assert!(asm1802::assemble(&out).ok(), "{out}");
+
+    // `.0` too, and via an alias.
+    let out = transpile("CH == RF.1\n    SEX R2\n    CH:STK\n").expect("transpiles");
+    assert!(insns(&out).contains(&"GHI RF".to_string()), "{out}");
+
+    // A half may not be one of several STK elements.
+    assert!(transpile("    SEX R2\n    RF.1,D:STK\n").is_err());
 }
 
 /// Generated mnemonics line up with a column-9 file (labels padded with
@@ -364,7 +380,7 @@ fn alias_of_a_port_resolves() {
 #[test]
 fn full_register_alias_takes_a_half_suffix_end_to_end() {
     let out = transpile("NUM == RD\n    D : NUM.1\n").expect("transpiles");
-    assert!(out.contains("PHI R13"), "{out}");
+    assert!(out.contains("PHI RD"), "{out}");
 }
 
 /// Aliasing one name to another already-defined alias resolves transitively.
@@ -410,7 +426,7 @@ fn accumulator_chain_left_to_right() {
 fn memory_alu_operand() {
     // `NIB|(X):CH` from enhvidmon: GLO RF.0 / OR / PHI RF.1, via aliases.
     let out = transpile("NIB == RF.0\nCH == RF.1\n    NIB|(X):CH\n").unwrap();
-    assert_eq!(insns(&out), vec!["GLO R15", "OR", "PHI R15"]);
+    assert_eq!(insns(&out), vec!["GLO RF", "OR", "PHI RF"]);
 }
 
 /// Shifts unroll by their count; `>>DF`/`<<DF` rotate through carry.
@@ -793,7 +809,7 @@ fn counted_loops() {
     // Long form.
     assert_eq!(
         insns(&transpile("LP: RF.0--<>0? //LP\n").unwrap()),
-        vec!["LP: GLO R15", "SMI 1", "PLO R15", "LBNZ LP"]
+        vec!["LP: GLO RF", "SMI 1", "PLO RF", "LBNZ LP"]
     );
 }
 

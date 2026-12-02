@@ -42,8 +42,8 @@
 ; they already mean in the including program, the SEP R4/SEP R5 technique
 ; every other sample program here sets up):
 ;   BSINIT   call once before the first SEROUT/SERIN; sets BSTIME from BSBAUD
-;   SEROUT   byte to send in D; sends it; clobbers D, DF; returns via RETURN
-;   SERIN    waits for a byte; returns it in D; clobbers DF; returns via RETURN
+;   SEROUT   byte to send in D; sends it; clobbers D, DF; returns via RETN
+;   SERIN    waits for a byte; returns it in D; clobbers DF; returns via RETN
 ;   SERBRK   break test: DF = 1 if EF2 is asserted (break held)
 ;
             IFNDEF BSTIME
@@ -127,13 +127,12 @@ SEROUT      PLO     BSOUT
             GHI     BSTIME      ; see SERIN: BSTIME.1 is never 0 after BSINIT
             BNZ     BSTXSER
             GLO     BSOUT
-            RETURN
+            RETN
+;
 BSTXSER     LDI     0x0A
             PLO     BSIN
             CALL    BSDELAY
             ADI     0
-;
-            ALIGN 4
 ;
 BSTXBIT     CALL    BSDELAY
             LSNF
@@ -146,6 +145,6 @@ BSTXBIT     CALL    BSDELAY
             PHI     BSOUT
             DEC     BSIN
             GLO     BSIN
-            BNZ     BSTXBIT
+            LBNZ    BSTXBIT
             GLO     BSOUT
             RETN

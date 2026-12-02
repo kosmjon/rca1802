@@ -61,8 +61,9 @@ fn serput_exercises_its_listed_features() {
 
     // `BITS--<>0? /.bit` counted loop -> DEC / GLO / BNZ on the half register.
     // BITS == RF.0, so the true 8-bit decrement path (GLO/SMI/PLO/BNZ).
+    // Register names are emitted in hex (R15 -> RF).
     assert!(
-        out.contains("SMI 1") && out.contains("GLO R15"),
+        out.contains("SMI 1") && out.contains("GLO RF"),
         "BITS--<>0? should lower to the 8-bit counted-loop sequence\n{out}"
     );
 

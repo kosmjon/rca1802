@@ -11,10 +11,13 @@
 pub struct RegRef(pub u8);
 
 impl RegRef {
-    /// The canonical `asm1802` spelling emitted into generated output
-    /// (always decimal, e.g. `R10` rather than `RA`).
+    /// The canonical `asm1802` spelling emitted into generated output: always
+    /// `R` + an uppercase hex digit (`R0`-`R9`, `RA`-`RF`), matching the
+    /// disassembler and listing convention (`cdp1802::disasm` prints `R{:X}`).
+    /// `asm1802` accepts this form (a single hex digit after `R`), so `RD`
+    /// assembles to register 13 just as `R13` would.
     pub fn asm_name(self) -> String {
-        format!("R{}", self.0)
+        format!("R{:X}", self.0)
     }
 }
 
@@ -143,13 +146,16 @@ pub(crate) const CONDITION_TOKENS: &[(&str, BranchTest)] = &[
     ("Q=0?", BranchTest::Q(false)),
 ];
 
-/// One element of a `STK` chain list: `D` (one byte) or a full register
-/// (two bytes, high then low on push). The only things valid in a `STK`
-/// chain's comma list.
+/// One element of a `STK` chain list: `D` (one byte), a full register (two
+/// bytes, high then low on push), or a single register half `Rn.0`/`Rn.1` (one
+/// byte). A half register may only be the *sole* element of the chain -- it is
+/// not allowed in a multi-element comma list (pushing/popping a half alongside
+/// other elements is ambiguous and never needed).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackElement {
     D,
     Reg(RegRef),
+    Half(RegRef, Half),
 }
 
 /// Which way a `STK` chain moves data: `list:STK` pushes, `STK:list`

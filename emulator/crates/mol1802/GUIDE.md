@@ -758,8 +758,8 @@ and it doesn't.
 elements, comma-separated with no spaces, moved left to right:
 
 ```
-    R10:STK        ; GHI R10 / STXD / GLO R10 / STXD
-    STK:R10        ; IRX / LDXA / PLO R10 / LDX / PHI R10
+    RA:STK         ; GHI RA / STXD / GLO RA / STXD
+    STK:RA         ; IRX / LDXA / PLO RA / LDX / PHI RA
 ```
 
 A full register pushes its high byte then its low byte (high ends up
@@ -769,6 +769,16 @@ low then high, the mirror image. `D` alone is a single byte each way:
 ```
     D:STK          ; STXD
     STK:D          ; IRX / LDX
+```
+
+A single register half (`Rn.0`/`Rn.1`) is also one byte each way -- staged
+through `D` on the way in and out. It must be the *only* element of the chain
+(mixing a half with other elements is rejected):
+
+```
+    RF.1:STK       ; GHI RF / STXD
+    STK:RF.1       ; IRX / LDX / PHI RF
+    RF.0:STK       ; GLO RF / STXD
 ```
 
 Chain more than one element, comma-separated, to save/restore a whole

@@ -766,8 +766,11 @@ fn record_segment<'a>(
 }
 
 /// The comma-separated list on the non-`STK` side of a `STK` chain. Each
-/// element must be exactly `D` or a full register `Rn` -- nothing else
-/// has a defined push/pop byte sequence.
+/// element must be `D`, a full register `Rn`, or a single register half
+/// (`Rn.0`/`Rn.1`) -- nothing else has a defined push/pop byte sequence. A
+/// half register may only be the sole element: `RF.1:STK` is fine, but mixing
+/// a half with other elements (`RF.1,D:STK`) is rejected, since pushing a half
+/// alongside other values is ambiguous and never needed.
 fn parse_stack_list(list: &str, aliases: &AliasTable) -> Result<Vec<StackElement>, String> {
     let mut elements = Vec::new();
     for token in list.split(',') {
@@ -778,15 +781,24 @@ fn parse_stack_list(list: &str, aliases: &AliasTable) -> Result<Vec<StackElement
         match parse_operand_in(token, aliases)? {
             Operand::D => elements.push(StackElement::D),
             Operand::Reg(r) => elements.push(StackElement::Reg(r)),
+            Operand::RegHalf(r, h) => elements.push(StackElement::Half(r, h)),
             _ => {
                 return Err(format!(
-                    "`{token}` isn't valid next to `STK` (only `D` or a full register `Rn`)"
+                    "`{token}` isn't valid next to `STK` (only `D`, a full register \
+                     `Rn`, or a register half `Rn.0`/`Rn.1`)"
                 ))
             }
         }
     }
     if elements.is_empty() {
         return Err(format!("empty `STK` list: `{list}`"));
+    }
+    // A register half must stand alone -- never one element of several.
+    if elements.len() > 1 && elements.iter().any(|e| matches!(e, StackElement::Half(..))) {
+        return Err(format!(
+            "a register half may be the only element of a `STK` chain, \
+             not one of several: `{list}`"
+        ));
     }
     Ok(elements)
 }
@@ -1338,10 +1350,34 @@ mod tests {
 
     #[test]
     fn stk_list_with_an_invalid_element_is_an_error() {
-        assert!(parse_chain("R3.0:STK").is_err());
         assert!(parse_chain("(R3):STK").is_err());
         assert!(parse_chain("PORT(4):STK").is_err());
         assert!(parse_chain("R10,,R9:STK").is_err());
+    }
+
+    #[test]
+    fn stk_half_register_is_a_single_element() {
+        assert_eq!(
+            parse_chain("R3.0:STK"),
+            Ok(Statement::Stack {
+                elements: vec![StackElement::Half(reg(3), Half::Low)],
+                direction: StackDirection::Push,
+            })
+        );
+        assert_eq!(
+            parse_chain("STK:RF.1"),
+            Ok(Statement::Stack {
+                elements: vec![StackElement::Half(reg(15), Half::High)],
+                direction: StackDirection::Pop,
+            })
+        );
+    }
+
+    #[test]
+    fn stk_half_register_may_not_be_mixed_with_other_elements() {
+        assert!(parse_chain("R3.1,D:STK").is_err());
+        assert!(parse_chain("R3,R4.0:STK").is_err());
+        assert!(parse_chain("STK:R4.1,R5").is_err());
     }
 
     #[test]

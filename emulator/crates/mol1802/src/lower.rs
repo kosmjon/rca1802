@@ -951,6 +951,12 @@ fn lower_stack_push(elements: &[StackElement]) -> Vec<String> {
                 out.push(format!("GLO {}", r.asm_name()));
                 out.push("STXD".to_string());
             }
+            StackElement::Half(r, half) => {
+                // One byte: stage the chosen half into D, then push it.
+                let get = half_mnemonics(*half).0;
+                out.push(format!("{get} {}", r.asm_name()));
+                out.push("STXD".to_string());
+            }
         }
     }
     out
@@ -980,6 +986,8 @@ fn lower_stack_pop(elements: &[StackElement]) -> Vec<String> {
                 reads.push(PopRead::Low(*r));
                 reads.push(PopRead::High(*r));
             }
+            StackElement::Half(r, Half::Low) => reads.push(PopRead::Low(*r)),
+            StackElement::Half(r, Half::High) => reads.push(PopRead::High(*r)),
         }
     }
     let mut out = vec!["IRX".to_string()];
@@ -1805,11 +1813,45 @@ mod tests {
     fn single_register_stack_push_and_pop() {
         assert_eq!(
             lower_stack(&[StackElement::Reg(reg(10))], StackDirection::Push),
-            strs(&["GHI R10", "STXD", "GLO R10", "STXD"])
+            strs(&["GHI RA", "STXD", "GLO RA", "STXD"])
         );
         assert_eq!(
             lower_stack(&[StackElement::Reg(reg(10))], StackDirection::Pop),
-            strs(&["IRX", "LDXA", "PLO R10", "LDX", "PHI R10"])
+            strs(&["IRX", "LDXA", "PLO RA", "LDX", "PHI RA"])
+        );
+    }
+
+    #[test]
+    fn single_half_register_stack_push_and_pop() {
+        // A half is one byte: stage it into D, push; pop reads one byte (so a
+        // single `LDX`, no `LDXA`) back into that half.
+        assert_eq!(
+            lower_stack(
+                &[StackElement::Half(reg(15), Half::High)],
+                StackDirection::Push
+            ),
+            strs(&["GHI RF", "STXD"])
+        );
+        assert_eq!(
+            lower_stack(
+                &[StackElement::Half(reg(15), Half::High)],
+                StackDirection::Pop
+            ),
+            strs(&["IRX", "LDX", "PHI RF"])
+        );
+        assert_eq!(
+            lower_stack(
+                &[StackElement::Half(reg(3), Half::Low)],
+                StackDirection::Push
+            ),
+            strs(&["GLO R3", "STXD"])
+        );
+        assert_eq!(
+            lower_stack(
+                &[StackElement::Half(reg(3), Half::Low)],
+                StackDirection::Pop
+            ),
+            strs(&["IRX", "LDX", "PLO R3"])
         );
     }
 
@@ -1838,7 +1880,7 @@ mod tests {
         assert_eq!(
             lower_stack(&elements, StackDirection::Push),
             strs(&[
-                "GHI R10", "STXD", "GLO R10", "STXD", "GHI R9", "STXD", "GLO R9", "STXD", "GHI R8",
+                "GHI RA", "STXD", "GLO RA", "STXD", "GHI R9", "STXD", "GLO R9", "STXD", "GHI R8",
                 "STXD", "GLO R8", "STXD", "GHI R7", "STXD", "GLO R7", "STXD",
             ])
         );
@@ -1858,7 +1900,7 @@ mod tests {
             lower_stack(&elements, StackDirection::Pop),
             strs(&[
                 "IRX", "LDXA", "PLO R7", "LDXA", "PHI R7", "LDXA", "PLO R8", "LDXA", "PHI R8",
-                "LDXA", "PLO R9", "LDXA", "PHI R9", "LDXA", "PLO R10", "LDX", "PHI R10",
+                "LDXA", "PLO R9", "LDXA", "PHI R9", "LDXA", "PLO RA", "LDX", "PHI RA",
             ])
         );
     }

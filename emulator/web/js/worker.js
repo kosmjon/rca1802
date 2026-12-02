@@ -473,7 +473,12 @@ async function handle(m) {
       break;
     }
     case 'poke': emu.poke(parseAddr(m.addr), Uint8Array.from(m.bytes)); break;
-    case 'serial-clear': serialLog.length = 0; break;
+    case 'serial-clear':
+      // Bump the sequence so the panel re-renders the now-empty log (it only
+      // redraws when serialSeq changes).
+      serialLog.length = 0;
+      serialSeq++;
+      break;
     case 'boot-f000':
       emu.boot_f000();
       post({ type: 'loaded', msg: 'C0 F0 00 keyed in at 0000. Set RUN to start the monitor.' });
