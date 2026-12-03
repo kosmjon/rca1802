@@ -260,6 +260,11 @@
             { "code": 13, "action": "CarriageReturn" },
             { "code": 127, "action": "Delete" }
           ]
+        },
+        "ansi": {
+          "type": "boolean",
+          "description": "Honor a practical subset of ANSI/VT100 CSI escape sequences (ESC [ ...): cursor position (H/f), erase (J/K), cursor moves (A/B/C/D), save/restore (s/u). Unrecognized sequences are swallowed. Off by default; the real VID-1 was not an ANSI terminal.",
+          "default": false
         }
       }
     },

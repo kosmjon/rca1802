@@ -8,5 +8,10 @@
     "file": "enhvidmon.json",
     "label": "ENHVIDMON (parallel keyboard + printer + VID-1)",
     "description": "Parallel ASCII keyboard (INP 5, EF2), dot-matrix printer (OUT 3, EF1), and the VID-1 serial terminal (TX on Q, RX on EF3) so a program can echo keys to the screen. Pixie off; EF1/EF2/EF3 each belong to one device."
+  },
+  {
+    "file": "disklessrom.json",
+    "label": "Diskless ROM (ANSI VID-1 + parallel keyboard + printer)",
+    "description": "Like ENHVIDMON but with ANSI/VT100 CSI escape sequences enabled on the VID-1 (cursor position, erase, cursor moves). For programs that drive the terminal with ESC[ sequences."
   }
 ]

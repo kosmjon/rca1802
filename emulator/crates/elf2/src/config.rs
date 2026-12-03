@@ -242,6 +242,15 @@ pub struct Vid1Config {
     /// and erase-to-end are [verify] against the VID-1 manual, so they are not bound
     /// until you add them here.
     pub codes: Vec<ControlCode>,
+    /// Honor a practical subset of ANSI/VT100 CSI escape sequences (`ESC [ ...`):
+    /// cursor position (`H`/`f`, 1-based, clamped to the screen), erase
+    /// (`J`/`K`), cursor moves (`A`/`B`/`C`/`D`), and save/restore (`s`/`u`).
+    /// Unrecognized sequences are swallowed rather than printed. Off by default:
+    /// the real VID-1 was not an ANSI terminal, so this is opt-in for software
+    /// that drives the screen with escape sequences. Screen geometry is still the
+    /// VID-1's (16 rows x `columns`), so a program written for an 80x24 VT100
+    /// positions within those bounds (off-screen coordinates clamp to the edge).
+    pub ansi: bool,
 }
 
 impl Default for Vid1Config {
@@ -256,6 +265,7 @@ impl Default for Vid1Config {
                 bind(0x0D, Vid1Action::CarriageReturn),
                 bind(0x7F, Vid1Action::Delete),
             ],
+            ansi: false,
         }
     }
 }

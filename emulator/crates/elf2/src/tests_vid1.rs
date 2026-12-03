@@ -310,3 +310,71 @@ fn no_vid1_without_the_serial_port() {
     assert!(m.vid1_screen().is_none());
     assert!(m.vid1_text().is_empty());
 }
+
+// --- ANSI/VT100 CSI subset (opt-in via vid1.ansi) ----------------------------
+
+fn ansi_term() -> Vid1Terminal {
+    Vid1Terminal::new(&Vid1Config {
+        ansi: true,
+        ..Vid1Config::default()
+    })
+}
+
+#[test]
+fn ansi_off_by_default_prints_escape_bytes_literally() {
+    // Without ANSI mode, ESC is swallowed (no action) and the rest of the
+    // sequence prints as text -- the current behaviour, unchanged.
+    let mut t = term();
+    put_str(&mut t, "\x1b[2JHI");
+    assert_eq!(t.text()[0], "[2JHI");
+}
+
+#[test]
+fn ansi_cursor_position_and_clear() {
+    let mut t = ansi_term();
+    // Clear, then position to row 2 col 3 (1-based) and write.
+    put_str(&mut t, "\x1b[2J\x1b[2;3HX");
+    assert_eq!(t.cursor(), (1, 3), "cursor advanced past the written X");
+    assert_eq!(t.text()[1], "  X");
+    // Home with no params.
+    put_str(&mut t, "\x1b[HZ");
+    assert_eq!(t.text()[0], "Z");
+}
+
+#[test]
+fn ansi_erase_line_and_display() {
+    let mut t = ansi_term();
+    put_str(&mut t, "ABCDEF\x1b[1;4H"); // cursor at col 4 (the 'D')
+    put_str(&mut t, "\x1b[K"); // erase cursor..eol
+    assert_eq!(t.text()[0], "ABC");
+}
+
+#[test]
+fn ansi_cursor_moves_clamp_to_the_screen() {
+    let mut t = ansi_term();
+    // Way off-screen: an 80x24-style position clamps to the 16x64 panel.
+    put_str(&mut t, "\x1b[23;75H*");
+    let (r, c) = t.cursor();
+    assert!(r < ROWS && c <= 64, "clamped onto the screen: ({r},{c})");
+}
+
+#[test]
+fn ansi_unknown_sequences_are_swallowed_not_printed() {
+    let mut t = ansi_term();
+    // An SGR colour sequence (unsupported) leaves no text behind.
+    put_str(&mut t, "\x1b[31mRED");
+    assert_eq!(
+        t.text()[0],
+        "RED",
+        "the `[31m` is consumed, only text remains"
+    );
+}
+
+#[test]
+fn ansi_save_and_restore_cursor() {
+    let mut t = ansi_term();
+    put_str(&mut t, "\x1b[5;5H\x1b[s"); // go to (4,4), save
+    put_str(&mut t, "\x1b[1;1Hx"); // home, write
+    put_str(&mut t, "\x1b[uY"); // restore to (4,4), write
+    assert_eq!(t.text()[4], "    Y");
+}

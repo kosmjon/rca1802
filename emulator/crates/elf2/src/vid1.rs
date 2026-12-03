@@ -16,6 +16,18 @@ use crate::config::{Vid1Action, Vid1Config};
 /// Lines on the screen.
 pub const ROWS: usize = 16;
 
+/// Escape-sequence parser state, used only when `ansi` is enabled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum EscState {
+    /// Normal text; no escape in progress.
+    Ground,
+    /// Saw `ESC`; waiting for `[` (CSI introducer) or another byte.
+    Esc,
+    /// Inside a CSI sequence `ESC [`; accumulating parameter text until a
+    /// final letter (`@`-`~`) ends it. `params` holds the raw digits/`;`.
+    Csi { params: String },
+}
+
 pub struct Vid1Terminal {
     cols: usize,
     pub(crate) cells: Vec<u8>,
@@ -23,6 +35,12 @@ pub struct Vid1Terminal {
     pub(crate) col: usize,
     /// Action for each 7-bit code.
     actions: [Option<Vid1Action>; 128],
+    /// Honor ANSI/VT100 CSI escape sequences (practical subset).
+    ansi: bool,
+    /// Escape-sequence parser state (always `Ground` when `ansi` is off).
+    esc: EscState,
+    /// Saved cursor (row, col) for `ESC[s` / `ESC[u`.
+    saved: (usize, usize),
 }
 
 impl Vid1Terminal {
@@ -38,6 +56,9 @@ impl Vid1Terminal {
             row: 0,
             col: 0,
             actions,
+            ansi: cfg.ansi,
+            esc: EscState::Ground,
+            saved: (0, 0),
         }
     }
 
@@ -64,6 +85,16 @@ impl Vid1Terminal {
     /// Process one received character. Bit 7 is ignored (7-bit ASCII).
     pub fn put(&mut self, byte: u8) {
         let c = byte & 0x7F;
+        // ANSI mode runs a small CSI parser; when off (or in `Ground` with a
+        // byte that doesn't start an escape), behaviour is exactly as before.
+        if self.ansi && self.esc != EscState::Ground {
+            self.esc_byte(c);
+            return;
+        }
+        if self.ansi && c == 0x1B {
+            self.esc = EscState::Esc;
+            return;
+        }
         match c {
             0x20..=0x7E => self.print(c),
             _ => {
@@ -71,6 +102,99 @@ impl Vid1Terminal {
                     self.act(a);
                 }
             }
+        }
+    }
+
+    /// Feed one byte to the escape-sequence parser (only reached in ANSI mode
+    /// while an escape is in progress).
+    fn esc_byte(&mut self, c: u8) {
+        match std::mem::replace(&mut self.esc, EscState::Ground) {
+            EscState::Ground => unreachable!("esc_byte only runs mid-escape"),
+            EscState::Esc => {
+                // Only `ESC [` (CSI) is supported; `ESC` followed by anything
+                // else drops both bytes (swallow, don't print).
+                if c == b'[' {
+                    self.esc = EscState::Csi {
+                        params: String::new(),
+                    };
+                }
+            }
+            EscState::Csi { mut params } => {
+                match c {
+                    // Parameter bytes: digits and `;` accumulate.
+                    b'0'..=b'9' | b';' => {
+                        params.push(c as char);
+                        self.esc = EscState::Csi { params };
+                    }
+                    // A final byte (`@`-`~`) ends the sequence.
+                    0x40..=0x7E => self.csi_final(c, &params),
+                    // Anything else (an intermediate or a stray control byte):
+                    // abandon the sequence quietly.
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Act on a completed CSI sequence `ESC [ <params> <final>`. Implements the
+    /// practical subset; unrecognized finals are swallowed. Parameters are
+    /// 1-based in the protocol; a missing/zero parameter defaults to 1.
+    fn csi_final(&mut self, final_byte: u8, params: &str) {
+        // Split the parameter string into numeric values (empty -> default).
+        let nums: Vec<usize> = if params.is_empty() {
+            Vec::new()
+        } else {
+            params.split(';').map(|p| p.parse().unwrap_or(0)).collect()
+        };
+        let nth = |i: usize, default: usize| -> usize {
+            match nums.get(i).copied() {
+                None | Some(0) => default,
+                Some(v) => v,
+            }
+        };
+        match final_byte {
+            // Cursor position: `ESC[row;colH` / `ESC[row;colf` (1-based),
+            // clamped to the screen. No params = home (1;1).
+            b'H' | b'f' => {
+                let row = nth(0, 1).min(ROWS) - 1;
+                let col = nth(1, 1).min(self.cols) - 1;
+                self.row = row;
+                self.col = col;
+            }
+            // Cursor up/down/right/left by N (default 1), clamped.
+            b'A' => self.row = self.row.saturating_sub(nth(0, 1)),
+            b'B' => self.row = (self.row + nth(0, 1)).min(ROWS - 1),
+            b'C' => self.col = (self.col + nth(0, 1)).min(self.cols - 1),
+            b'D' => self.col = self.col.saturating_sub(nth(0, 1)),
+            // Erase in display: 0 = cursor..end (default), 1 = start..cursor,
+            // 2 = whole screen.
+            b'J' => {
+                let here = self.row * self.cols + self.col;
+                match nums.first().copied().unwrap_or(0) {
+                    1 => self.cells[..=here].fill(b' '),
+                    2 => self.erase(0),
+                    _ => self.erase(here),
+                }
+            }
+            // Erase in line: 0 = cursor..eol (default), 1 = bol..cursor, 2 = line.
+            b'K' => {
+                let line = self.row * self.cols;
+                let here = line + self.col;
+                let eol = line + self.cols;
+                match nums.first().copied().unwrap_or(0) {
+                    1 => self.cells[line..=here].fill(b' '),
+                    2 => self.cells[line..eol].fill(b' '),
+                    _ => self.cells[here..eol].fill(b' '),
+                }
+            }
+            // Save / restore cursor.
+            b's' => self.saved = (self.row, self.col),
+            b'u' => {
+                self.row = self.saved.0.min(ROWS - 1);
+                self.col = self.saved.1.min(self.cols - 1);
+            }
+            // Anything else in the subset-not-supported: swallowed.
+            _ => {}
         }
     }
 
