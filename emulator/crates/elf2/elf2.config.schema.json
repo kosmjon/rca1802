@@ -6,6 +6,10 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "display_name": {
+      "type": "string",
+      "description": "Human-readable name shown in the preset dropdown. If absent, the filename (minus .json) is used."
+    },
     "clock_hz": {
       "type": "integer",
       "description": "CPU clock in Hz. One machine cycle is 8 clocks. Default is a 3.579545 MHz NTSC colour-burst crystal divided by 2.",

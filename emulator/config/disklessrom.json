@@ -1,4 +1,5 @@
 {
+  "display_name": "Diskless ROM (ANSI VID-1)",
   "clock_hz": 1789773,
   "ram_size": 24576,
   "unmapped_read": 255,
