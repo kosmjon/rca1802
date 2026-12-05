@@ -1,0 +1,7 @@
+.big
+{OPS_LOAD
+:0000 e8 f8 00 73 73 e2 d3 47 ad 47 bd e8 8d 73 9d 73
+:0010 e2 d3
+=OP_LDCN 0000
+=OP_LDCI 0007
+}

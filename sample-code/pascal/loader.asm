@@ -1,0 +1,1 @@
+; Reads the .code file and sets up the first segment.

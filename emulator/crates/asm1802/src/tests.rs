@@ -1130,18 +1130,54 @@ fn proc_local_high_low_bytes_emit_caret_and_v() {
 }
 
 #[test]
-fn public_symbol_emits_equals_record_with_its_value() {
+fn public_proc_name_is_exported_by_its_brace_record_only() {
+    // `{delay` already defines `delay` in Link/02; a second `=delay` record
+    // makes the linker fail with "Duplicate symbol", so none is emitted.
     let recs = records(concat!(
         "    PUBLIC delay\n",
         "    PROC delay\n",
         "    SEP R5\n",
         "    ENDP\n",
     ));
-    // `delay` is the proc entry at proc-relative 0.
-    assert!(recs.contains(&Record::Public {
-        name: "delay".into(),
-        value: 0x0000,
-    }));
+    assert!(recs.contains(&Record::ProcBegin("delay".into())));
+    assert!(
+        !recs.iter().any(|r| matches!(r, Record::Public { .. })),
+        "{recs:?}"
+    );
+}
+
+#[test]
+fn proc_local_publics_are_emitted_inside_the_proc() {
+    // Link/02 adds the proc base to `=name value` only inside `{ ... }`, so a
+    // proc-local export must precede the `}`. Absolute exports stay at the end.
+    let text = object_text(concat!(
+        "    PUBLIC ABS, ENTRY\n",
+        "    ORG 0x10\n",
+        "ABS LDI 0\n",
+        "    PROC p\n",
+        "    LDI 1\n",
+        "ENTRY SEP R3\n",
+        "    ENDP\n",
+    ));
+    let lines: Vec<&str> = text.lines().collect();
+    let entry = lines.iter().position(|l| *l == "=ENTRY 0002").expect(&text);
+    let close = lines.iter().position(|l| *l == "}").expect(&text);
+    let abs = lines.iter().position(|l| *l == "=ABS 0010").expect(&text);
+    assert!(entry < close && close < abs, "{text}");
+}
+
+#[test]
+fn public_after_its_procs_endp_is_an_error() {
+    let errs = obj_errors(concat!(
+        "    PROC p\n",
+        "L   SEP R3\n",
+        "    ENDP\n",
+        "    PUBLIC L\n",
+    ));
+    assert!(
+        errs.iter().any(|e| e.contains("must come before the ENDP")),
+        "{errs:?}"
+    );
 }
 
 #[test]
@@ -1263,4 +1299,60 @@ fn label_plus_n_low_byte_fixup_targets_the_offset_address() {
     );
     // And the low-byte module fixup is recorded at the immediate byte.
     assert!(recs.contains(&Record::ModuleLow(0x0001)), "{recs:?}");
+}
+
+#[test]
+fn procalign_emits_an_align_record_before_the_proc() {
+    let recs = records(concat!(
+        "    PROCALIGN PAGE\n",
+        "    PROC tables\n",
+        "    DB 1\n",
+        "    ENDP\n",
+    ));
+    let a = recs.iter().position(|r| *r == Record::Align(obj::Align::Page));
+    let p = recs
+        .iter()
+        .position(|r| *r == Record::ProcBegin("tables".into()));
+    assert!(a.is_some() && p.is_some() && a < p, "{recs:?}");
+}
+
+#[test]
+fn procalign_errors() {
+    // Absolute mode.
+    let errs = errors("    PROCALIGN PAGE\n");
+    assert!(errs.iter().any(|e| e.contains("needs object mode")), "{errs:?}");
+    // Unknown spec.
+    let errs = obj_errors("    PROCALIGN 256\n");
+    assert!(errs.iter().any(|e| e.contains("unknown PROCALIGN spec")), "{errs:?}");
+    // Inside a PROC.
+    let errs = obj_errors("    PROC p\n    PROCALIGN PAGE\n    ENDP\n");
+    assert!(errs.iter().any(|e| e.contains("before a PROC")), "{errs:?}");
+}
+
+#[test]
+fn proc_bytes_do_not_clash_with_absolute_bytes_at_the_same_numbers() {
+    // PROC code is numbered from 0, so it may share numbers with ORG code.
+    let a = obj(concat!(
+        "    ORG 0\n",
+        "    LDI 1\n",
+        "    PROC p\n",
+        "    LDI 2\n",
+        "    ENDP\n",
+    ));
+    assert!(a.ok(), "errors: {:?}", a.errors);
+}
+
+#[test]
+fn long_data_runs_are_split_into_short_object_lines() {
+    // Link/02 reads lines into a 1023-byte buffer and drops the overflow, so
+    // a long run must be written as several `:` lines covering every byte.
+    let src = format!("    PROC t\n    DB {}\n    ENDP\n", vec!["1"; 40].join(","));
+    let text = object_text(&src);
+    let lines: Vec<&str> = text.lines().filter(|l| l.starts_with(':')).collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    assert!(lines[0].starts_with(":0000 ") && lines[1].starts_with(":0010 "));
+    assert!(lines[2].starts_with(":0020 "));
+    let total: usize = lines.iter().map(|l| l.split(' ').count() - 1).sum();
+    assert_eq!(total, 40);
+    assert!(text.lines().all(|l| l.len() < 1000));
 }

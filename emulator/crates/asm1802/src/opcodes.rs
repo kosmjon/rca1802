@@ -39,6 +39,8 @@ pub(crate) enum Kind {
     Extrn,
     /// `PROC name`: begin a relocatable procedure (object mode only).
     Proc,
+    /// `PROCALIGN spec`: align the next `PROC` in the linker (object mode only).
+    ProcAlign,
     /// `ENDP`: end the current `PROC` (object mode only); takes no operand.
     Endp,
     // Tiny BASIC IL (Pittman's interpretive language)
@@ -239,6 +241,7 @@ pub(crate) fn lookup(m: &str) -> Option<Kind> {
         "PUBLIC" => Public,
         "EXTRN" | "EXTERN" => Extrn,
         "PROC" => Proc,
+        "PROCALIGN" => ProcAlign,
         "ENDP" => Endp,
         _ => return None,
     })

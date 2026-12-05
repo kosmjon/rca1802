@@ -38,6 +38,7 @@
 //! | `SEP R7 x` | `SEP R7` then `DB x` (Tiny BASIC "FECH" macro; written with one space) |
 //! | `PUBLIC name[,name]` | export a symbol from this module (object mode only) |
 //! | `EXTRN name[,name]` | import a symbol defined in another module (object mode only) |
+//! | `PROCALIGN spec` | align the next `PROC` in the linker: `word`, `dword`, `qword`, `para`, `32`, `64`, `128` or `page` (object mode only) |
 //! | `PROC name` ... `ENDP` | a relocatable procedure the linker places and relocates (object mode only) |
 //!
 //! Immediate operands are truncated to 8 bits, so `LDI BUFF` loads the low
@@ -1261,7 +1262,8 @@ fn il_string(s: &str) -> Result<Vec<u8>, String> {
 
 /// The operand field at the start of `s` (after optional whitespace). It ends
 /// at whitespace or `;` outside quotes, except that whitespace after a comma
-/// or after `LOW` / `HIGH` is skipped.
+/// or after `LOW` / `HIGH` is skipped, as is whitespace inside parentheses
+/// (`HIGH(LABEL   )`).
 fn take_operand(s: &str) -> &str {
     let b = s.as_bytes();
     let mut i = 0;
@@ -1269,6 +1271,7 @@ fn take_operand(s: &str) -> &str {
         i += 1;
     }
     let start = i;
+    let mut depth = 0usize;
     while i < b.len() {
         match b[i] {
             b'\'' | b'"' if !is_h_prefix_quote(b, i) => {
@@ -1280,10 +1283,19 @@ fn take_operand(s: &str) -> &str {
                     i = b.len();
                 }
             }
+            b'(' => {
+                depth += 1;
+                i += 1;
+            }
+            b')' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
             b';' => break,
             c if is_ws(c) => {
                 let so_far = &s[start..i];
-                if !(so_far.ends_with(',')
+                if !(depth > 0
+                    || so_far.ends_with(',')
                     || ends_with_word(so_far, "LOW")
                     || ends_with_word(so_far, "HIGH"))
                 {
@@ -1412,6 +1424,9 @@ struct Pass<'a, 'o> {
     /// Names declared `PUBLIC`, with the line each was declared on, so an
     /// undefined `PUBLIC` can be reported against its own line.
     public: Vec<(String, usize)>,
+    /// `PUBLIC` names already exported inside their `PROC` (at its `ENDP`), so
+    /// the end-of-module trailer doesn't export them again.
+    public_done: BTreeSet<String>,
     /// Relax-aware object output (`#` vs `+` for proc-local long branches).
     relax: bool,
     /// `pc` saved when a `PROC` opens, so `ENDP` can restore ORG-mode address;
@@ -1504,6 +1519,7 @@ impl<'a, 'o> Pass<'a, 'o> {
             cur_proc: None,
             extrn: BTreeSet::new(),
             public: Vec::new(),
+            public_done: BTreeSet::new(),
             relax: opts.relax,
             saved_pc: None,
             relocs: Vec::new(),
@@ -1577,6 +1593,7 @@ impl<'a, 'o> Pass<'a, 'o> {
                 }
                 Some(Kind::Public) => self.directive_public(p, line),
                 Some(Kind::Extrn) => self.directive_extrn(p, line),
+                Some(Kind::ProcAlign) => self.directive_procalign(p),
                 Some(Kind::Proc) => {
                     self.directive_proc(p, line);
                     // On entering a PROC, emit `{name` and restart the address
@@ -1593,9 +1610,13 @@ impl<'a, 'o> Pass<'a, 'o> {
                     }
                 }
                 Some(Kind::Endp) => {
-                    let was_open = self.cur_proc.is_some();
+                    let open = self.cur_proc.as_ref().map(|(n, _)| n.clone());
                     self.directive_endp(p, line);
-                    if was_open {
+                    if let Some(proc_name) = open {
+                        // Link/02 adds the proc base to a `=name value` only
+                        // while it is inside `{ ... }`, so proc-local exports
+                        // must be written here, before the `}`.
+                        self.emit_proc_publics(&proc_name);
                         self.emit_record(Record::ProcEnd);
                         if let Some(saved) = self.saved_pc.take() {
                             self.pc = saved;
@@ -1655,12 +1676,26 @@ impl<'a, 'o> Pass<'a, 'o> {
         self.flush_region();
         let publics = std::mem::take(&mut self.public);
         for (key, idx) in publics {
+            if self.public_done.contains(&key) {
+                continue;
+            }
             match self.cur.get(&key) {
+                // A `PROC` name: its `{name` record already exports it, and a
+                // second `=` would be a duplicate symbol in Link/02.
+                Some(s) if matches!(&s.region, Region::Proc(p) if p.eq_ignore_ascii_case(&key)) => {}
+                // A proc-local label whose PUBLIC came after that proc's ENDP:
+                // it can no longer be exported inside `{ ... }`, where the
+                // linker would relocate it.
+                Some(s) if matches!(s.region, Region::Proc(_)) => {
+                    let Region::Proc(p) = &s.region else { unreachable!() };
+                    let message = format!(
+                        "PUBLIC `{}` must come before the ENDP of PROC `{p}`",
+                        s.name
+                    );
+                    self.push_file_error(idx, message);
+                }
                 Some(s) => {
-                    // Emit the export with the symbol's module-relative value.
-                    // A `PROC` label's value is proc-relative; the `{name`
-                    // record already told the linker the proc's base, so the
-                    // exported value is that local value.
+                    // An absolute (ORG-mode) symbol: exported as-is.
                     let name = s.name.clone();
                     let value = s.value as u16;
                     if self.obj {
@@ -1674,6 +1709,33 @@ impl<'a, 'o> Pass<'a, 'o> {
                     format!("PUBLIC `{key}` is never defined in this module"),
                 ),
             }
+        }
+    }
+
+    /// At `ENDP`: export every `PUBLIC` label of this proc declared so far,
+    /// inside the `{ ... }` so the linker adds the proc's base to it. The proc
+    /// name itself is skipped (its `{name` record exports it).
+    fn emit_proc_publics(&mut self, proc_name: &str) {
+        if !self.obj || !self.final_pass() {
+            return;
+        }
+        let mut found = Vec::new();
+        for (key, _) in &self.public {
+            if self.public_done.contains(key) {
+                continue;
+            }
+            if let Some(s) = self.cur.get(key) {
+                if matches!(&s.region, Region::Proc(p) if p == proc_name) {
+                    found.push((key.clone(), s.name.clone(), s.value as u16));
+                }
+            }
+        }
+        for (key, name, value) in found {
+            self.public_done.insert(key.clone());
+            if key.eq_ignore_ascii_case(proc_name) {
+                continue;
+            }
+            self.emit_record(Record::Public { name, value });
         }
     }
 
@@ -1849,6 +1911,27 @@ impl<'a, 'o> Pass<'a, 'o> {
         self.cur_proc = Some((name.to_string(), line));
     }
 
+    /// `PROCALIGN spec`: ask the linker to align the next `PROC` (emits a
+    /// `.align` record). Must sit outside any `PROC`.
+    fn directive_procalign(&mut self, p: &Parsed) {
+        if !self.require_object("PROCALIGN") {
+            return;
+        }
+        if let Some((open, _)) = &self.cur_proc {
+            self.errs.push(format!(
+                "PROCALIGN must come before a PROC, not inside PROC `{open}`"
+            ));
+            return;
+        }
+        let spec = p.operand.map(str::trim).unwrap_or_default().to_ascii_lowercase();
+        match obj::Align::parse(&spec) {
+            Some(a) => self.emit_record(Record::Align(a)),
+            None => self.errs.push(format!(
+                "unknown PROCALIGN spec `{spec}` (word, dword, qword, para, 32, 64, 128 or page)"
+            )),
+        }
+    }
+
     fn directive_endp(&mut self, _p: &Parsed, _line: usize) {
         if !self.require_object("ENDP") {
             return;
@@ -1911,20 +1994,25 @@ impl<'a, 'o> Pass<'a, 'o> {
     /// the fixups (matching the reference assembler's output, hence the golden
     /// `.prg` fixtures).
     fn flush_region(&mut self) {
+        const BYTES_PER_LINE: usize = 16;
         let Some(region) = self.region.take() else {
             return;
         };
         if region.bytes.is_empty() && region.relocs.is_empty() {
             return;
         }
-        let data = if region.bytes.is_empty() {
-            None
-        } else {
-            Some(Record::Bytes {
-                addr: region.start as u16,
-                data: region.bytes,
+        // Link/02 reads object lines with a fixed 1023-byte buffer and
+        // silently drops whatever spills past it, so a long run must be split
+        // into several `:` lines (16 bytes each, about 54 characters).
+        let data: Vec<Record> = region
+            .bytes
+            .chunks(BYTES_PER_LINE)
+            .enumerate()
+            .map(|(i, chunk)| Record::Bytes {
+                addr: (region.start + (i * BYTES_PER_LINE) as u32) as u16,
+                data: chunk.to_vec(),
             })
-        };
+            .collect();
         let fixups: Vec<Record> = region.relocs.iter().map(|s| self.reloc_record(s)).collect();
         let mut records = Vec::new();
         if region.in_proc {
@@ -2296,7 +2384,13 @@ impl<'a, 'o> Pass<'a, 'o> {
                 return (Vec::new(), pad);
             }
             Kind::End | Kind::Include | Kind::Page => Vec::new(),
-            Kind::Equ | Kind::Org | Kind::Public | Kind::Extrn | Kind::Proc | Kind::Endp => {
+            Kind::Equ
+            | Kind::Org
+            | Kind::Public
+            | Kind::Extrn
+            | Kind::Proc
+            | Kind::ProcAlign
+            | Kind::Endp => {
                 unreachable!("handled by the caller")
             }
         };
@@ -2311,10 +2405,17 @@ impl<'a, 'o> Pass<'a, 'o> {
         addr: Option<u16>,
         value: Option<i64>,
     ) {
+        // Bytes inside a PROC are numbered from the proc's own base (0), so
+        // they share no address space with absolute code or other procs. Keep
+        // them out of the overlap check and the absolute memory map.
+        let in_proc = self.obj && self.in_proc();
         let Some(out) = self.out.as_mut() else { return };
         let mut overflow = false;
         let mut clash = None;
         for (k, &b) in bytes.iter().enumerate() {
+            if in_proc {
+                break;
+            }
             let a = here as usize + k;
             if a > 0xFFFF {
                 overflow = true;

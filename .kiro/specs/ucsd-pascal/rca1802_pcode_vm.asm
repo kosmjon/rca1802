@@ -705,355 +705,355 @@ OP_LDCN:
 ; --- SLDC 0..127 ($00..$7F): Short Load Constant ---
 OP_SLDC_0:
         LDI     0
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_1:
         LDI     1
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_2:
         LDI     2
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_3:
         LDI     3
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_4:
         LDI     4
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_5:
         LDI     5
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_6:
         LDI     6
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_7:
         LDI     7
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_8:
         LDI     8
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_9:
         LDI     9
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_10:
         LDI     10
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_11:
         LDI     11
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_12:
         LDI     12
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_13:
         LDI     13
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_14:
         LDI     14
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_15:
         LDI     15
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_16:
         LDI     16
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_17:
         LDI     17
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_18:
         LDI     18
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_19:
         LDI     19
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_20:
         LDI     20
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_21:
         LDI     21
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_22:
         LDI     22
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_23:
         LDI     23
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_24:
         LDI     24
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_25:
         LDI     25
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_26:
         LDI     26
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_27:
         LDI     27
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_28:
         LDI     28
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_29:
         LDI     29
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_30:
         LDI     30
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_31:
         LDI     31
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_32:
         LDI     32
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_33:
         LDI     33
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_34:
         LDI     34
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_35:
         LDI     35
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_36:
         LDI     36
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_37:
         LDI     37
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_38:
         LDI     38
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_39:
         LDI     39
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_40:
         LDI     40
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_41:
         LDI     41
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_42:
         LDI     42
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_43:
         LDI     43
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_44:
         LDI     44
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_45:
         LDI     45
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_46:
         LDI     46
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_47:
         LDI     47
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_48:
         LDI     48
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_49:
         LDI     49
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_50:
         LDI     50
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_51:
         LDI     51
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_52:
         LDI     52
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_53:
         LDI     53
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_54:
         LDI     54
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_55:
         LDI     55
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_56:
         LDI     56
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_57:
         LDI     57
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_58:
         LDI     58
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_59:
         LDI     59
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_60:
         LDI     60
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_61:
         LDI     61
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_62:
         LDI     62
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_63:
         LDI     63
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_64:
         LDI     64
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_65:
         LDI     65
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_66:
         LDI     66
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_67:
         LDI     67
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_68:
         LDI     68
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_69:
         LDI     69
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_70:
         LDI     70
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_71:
         LDI     71
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_72:
         LDI     72
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_73:
         LDI     73
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_74:
         LDI     74
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_75:
         LDI     75
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_76:
         LDI     76
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_77:
         LDI     77
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_78:
         LDI     78
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_79:
         LDI     79
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_80:
         LDI     80
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_81:
         LDI     81
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_82:
         LDI     82
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_83:
         LDI     83
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_84:
         LDI     84
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_85:
         LDI     85
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_86:
         LDI     86
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_87:
         LDI     87
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_88:
         LDI     88
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_89:
         LDI     89
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_90:
         LDI     90
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_91:
         LDI     91
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_92:
         LDI     92
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_93:
         LDI     93
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_94:
         LDI     94
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_95:
         LDI     95
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_96:
         LDI     96
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_97:
         LDI     97
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_98:
         LDI     98
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_99:
         LDI     99
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_100:
         LDI     100
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_101:
         LDI     101
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_102:
         LDI     102
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_103:
         LDI     103
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_104:
         LDI     104
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_105:
         LDI     105
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_106:
         LDI     106
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_107:
         LDI     107
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_108:
         LDI     108
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_109:
         LDI     109
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_110:
         LDI     110
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_111:
         LDI     111
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_112:
         LDI     112
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_113:
         LDI     113
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_114:
         LDI     114
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_115:
         LDI     115
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_116:
         LDI     116
-        BR      PUSH_BYTE_CONST
+        LBR      PUSH_BYTE_CONST
 OP_SLDC_117:
         LDI     117
         BR      PUSH_BYTE_CONST
@@ -1242,8 +1242,10 @@ OP_UJP:
         BZ      UJP_POS
         LDI     $FF
         BR      UJP_ADD
-UJP_POS:LDI     $00
-UJP_ADD:PHI     RD              ; RD = 16-bit signed displacement
+UJP_POS:
+        LDI     $00
+UJP_ADD:
+        PHI     RD              ; RD = 16-bit signed displacement
         GLO     R7              ; R7 = R7 + RD
         STR     R2
         GLO     RD
@@ -1326,7 +1328,7 @@ OP_NEQI:
         SEX     R2
         XOR
         BNZ     CMP_TRUE_X2
-        BR      CMP_FALSE_X2
+        LBR      CMP_FALSE_X2
 NEQ_TRUE:
         LDI     1
         STXD
@@ -1443,28 +1445,28 @@ OP_SRO:
 
 OP_SLDL_1:
         LDI     2
-        BR      SLDL_COMMON
+        LBR      SLDL_COMMON
 OP_SLDL_2:
         LDI     4
-        BR      SLDL_COMMON
+        LBR      SLDL_COMMON
 OP_SLDL_3:
         LDI     6
-        BR      SLDL_COMMON
+        LBR      SLDL_COMMON
 OP_SLDL_4:
         LDI     8
-        BR      SLDL_COMMON
+        LBR      SLDL_COMMON
 OP_SLDL_5:
         LDI     10
-        BR      SLDL_COMMON
+        LBR      SLDL_COMMON
 OP_SLDL_6:
         LDI     12
-        BR      SLDL_COMMON
+        LBR      SLDL_COMMON
 OP_SLDL_7:
         LDI     14
-        BR      SLDL_COMMON
+        LBR      SLDL_COMMON
 OP_SLDL_8:
         LDI     16
-        BR      SLDL_COMMON
+        LBR      SLDL_COMMON
 OP_SLDL_9:
         LDI     18
         BR      SLDL_COMMON

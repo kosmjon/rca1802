@@ -50,7 +50,7 @@ impl Align {
         }
     }
 
-    fn parse(s: &str) -> Option<Align> {
+    pub(crate) fn parse(s: &str) -> Option<Align> {
         Some(match s {
             "word" => Align::Word,
             "dword" => Align::Dword,

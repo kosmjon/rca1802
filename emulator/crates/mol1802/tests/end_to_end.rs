@@ -129,12 +129,13 @@ fn mol1802_passes_object_directives_through_to_a_valid_object() {
     );
 
     let object = asm.object().expect("object mode produces object text");
-    // A well-formed object: byte-order header, the procedure, the public
-    // export, and an external reference for the CALL to `puts`.
+    // A well-formed object: byte-order header, the procedure (whose `{greet`
+    // record is also its export; a separate `=greet` would be a duplicate
+    // symbol in Link/02), and an external reference for the CALL to `puts`.
     assert!(object.starts_with(".big\n"), "{object}");
     assert!(object.contains("{greet\n"), "{object}");
     assert!(object.contains("\n}\n"), "{object}");
-    assert!(object.contains("=greet "), "{object}");
+    assert!(!object.contains("=greet "), "{object}");
     assert!(
         object.contains("?puts "),
         "the CALL puts must be an external ref:\n{object}"

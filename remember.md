@@ -1,0 +1,1 @@
+Big-Endian (Standard RCA 1802: High Byte at R6, Low Byte at R6+1)

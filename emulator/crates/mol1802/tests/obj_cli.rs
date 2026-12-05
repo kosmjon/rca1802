@@ -46,13 +46,14 @@ fn obj_flag_transpiles_then_writes_a_link02_object() {
     assert!(dir.join("greet.asm").exists());
     let obj = std::fs::read_to_string(dir.join("greet.obj")).unwrap();
 
-    // A well-formed object: header, procedure, external ref for the CALL,
-    // the public export.
+    // A well-formed object: header, procedure (`{greet` is also its export;
+    // a separate `=greet` would be a duplicate symbol in Link/02), and the
+    // external ref for the CALL.
     assert!(obj.starts_with(".big\n"), "{obj}");
     assert!(obj.contains("{greet\n"), "{obj}");
     assert!(obj.contains("\n}\n"), "{obj}");
     assert!(obj.contains("?puts "), "{obj}");
-    assert!(obj.contains("=greet "), "{obj}");
+    assert!(!obj.contains("=greet "), "{obj}");
 }
 
 #[test]

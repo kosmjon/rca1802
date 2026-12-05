@@ -48,6 +48,7 @@ module separately, then combine them with the Link/02 linker into a final image.
 |---|---|
 | `PUBLIC name[, name]` | export a symbol so other modules can reference it |
 | `EXTRN name[, name]` | declare a symbol defined in another module |
+| `PROCALIGN spec` | before a `PROC`: ask the linker to place the next procedure on a boundary (`word`, `dword`, `qword`, `para`, `32`, `64`, `128` or `page`). Emits Link/02's `.align` record |
 | `PROC name` ... `ENDP` | a relocatable procedure the linker places and relocates as a unit; also exports `name` as its entry point |
 
 - Code **outside** any `PROC` is ORG-mode (absolute) and is never relocated.
