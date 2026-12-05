@@ -100,6 +100,14 @@
         { "type": "null" },
         { "$ref": "#/$defs/printerConfig" }
       ]
+    },
+    "timer": {
+      "description": "Virtual periodic timer. null means not fitted.",
+      "default": null,
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/timerConfig" }
+      ]
     }
   },
   "$defs": {
@@ -330,6 +338,39 @@
           "description": "Milliseconds the printer is busy (EF low) after accepting a byte.",
           "minimum": 0,
           "default": 5
+        }
+      }
+    },
+    "timerConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "port": {
+          "type": "integer",
+          "description": "Port for INP (read countdown + ack) and OUT (write reload value, high byte first). 1-7.",
+          "minimum": 1,
+          "maximum": 7,
+          "default": 6
+        },
+        "ef": {
+          "description": "EF line asserted while an interrupt is pending. null = no EF output.",
+          "default": null,
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/efLine" }
+          ]
+        },
+        "interrupt": {
+          "type": "boolean",
+          "description": "Drive /INT on underflow. At least one of interrupt or ef must be true.",
+          "default": true
+        },
+        "reload": {
+          "type": "integer",
+          "description": "Initial reload value in machine cycles (period between interrupts). 0 disables the timer.",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 1789
         }
       }
     }

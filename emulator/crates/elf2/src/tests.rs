@@ -351,3 +351,176 @@ proptest! {
         prop_assert_eq!(m.peek(0, 24 * 1024), image);
     }
 }
+
+/// A timer fitted on port 6, 1000-cycle period, with /INT enabled.
+/// Checks that the timer fires, asserts /INT, is acknowledged via INP,
+/// and auto-reloads.
+#[test]
+fn virtual_timer_fires_interrupt() {
+    let mut m = Machine::new(Config {
+        timer: Some(TimerConfig {
+            port: 6,
+            ef: None,
+            interrupt: true,
+            reload: 1000,
+        }),
+        ..Config::default()
+    })
+    .unwrap();
+
+    m.set_switch(Switch::Run, true);
+
+    // Run fewer than 1000 cycles -- no interrupt yet.
+    m.run(999);
+    assert!(
+        !m.sys.timer.as_ref().unwrap().interrupt(),
+        "no interrupt before reload"
+    );
+
+    // Run one more -- timer fires.
+    m.run(1);
+    assert!(
+        m.sys.timer.as_ref().unwrap().interrupt(),
+        "interrupt pending after 1000 cycles"
+    );
+
+    // INP 6 acknowledges (high byte read clears the interrupt).
+    m.sys.timer.as_mut().unwrap().inp();
+    assert!(
+        !m.sys.timer.as_ref().unwrap().interrupt(),
+        "interrupt cleared after INP"
+    );
+
+    // Auto-reload: runs another 1000 cycles and fires again.
+    m.run(1000);
+    assert!(
+        m.sys.timer.as_ref().unwrap().interrupt(),
+        "auto-reload fired again"
+    );
+}
+
+/// Timer on an EF line (EF4) instead of /INT.
+#[test]
+fn virtual_timer_ef_output() {
+    let mut m = Machine::new(Config {
+        timer: Some(TimerConfig {
+            port: 6,
+            ef: Some(4),
+            interrupt: false,
+            reload: 500,
+        }),
+        ..Config::default()
+    })
+    .unwrap();
+
+    m.set_switch(Switch::Run, true);
+    assert!(!m.ef(4), "EF4 low before timer fires");
+    m.run(500);
+    assert!(m.ef(4), "EF4 high after timer fires");
+    // Acknowledge via INP 6.
+    m.sys.timer.as_mut().unwrap().inp();
+    assert!(!m.ef(4), "EF4 cleared after INP");
+}
+
+/// Timer validation: port out of range, EF out of range, silent timer
+/// (neither interrupt nor EF).
+#[test]
+fn virtual_timer_config_validation() {
+    let bad = |json: &str| Config::from_json(json).unwrap_err();
+    assert!(matches!(
+        bad(r#"{"timer": {"port": 8}}"#),
+        ConfigError::Invalid {
+            field: "timer.port",
+            ..
+        }
+    ));
+    assert!(matches!(
+        bad(r#"{"timer": {"ef": 5}}"#),
+        ConfigError::Invalid {
+            field: "timer.ef",
+            ..
+        }
+    ));
+    assert!(matches!(
+        bad(r#"{"timer": {"interrupt": false, "ef": null}}"#),
+        ConfigError::Invalid { field: "timer", .. }
+    ));
+}
+
+/// Interrupt only taken when IE=1. Timer keeps the line asserted until
+/// acknowledged, but the CPU must not take a second interrupt while IE=0.
+#[test]
+fn timer_interrupt_respects_ie() {
+    let mut m = Machine::new(Config {
+        timer: Some(TimerConfig {
+            port: 6,
+            ef: None,
+            interrupt: true,
+            reload: 100,
+        }),
+        ..Config::default()
+    })
+    .unwrap();
+
+    m.set_switch(Switch::Run, true);
+    m.cpu_mut().ie = true;
+
+    // Run until the timer fires.
+    m.run(100);
+    assert!(m.sys.timer.as_ref().unwrap().interrupt(), "timer pending");
+    assert!(m.sys.signals().interrupt, "interrupt line asserted");
+
+    // Run one more step to let the CPU take the interrupt (if IE=1).
+    // The interrupt cycle sets IE=0, X=2, P=1.
+    m.step();
+
+    // Force IE=0 and confirm the CPU doesn't take another interrupt
+    // even though the timer is still pending.
+    m.cpu_mut().ie = false;
+    let (p_before, x_before) = (m.cpu().p, m.cpu().x);
+    m.step();
+    let (p_after, x_after) = (m.cpu().p, m.cpu().x);
+    assert_eq!(
+        (p_before, x_before),
+        (p_after, x_after),
+        "CPU state must not change when IE=0 (no interrupt taken)"
+    );
+    assert!(
+        m.sys.timer.as_ref().unwrap().interrupt(),
+        "timer still pending (not acknowledged)"
+    );
+}
+
+/// Reset clears the timer's pending interrupt so it doesn't fire immediately
+/// after coming out of reset.
+#[test]
+fn timer_reset_clears_pending() {
+    let mut m = Machine::new(Config {
+        timer: Some(TimerConfig {
+            port: 6,
+            ef: None,
+            interrupt: true,
+            reload: 100,
+        }),
+        ..Config::default()
+    })
+    .unwrap();
+
+    m.set_switch(Switch::Run, true);
+    m.run(100);
+    assert!(m.sys.timer.as_ref().unwrap().interrupt(), "timer fired");
+
+    // Hit reset (simulated by setting Run=false then true, which calls
+    // reset_peripherals via the control line transition).
+    m.set_switch(Switch::Run, false);
+    m.set_switch(Switch::Run, true);
+
+    assert!(
+        !m.sys.timer.as_ref().unwrap().interrupt(),
+        "timer pending cleared by reset"
+    );
+    assert!(
+        !m.sys.signals().interrupt,
+        "interrupt line not asserted after reset"
+    );
+}

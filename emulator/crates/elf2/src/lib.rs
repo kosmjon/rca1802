@@ -20,13 +20,14 @@ pub mod pkeyboard;
 pub mod printer;
 pub mod serial;
 mod snapshot;
+pub mod timer;
 pub mod vid1;
 
 pub use snapshot::{SNAPSHOT_MAGIC, SNAPSHOT_VERSION};
 
 pub use config::{
-    Config, ControlCode, Parity, PixieConfig, RomSlot, SerialConfig, Vid1Action, Vid1Config,
-    DEFAULT_CLOCK_HZ,
+    Config, ControlCode, ParallelKeyboardConfig, Parity, PixieConfig, PrinterConfig, RomSlot,
+    SerialConfig, TimerConfig, Vid1Action, Vid1Config, DEFAULT_CLOCK_HZ,
 };
 pub use error::{ConfigError, MachineError};
 pub use event::{Event, RunResult, StopReason};

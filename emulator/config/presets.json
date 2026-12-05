@@ -4,6 +4,10 @@
     "label": "Default Elf II"
   },
   {
+    "file": "def_timer.json",
+    "label": "Default Elf II w/Timer"
+  },
+  {
     "file": "disklessrom.json",
     "label": "Diskless ROM (ANSI VID-1)"
   },

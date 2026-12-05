@@ -32,6 +32,7 @@ KEYRDY  == EF2
 PRTRDY  == EF1
 ;
         ORG 0x0000
+;
         R0.1:R3.1:R4.1:R5.1     ; R0 is 0000 at reset: page 0 into R3/R4/R5 high bytes
         START:R3.0
         R3:P
@@ -49,7 +50,7 @@ MLOOP:  @OUTCR
         D? { 'D'://DUMP  'E'://ENTER  'F'://FILL  'G'://GO  'X'://MLOOP }
 ERR:    @STAR                   ; anything else: print * and loop
         /MLOOP
-
+;
 ; ---- SCRT "CALL" ------------------------------------------------------------
 ;
 CALLE:  R3:P
@@ -60,7 +61,7 @@ SCRTCALL: D:CH                  ; D rides through RF.1 across the call
         (R6++):R3
         CH:D
         /CALLE
-
+;
 ; ---- SCRT "RETN" ------------------------------------------------------------
 ;
 RETNE:  R3:P
@@ -70,9 +71,9 @@ SCRTRET: D:CH
         STK:R6
         CH:D
         /RETNE
-
+;
         HOMEX R2                ; from here on X is R2 between statements
-
+;
 ; ---- Character output (entry points chain by skipping the next LDI) ---------
 ;
 OUTCR:  '\r':D
@@ -110,7 +111,7 @@ HEXVAL: D-'A':D
 +:      D-#06:D                 ; letter: another 6 off
         D&#0F:D
         RETN
-
+;
 ; ---- Print D as two hex digits; PNIB prints the high nibble, PLOW the low ---
 ;
 PHEX:   @PNIB
@@ -127,6 +128,7 @@ PLOW:   D&#0F:D
         //PUTC
 ;
 ; ---- Read a 16-bit hex number into RD ---------------------------------------
+;
 RDADDR: @RDBYTE
         D:NUM.1
         @RDBYTE
@@ -142,8 +144,9 @@ RDRANGE: @RDADDR
         @RDADDR
         NUM:LIMIT
         RETN
-
+;
 ; ---- Go to MLOOP if R8 == R9 ------------------------------------------------
+;
 CHKEND: LIMIT.1:(R2)
         ADDR.1^(X):D
         D<>0? /.done
@@ -151,7 +154,7 @@ CHKEND: LIMIT.1:(R2)
         ADDR.0^(X):D
         D=0? //MLOOP
 .done:  RETN
-
+;
 ; ---- Print the address followed by ": " -------------------------------------
 PADDR:  ADDR.1:D
         @PHEX
@@ -159,7 +162,7 @@ PADDR:  ADDR.1:D
         @PHEX
         @COLON
         //SPACE
-
+;
 ; ---- Dump -------------------------------------------------------------------
 DUMP:   @RDRANGE
         @OUTCR
@@ -195,7 +198,7 @@ DUMP:   @RDRANGE
             ')':D
             @PUTC
         }
-
+;
 ; ---- Enter ------------------------------------------------------------------
 ENTER:  @RDADDR
         NUM:ADDR
@@ -214,7 +217,7 @@ ENTER:  @RDADDR
         D<>0? /.next
 .cr:    @OUTCR
         /.next
-
+;
 ; ---- Fill -------------------------------------------------------------------
 FILL:   @RDRANGE
         @GETCH
@@ -227,7 +230,7 @@ FILL:   @RDRANGE
             @CHKEND
             ADDR++
         }
-
+;
 ; ---- Go ---------------------------------------------------------------------
 ;  RD -> R3 can't be done while R3 is the program counter, so run the transfer
 ;  from R9.  JUMP is a real label and R9 gets its full 16-bit address.

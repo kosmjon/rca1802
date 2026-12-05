@@ -1,0 +1,95 @@
+;
+; **** Timer interrupt test
+;
+; Entry: CPU Reset  P=0 X=0 IE:1
+;
+            ORG 0x0000
+;
+            DIS
+            DB #00;         Disable interrupts
+;
+; ---- DF carry test
+;
+            0:DF;
+            #FF:D
+            ADI 1
+;
+            R0.1:D
+            D:R1.1:R3.1:R4.1:R5.1;
+            IENTER:R1.0;      Interrupt handler
+            STACK:R2;       Stack area
+            MAIN:R3.0;        Main entry point
+            SCALL:R4.0;       SCRT call and retn handlers.
+            SRETN:R5.0;
+;
+; Set up timer to interrupt 20 / second
+; P=X=0 still so byte after OUT instr is written
+;
+            OUT 6;
+            DB 0x2B;
+            OUT 6;
+            DB 0xB2;
+;
+            RET;            Enable interrupts
+            DB #23;          and make X=2,P=3
+;
+            INCLUDE "scrt.m18"
+            INCLUDE "../include/baud_serial.asm"
+;
+MAIN:       CALL BSINIT;            Set up the bit-banged serial port (once)
+LOOP:       CALL SERIN;             Wait for char from ascii keyboard
+            CALL SEROUT;             Write it to the display
+            /LOOP
+;
+            ALIGN 2;
+;
+ICOUNTH     DB 0
+ICOUNTL     DB 0
+;
+; **** Interrupt handler
+;
+; Entry: hw interrupt has occurred
+;        P=1 X=2
+;        Assume usable stack at R2
+;        Old X,P in internal T registry (by hardware)
+;
+IEXIT       RET;            Restore old X,P and INC R2(X)
+;
+IENTER:     R2-1:R2;        Assure pointing to free spot
+            SAV;            Save T (old X,P) to Stack
+            R2-1:R2;
+            D:STK;          Save D
+            SHLC;            and DF and any other regs we use.
+            D,R6:STK;
+;
+            INP 6;          Read timer to acknowledge intr.
+;
+; **** Real work of handler starts here.
+;
+            ICOUNTL:R6;     Increment counter
+            (R6):D
+            D+1:D
+            D:(R6);         Low byte + 1 store it back
+            (--R6):D
+            ADCI 0;
+            D:(R6);         High byte + 0 w/carry, store back
+;
+; DF SET EVERY 256 INCREMENTS
+;   TOGGLE Q
+            D&#01:D;        D still has hi byte of count
+            D<>0? /.qon
+            0:Q;            Else turn it off.
+            > ;             Short 1-byte skip
+.qon:       1:Q
+;
+; ---- Prepare to exit
+;
+            STK:R6,D;       Restore R6 and D with DF bit
+            SHRC;           Restore DF bit
+            STK:D;          Restore D
+            IRX;
+;
+            /IEXIT;         Exit leaving R1 ready for next int.
+;
+            ORG 0x0400
+STACK:      ;

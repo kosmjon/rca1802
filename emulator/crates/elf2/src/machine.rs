@@ -53,6 +53,8 @@ pub struct System {
     pub(crate) pkeyboard: Option<crate::pkeyboard::ParallelKeyboard>,
     /// Parallel dot-matrix printer (written with `OUT printer_port`), if fitted.
     pub(crate) printer: Option<crate::printer::Printer>,
+    /// Virtual periodic timer, if fitted.
+    pub(crate) timer: Option<crate::timer::VirtualTimer>,
     /// EF line (1-4) the parallel keyboard strobes, when fitted.
     pub(crate) pkeyboard_ef: u8,
     /// Port (1-7) the parallel keyboard is read from with `INP`, when fitted.
@@ -87,6 +89,9 @@ impl System {
         if let Some(p) = &mut self.parallel {
             p.reset();
         }
+        if let Some(t) = &mut self.timer {
+            t.reset();
+        }
     }
 }
 
@@ -120,9 +125,14 @@ impl Bus for System {
     }
 
     fn out(&mut self, port: u8, val: u8) {
-        // The printer sits on a configurable port (default 3), so it is checked
-        // before the fixed-port devices. If placed on a port a fixed device also
-        // uses, the printer wins (an `OUT` drives one device).
+        // Timer and printer sit on configurable ports, checked first.
+        if let Some(t) = &mut self.timer {
+            if port == t.config().port {
+                t.out(val);
+                return;
+            }
+        }
+        // The printer sits on a configurable port (default 3).
         if self.printer.is_some() && port == self.printer_port {
             // EF is sampled during execute; the printer accepts on this cycle.
             let cycle = self.cycle + 1;
@@ -145,9 +155,13 @@ impl Bus for System {
     }
 
     fn inp(&mut self, port: u8) -> u8 {
-        // The parallel keyboard sits on a configurable port (default 5), so it
-        // is checked before the fixed-port devices. If it is placed on a port a
-        // fixed device also uses, the keyboard wins (an `INP` reads one device).
+        // Timer and parallel keyboard sit on configurable ports, checked before
+        // the fixed-port devices.
+        if let Some(t) = &mut self.timer {
+            if port == t.config().port {
+                return t.inp();
+            }
+        }
         if let Some(k) = &mut self.pkeyboard {
             if port == self.pkeyboard_port {
                 return k.read();
@@ -202,6 +216,12 @@ impl Bus for System {
                 level |= p.is_ready(self.cycle + 1);
             }
         }
+        // Timer interrupt pending.
+        if let Some(t) = &self.timer {
+            if t.ef_asserted() && t.ef_line() == Some(line) {
+                level = true;
+            }
+        }
         level
     }
 
@@ -240,6 +260,9 @@ impl Bus for System {
         if self.config.parallel_sr_to_int {
             interrupt |= self.parallel.as_ref().is_some_and(|p| p.input_ready());
         }
+        if let Some(t) = &self.timer {
+            interrupt |= t.interrupt();
+        }
         Signals {
             dma_in: self.panel.dma_in_pending,
             dma_out,
@@ -269,6 +292,9 @@ impl Bus for System {
                     TxOutput::FramingError => Event::TermFramingError,
                 });
             }
+        }
+        if let Some(t) = &mut self.timer {
+            t.tick(cycles);
         }
     }
 
@@ -300,6 +326,7 @@ impl Machine {
         let has_cassette = config.cassette;
         let config_pkeyboard = config.parallel_keyboard;
         let config_printer = config.printer;
+        let config_timer = config.timer;
         let cycles_per_second = config.cycles_per_second();
         let mut sys = System {
             config,
@@ -321,6 +348,7 @@ impl Machine {
             cassette: has_cassette.then(Cassette::default),
             pkeyboard: config_pkeyboard.map(|_| crate::pkeyboard::ParallelKeyboard::new()),
             printer: config_printer.map(|c| crate::printer::Printer::new(&c, cycles_per_second)),
+            timer: config_timer.map(crate::timer::VirtualTimer::new),
             pkeyboard_ef: config_pkeyboard.map_or(0, |c| c.ef),
             pkeyboard_port: config_pkeyboard.map_or(0, |c| c.port),
             printer_ef: config_printer.map_or(0, |c| c.ef),

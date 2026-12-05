@@ -8,7 +8,7 @@ SCALLE: SEP R3;                 R3 POINTS TO SUBROUTINE
 SCALL:  SEX R4;                 PC=R4, INHIBIT INTERRUPTS
         DIS
         DB $24;                 2:X,4:P
-        PHI R15 ; Preserve D
+        PHI RF ; Preserve D
         GHI R6 ; R6:STK
         STXD
         GLO R6
@@ -21,7 +21,7 @@ SCALL:  SEX R4;                 PC=R4, INHIBIT INTERRUPTS
         PHI R3
         LDA R6 ; (R6++):R3.0
         PLO R3
-        GHI R15
+        GHI RF
         SEX R4
         RET;                    PERMIT INTERRUPTS
         DB $24
@@ -33,7 +33,7 @@ SRETNE: SEP R3
 SRETN:  SEX R5;                INHIBIT INTERRUPTS
         DIS
         DB $25;                see notes on DIS and RET
-        PHI R15 ; SAVE D
+        PHI RF ; SAVE D
         GHI R6 ; R6:R3
         PHI R3
         GLO R6
@@ -43,7 +43,7 @@ SRETN:  SEX R5;                INHIBIT INTERRUPTS
         PLO R6
         LDX
         PHI R6
-        GHI R15
+        GHI RF
         SEX R5
         RET;                    PERMIT INTERRUPTS
         DB $25;                 see notes on DIS and RET

@@ -45,6 +45,8 @@ pub struct Config {
     /// Parallel dot-matrix printer written with `OUT` (default port 3); `None`
     /// = not fitted.
     pub printer: Option<PrinterConfig>,
+    /// Virtual periodic timer; `None` = not fitted.
+    pub timer: Option<TimerConfig>,
 }
 
 impl Default for Config {
@@ -63,6 +65,7 @@ impl Default for Config {
             cassette: false,
             parallel_keyboard: None,
             printer: None,
+            timer: None,
         }
     }
 }
@@ -119,6 +122,37 @@ impl Default for PrinterConfig {
             page_lines: 66,
             cr_feeds: true,
             busy_ms: 5,
+        }
+    }
+}
+
+/// Virtual periodic timer (Requirement: timer interrupt).
+///
+/// A single 16-bit auto-reloading down counter. `OUT port` (high byte then
+/// low byte) writes a new period in machine cycles; `INP port` reads the
+/// current countdown value (high byte then low byte) and clears the pending
+/// interrupt. Period 0 disables the timer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TimerConfig {
+    /// Port the timer is accessed on with `INP`/`OUT`. 1-7. Default 6.
+    pub port: u8,
+    /// EF line asserted while an interrupt is pending. `None` = no EF output.
+    pub ef: Option<u8>,
+    /// Drive `/INT` on underflow. Default true.
+    pub interrupt: bool,
+    /// Initial reload value in machine cycles (also the period after each
+    /// underflow). 0 = disabled. Default 1789 ≈ 1 ms at 1.789 MHz.
+    pub reload: u16,
+}
+
+impl Default for TimerConfig {
+    fn default() -> Self {
+        TimerConfig {
+            port: 6,
+            ef: None,
+            interrupt: true,
+            reload: 1789,
         }
     }
 }
@@ -367,6 +401,22 @@ impl Config {
             }
             if p.page_lines == 0 {
                 return bad("printer.page_lines", "must be at least 1".into());
+            }
+        }
+        if let Some(t) = &self.timer {
+            if !(1..=7).contains(&t.port) {
+                return bad("timer.port", format!("port {}; must be 1..=7", t.port));
+            }
+            if let Some(ef) = t.ef {
+                if !(1..=4).contains(&ef) {
+                    return bad("timer.ef", format!("EF{}; must be 1..=4", ef));
+                }
+            }
+            if !t.interrupt && t.ef.is_none() {
+                return bad(
+                    "timer",
+                    "timer has neither interrupt nor ef; it would be silent".into(),
+                );
             }
         }
         Ok(())
