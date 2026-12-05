@@ -6,27 +6,21 @@
             ORG 0x0000
 ;
             DIS
-            DB #00;         Disable interrupts
-;
-; ---- DF carry test
-;
-            0:DF;
-            #FF:D
-            ADI 1
+            DB #00;         Disable interrupts still P=X=0
 ;
             R0.1:D
             D:R1.1:R3.1:R4.1:R5.1;
-            IENTER:R1.0;      Interrupt handler
+            IENTER:R1.0;    Interrupt handler
             STACK:R2;       Stack area
-            MAIN:R3.0;        Main entry point
-            SCALL:R4.0;       SCRT call and retn handlers.
+            MAIN:R3.0;      Main entry point
+            SCALL:R4.0;     SCRT call and retn handlers.
             SRETN:R5.0;
 ;
 ; Set up timer to interrupt 20 / second
 ; P=X=0 still so byte after OUT instr is written
 ;
             OUT 6;
-            DB 0x2B;
+            DB 0x2B;        (1798733/8)/20
             OUT 6;
             DB 0xB2;
 ;
@@ -36,10 +30,20 @@
             INCLUDE "scrt.m18"
             INCLUDE "../include/baud_serial.asm"
 ;
-MAIN:       CALL BSINIT;            Set up the bit-banged serial port (once)
-LOOP:       CALL SERIN;             Wait for char from ascii keyboard
-            CALL SEROUT;             Write it to the display
+MAIN:       CALL BSINIT;    Set up the bit-banged serial port (once)
+LOOP:       CALL SERIN;     Wait for char from ascii keyboard
+;            CALL SEROUT;    Write it to the display
+            @PRINTCH;
             /LOOP
+;
+; ---- Send char in D to printer
+PRINTCH:    D:(R2);
+            '\n'^(X):D
+            D=0? /.done;
+            EF1=0? /.       Wait for the printer ready
+            OUT 3;          Out byte at R2 and inc R2
+            (--R2):D;       Restore byte and R2 position
+.done:      RETN;
 ;
             ALIGN 2;
 ;
@@ -79,7 +83,7 @@ IENTER:     R2-1:R2;        Assure pointing to free spot
             D&#01:D;        D still has hi byte of count
             D<>0? /.qon
             0:Q;            Else turn it off.
-            > ;             Short 1-byte skip
+            > ;             1-byte skip over 1:Q
 .qon:       1:Q
 ;
 ; ---- Prepare to exit

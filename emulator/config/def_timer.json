@@ -52,5 +52,9 @@
   },
   "parallel_1852": false,
   "parallel_sr_to_int": false,
-  "cassette": false
+  "cassette": false,
+  "printer": {
+    "ef": 1, "port": 3, "width": 80, "page_lines": 66,
+    "cr_feeds": true, "busy_ms": 5
+  }
 }

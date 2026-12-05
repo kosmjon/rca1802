@@ -6,13 +6,7 @@
             ORG 0x0000
 ;
             DIS
-            DB #00;         Disable interrupts
-;
-; ---- DF carry test
-;
-            ADI 0
-            LDI #FF
-            ADI 1
+            DB #00;         Disable interrupts still P=X=0
 ;
             GHI R0
             PHI R1 ; D:R1.1:R3.1:R4.1:R5.1
@@ -36,7 +30,7 @@
 ; P=X=0 still so byte after OUT instr is written
 ;
             OUT 6;
-            DB 0x2B;
+            DB 0x2B;        (1798733/8)/20
             OUT 6;
             DB 0xB2;
 ;
@@ -46,10 +40,22 @@
             INCLUDE "scrt.asm"
             INCLUDE "../include/baud_serial.asm"
 ;
-MAIN:       CALL BSINIT;            Set up the bit-banged serial port (once)
-LOOP:       CALL SERIN;             Wait for char from ascii keyboard
-            CALL SEROUT;             Write it to the display
+MAIN:       CALL BSINIT;    Set up the bit-banged serial port (once)
+LOOP:       CALL SERIN;     Wait for char from ascii keyboard
+;            CALL SEROUT;    Write it to the display
+            CALL PRINTCH
             BR LOOP
+;
+; ---- Send char in D to printer
+PRINTCH:    STR R2
+            LDI #0A ; #0A^(X):D
+            XOR
+            BZ PRINTCH__done
+MOL_S0:     BN1 MOL_S0       Wait for the printer ready
+            OUT 3;          Out byte at R2 and inc R2
+            DEC R2 ; (--R2):D
+            LDN R2 ; Restore byte and R2 position
+PRINTCH__done:      RETN;
 ;
             ALIGN 2;
 ;
@@ -97,7 +103,7 @@ IENTER:     DEC R2 ; Assure pointing to free spot
             ANI #01 ; D still has hi byte of count
             BNZ IENTER__qon
             REQ ; Else turn it off.
-            SKP ; Short 1-byte skip
+            SKP ; 1-byte skip over 1:Q
 IENTER__qon: SEQ
 ;
 ; ---- Prepare to exit
