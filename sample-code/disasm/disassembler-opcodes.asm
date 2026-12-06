@@ -22,6 +22,9 @@
 ;               FOR THIS INSTRUCTION, WRITTEN BELOW AS
 ;               DB 'MMMM' (4 CHARACTERS, SPACE-PADDED)
 ;
+        PROC OPCODE_TBL
+        PUBLIC OPCODES
+OPCODES:
         DW #0000  ; op 00, no operand
         DB 'IDL '
         DW #0104  ; op 01, register operand
@@ -188,3 +191,5 @@
         DB 'SHL '
         DW #FF01  ; op FF, one byte operand
         DB 'SMI '
+;
+        ENDP

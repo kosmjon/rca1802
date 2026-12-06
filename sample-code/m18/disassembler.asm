@@ -1,4 +1,4 @@
-        ORG #0000
+        ORG 0x0000
 ;
 ; TITLE('DISASSEMBLER VER 3.0') 12/20/81
 ;*------------------------------------------------------------
@@ -10,31 +10,32 @@ PDINIT: EQU #320E;            ADDRESS OF EXTERNAL INIT ROUTINE
         PHI R3
         PHI R4
         PHI R5
-        PHI R12 ; SCRT TO PAGE 31
+        PHI RC ; Set high part of key registers.
         LDI STACK ; STACK:R2.0
-        PLO R2
+        PLO R2 ; Set stack
         LDI SCALL ; SCALL:R4.0
-        PLO R4
+        PLO R4 ; and SCRT call and retn
         LDI SRETN ; SRETN:R5.0
         PLO R5
-        SEX R2;
+        SEX R2;                         X is the stack reg
         LDI MAIN ; MAIN:R3.0
-        PLO R3
+        PLO R3 ; Set main EP and start running there
         SEP R3
 ;
         INCLUDE "scrt.asm";
 ;       
 MAIN:   LDI DELAY ; DELAY:RC.0
-        PLO R12
+        PLO RC
 ;
-        CALL PDINIT;            SET PRINT DRIVER PARAMS
+        CALL PDINIT ; SET PRINT DRIVER PARAMS
 ;
 ;*--- CLEAR THE SCREEN
 ;
         LDI #0C
-        CALL OUTPT;             DO A FORM FEED
+        CALL OUTPT ; DO A FORM FEED
+;
         LDI #40 ; #40:RE.0
-        PLO R14 ; SET OUTER DELAY COUNT
+        PLO RE ; SET OUTER DELAY COUNT
 INNER:  SEP RC
         DB #40                  CALL INNER DELAY "40"
         DEC RE
@@ -43,47 +44,49 @@ INNER:  SEP RC
 ;
 ;*--- DISPLAY SIGN ON MESSAGE
 ;
-        CALL OMESS;
+        CALL OMESS
         DB #0D,#0A,'DISASSEMBLER VER 3.0',#0D,#0A,'COPYRIGHT 1981 BY JON KOSMOSKI',#0D,#8A   
         ; SIGN ON MESSAGE (VERSION NUMBER, COPYRIGHT), LAST BYTE HAS BIT 7 SET
 ;
 ;*--- ASK FOR STARTING ADDRESS
 ;
-START:  CALL OMESS;
+START:  CALL OMESS
         DB #0D,#0A,'STARTING ADDRESS?',#A0;   END OF MESSAGE
 ;
 ;*--- GET THE ADDRESS
 ;
-        CALL BIN        ; GET UPPER BYTE
+        CALL BIN ; GET UPPER BYTE
         PHI R7
-        CALL BIN        ; GET LOWER
+        CALL BIN ; GET LOWER
         PLO R7          ; STORE TO R7
 ;
-        CALL OMESS      ; SKIP A LINE
+        CALL OMESS ; SKIP A LINE
         DB #0D,#8A
 ;
 ;*--- MAIN PROGRAM LOOP
 ;
-MLOOP:  CALL OMESS      ; SKIP A LINE
+MLOOP:  CALL OMESS ; SKIP A LINE
         DB #0D,#8A
 ;
         GHI R7          ; GET HIGH R7
-        CALL CONHXA     ; CONVERT AND PRINT IT
+        CALL CONHXA ; CONVERT AND PRINT IT
         GLO R7
-        CALL CONHXA     ; SAME FOR LOW R7
+        CALL CONHXA ; SAME FOR LOW R7
         CALL OMESS
-        DB ' ',#A0;             PRINT 2 SPACES
+        DB #20,#A0;             PRINT 2 SPACES
 ;
         LDI HIGH(OPCODES) ; OPCODES:R9
         PHI R9
         LDI LOW(OPCODES)
         PLO R9
         LDN R7;                 GET BYTE FROM ADDR ENTERED
-        CALL CONHXA;            PRINT IT
+        CALL CONHXA ; PRINT IT
         LDI #08 ; #08:RB.0
-        PLO R11 ; SET COUNT FOR SPACES-TO-PRINT
-        LDA R7          ; GET IT AGAIN AND POINT TO NEXT
-        STR R2          ; SAVE IT
+        PLO RB ; SET COUNT FOR SPACES-TO-PRINT
+        LDA R7 ; (R7++):D:(R2)
+        STR R2
+;;        LDA R7          ; GET IT AGAIN AND POINT TO NEXT
+;;        STR R2          ; SAVE IT
 NEXT:   LDA R9          ; GET OP FROM TABLE
         SD              ; COMPARE THEM VIA SUB
         BZ FOUND
@@ -94,54 +97,55 @@ NEXT:   LDA R9          ; GET OP FROM TABLE
         INC R9 ; R9+2:R9
         INC R9 ; SKIP TO NEXT OP
         BR NEXT ; AND TRY IT
-BACK1:  DEC R9
-        DEC R9
-        DEC R9          ; BACK UP TO PREVIOUS OP
-        DEC R9
-        DEC R9
-        DEC R9
-FOUND:  LDA R9          ; GET CODE FOR TYPE OF OP
+BACK1:  GLO R9 ; R9-6:R9
+        SMI 6
+        PLO R9
+        GHI R9
+        SDBI 0
+        PHI R9
+;
+FOUND:  LDA R9 ; LDA R9          ; GET CODE FOR TYPE OF OP
         BNZ OPRND       ; IF OPERAND WHICH ONE
-        CALL XSPAC      ; ELSE SPACE OVER
-        CALL OPOUT      ; PRINT MNEMONIC
+        CALL XSPAC ; ELSE SPACE OVER
+        CALL OPOUT ; PRINT MNEMONIC
         BR MLOOP
 OPRND:  SHR
         LBZ BYTE1       ; TO SINGLE OPERAND ROUTINE
         SHR
         LBZ BYTE2        ; TO DOUBLE OPERAND
         DEC R7          ; MUST BE REGISTER OPERAND
-        CALL XSPAC      ; SPACE OVER
-        CALL OPOUT      ; PRINT OP
+        CALL XSPAC ; SPACE OVER
+        CALL OPOUT ; PRINT OP
         CALL OMESS
-        DB ' ',#D2   ; PRINT A SPACE AND "R"
+        DB #20, #D2   ; PRINT A SPACE AND "R"
         LDA R7
-        CALL CON2       ; GET INSTRUCTION, PRINT LOW HALF
+        CALL CON2 ; GET INSTRUCTION, PRINT LOW HALF
         LBR MLOOP
 BYTE2:  LDA R7          ; GET FIRST OPERAND
-        CALL CONHXA     ; CONVERT AND WRITE IT
+        CALL CONHXA ; CONVERT AND WRITE IT
         LDN R7          ; SECOND OPERAND
         CALL CONHXA
         DEC R7          ; POINT BACK TO OP
-        CALL XSPAC      ; SPACE OVER AND..
-        CALL OPOUT      ; PRINT MNEMONIC
+        CALL XSPAC ; SPACE OVER AND..
+        CALL OPOUT ; PRINT MNEMONIC
         CALL OMESS
-        DB ' ',#A3   ; PRINT A SPACE AND "#"
+        DB #20,#A3   ; PRINT A SPACE AND "#"
         LDA R7
         CALL CONHXA
 LAST:   LDA R7
-        CALL CONHXA     ; PRINT OPERAND
+        CALL CONHXA ; PRINT OPERAND
         LBR MLOOP
 BYTE1:  LDN R7
         CALL CONHXA
         CALL XSPAC
         CALL OPOUT
         CALL OMESS
-        DB ' ',#A3
+        DB #20,#A3
         LBR LAST
 ;
-; SUBROUTINES
+; ---- SUBROUTINES
 ;
-        INCLUDE ""; SCRT
+;       (scrt.m18 is already included near the top of this file)
 ;
 EXIT:   SEP R3
 DELAY:  LDA R3          ; GET PARAMETER FOR LENGTH
@@ -158,7 +162,7 @@ LOOP:   NOP
 ;        A BYTE WHOSE BIT #7 = 1
 ;
 OMESS:  LDA R6 ; (R6++):RF.0
-        PLO R15 ; GET CHAR
+        PLO RF ; GET CHAR
         CALL OUTPT
         GLO RF          ; RESTORE IT FOR END OF STRING TEST
         SHL             ; BIT 7=1?
@@ -169,32 +173,31 @@ OMESS:  LDA R6 ; (R6++):RF.0
 ; OPOUT  SUB TO WRITE THE OPCODE MNEMONIC FROM TABLE
 ;
 OPOUT:  LDI #04 ; #04:RE.0
-        PLO R14 ; RE IS CHAR COUNT
+        PLO RE ; RE IS CHAR COUNT
 OP1:    LDA R9 ; GET CHAR
         CALL OUTPT
-        DEC R14
-        GLO R14 ; PRINT IT AND DEC COUNT
+        DEC RE
+        GLO RE ; PRINT IT AND DEC COUNT
         BNZ OP1         ; IF NOT DONE DO MORE
         RETN            ; EXIT
 ;
-; XSPAC  PRINTS AS MANY SPACES AS THE VALUE OF
-;        LOW RB
+; XSPAC  PRINTS AS MANY SPACES AS THE VALUE OF LOW RB
 ;
 XSPAC:  LDI #20 ; #20:RF.1
-        PHI R15
-XLOOP:  GHI R15
+        PHI RF
+XLOOP:  GHI RF
         CALL OUTPT
-        DEC R11
-        GLO R11 ; DECREASE COUNT
+        DEC RB
+        GLO RB ; DECREASE COUNT
         BNZ XLOOP
         RETN
 ;
 ; CONHXA  SUB TO CONVERT BYTE IN D TO TWO ASCII
 ;         CHARACTERS AND PRINT THEM
 ;
-CONHXA: CALL CON1       ; CONVERT/PRINT HIGH HALF
+CONHXA: CALL CON1 ; CONVERT/PRINT HIGH HALF
         GLO RF          ; GET SAVED COPY OF BYTE
-        BR CON2         ; DO LOW HALF
+        BR CON2 ; DO LOW HALF
 CON1:   PLO RF          ; SAVE BYTE TO RF.0
         SHR
         SHR
@@ -211,13 +214,13 @@ CON2:   ANI #0F         ; MASK OFF UPPER NYBBLE
 ;
 ; BIN  SUB TO INPUT ONE HEX BYTE
 ;
-BIN:    CALL HEXIT      ; CONVERT TO HEX
+BIN:    CALL HEXIT ; CONVERT TO HEX
         SHL
         SHL
         SHL
         SHL             ; MAKE IT THE HIGH HALF
         PLO RF          ; SAVE IN RF.0
-        CALL HEXIT      ; DO SAME FOR LOW
+        CALL HEXIT ; DO SAME FOR LOW
         STR R2          ; STORE TO M(R(X))
         GLO RF          ; GET SAVED HIGH HALF
         OR              ; OR THEM TOGETHER
@@ -226,7 +229,7 @@ BIN:    CALL HEXIT      ; CONVERT TO HEX
 ;
 ; HEXIT  PERFORMS ASCII TO HEX CONVERSION
 ;
-HEXIT:  CALL INPUT      ; GET CHARACTER
+HEXIT:  CALL INPUT ; GET CHARACTER
         SMI #41         ; IS IT LT A-F?
         BPZ LETTR       ; NO THEN HANDLE AS A LETTER
         ADI #11         ; YES, ADD 11

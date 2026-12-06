@@ -1,0 +1,39 @@
+.big
+.align page
+{PDRIVER
+:0000 8f 73 9d 73 8d 52 f8 00 bd 9f fb 16 3a 21 f8 b3
+:0010 ad 0d c6 8d c8 f8 00 5d 72 ad 72 bd f0 af c0 00
+:0020 00 f8 ad ad ed f8 0d f3 1d 3a 36 3c 2b 63 3c 2e
+:0030 63 3c 31 63 30 39 1d 1d 1d 9f fb 0d 3a 55 f8 01
+:0040 f4 5d fb 3c 3a 55 f8 06 af f8 0d 5d 3c 4c 63 2d
+:0050 2f 8f 3a 4c 5d 1d 9f fa 7f 5d fb 0a c2 00 63 3c
+:0060 5f 63 38 1d 0d 32 7b f8 09 af 7b dc 28 9f 76 bf
+:0070 cf 7b 38 7a 2f 8f 3a 6b 7a dc 50 2d 0d bf f8 ad
+:0080 ad 9f 5d e2 72 ad 72 bd f0 af 9f d5 9d 73 8d 52
+:0090 f8 00 bd f8 b2 ad ed f8 00 73 73 f8 30 73 f8 31
+:00a0 73 f8 10 73 f8 0d 5d e2 72 ad f0 bd d5 0d 10 31
+:00b0 30 00 00 ff
+^0007 ad
+<000d
+v000f
+!INPUT 001f
+v0022
+<002a
+<002c
+<002f
+<0032
+<0035
+<003d
+<0045
+<004d
+<0053
+#005d
+<0060
+<0066
+<0077
+v007f
+^0091 b2
+v0094
+=OUTPT 0000
+=PDINIT 008c
+}

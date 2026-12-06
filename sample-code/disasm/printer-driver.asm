@@ -1,5 +1,3 @@
-        ORG #31A0
-;
 ; TITLE ('PRINTER/VIDEO OUTPUT DRIVER') 01/11/82.
 ;*------------------------------------------------------------------*
 ; THE ORIGINAL PRINTER DRIVER SIMPLY SENT ONE CHARACTER AFTER
@@ -10,6 +8,8 @@
 ; VIDEO DISPLAY REQUIRES A LF TO SKIP DOWN TO THE NEXT
 ; LINE. TO AVOID DOUBLE-SPACED PRINTING THE ORIGINAL AND ALL
 ; FUTURE PRINTER DRIVERS MUST IGNORE LINE FEEDS.
+;
+; NOTE: This was for a physical 1980s dot-matrix printer that I had.
 ;
 ; ADDITIONALLY, THE ORIGINAL COULD NOT DO THE FOLLOWING:
 ;
@@ -48,15 +48,23 @@
 ;
 ; PD EQUATES
 ;
-INPUT:  EQU #319C          ; ADDR OF EXTERNAL INPUT ROUTINE
-DATA:   EQU #3FF9          ; START OF GLOBAL DATA AREA
-LINES:  EQU #0006          ; NUMBER OF LINES BETWEEN PAGES
-LPP:    EQU #003C          ; NUMBER OF LINES PER PAGE (60)
-CR:     EQU #000D          ; ASCII CODE FOR CARRIAGE RETURN.
-LF:     EQU #000A          ; LINE FEED.
-CTRLV:  EQU #0016          ; AND CONTROL-V
+        EXTRN INPUT;            INPUT ROUTINE (disassembler.m18; was #319C)
+;       The driver's data area (LAST .. PFLAG) is PDDATA, at the end of
+;       this module. It used to sit at a fixed #3FF9, carved off the top of
+;       R2's page by PDINIT; now R2 can be any valid stack.
+LINES:  EQU 6;                  NUMBER OF LINES BETWEEN PAGES
+LPP:    EQU 60;                 NUMBER OF LINES PER PAGE (60)
+CR:     EQU #0D;                ASCII CODE FOR CARRIAGE RETURN.
+LF:     EQU #0A;                LINE FEED.
+CTRLV:  EQU #16;                AND CONTROL-V
+;
+; The driver uses short branches, so keep the whole PROC inside one page.
+        PROCALIGN PAGE
+        PROC PDRIVER
 ;
 ; ENTRY ('OUTPT')
+;
+        PUBLIC OUTPT
 ;
 OUTPT:  GLO RF
         STXD
@@ -64,11 +72,10 @@ OUTPT:  GLO RF
         STXD
         GLO RD
         STR R2             ; SAVE WORK REGISTERS
-; (handwritten correction, applied: margin note "GHI R2 / PHI RD" here,
-;  not reflected in the printed addresses/bytes. Sets RD.1 = R2.1 (0x3F),
-;  the high byte of DATA (#3FF9), which OUTP1's "LDI DATA / PLO RD" never
-;  sets on its own -- without this, RD.1 is whatever the caller left it.)
-        GHI R2
+; RD.1 = page of the data area. (Was "GHI R2 / PHI RD", a handwritten
+;  correction that relied on R2 being in DATA's page.) The whole PROC,
+;  data area included, is in one page, so below only RD.0 is ever set.
+        LDI HIGH(PDDATA)
         PHI RD
 ;
 ;*--- CHECK FOR CTRL-V: VIDEO OUTPUT ON/OFF SWITCH
@@ -76,11 +83,12 @@ OUTPT:  GLO RF
         GHI RF             ; GET INPUT CHARACTER
         XRI CTRLV
         BNZ OUTP1          ; IF NOT CTRL-V SKIP TO NORMAL OUTPUT
-        LDI #FF
+        LDI LOW(PFLAG)
         PLO RD             ; IT IS CTRL-V, POINT TO PFLAG
         LDN RD             ;  AND EXAMINE IT'S CURRENT VALUE
         LSNZ
-        GLO RD             ; IF 0 THEN SET TO FF
+        GLO RD             ; IF 0 THEN SET NON-0 (LOW(PFLAG), NEVER 0
+                           ;  SINCE PFLAG IS AT THE END OF THE PROC)
         LSKP               ;  ELSE IF FF SET TO 0
         LDI #00
         STR RD
@@ -90,9 +98,9 @@ OUTPT:  GLO RF
         PHI RD
         LDX
         PLO RF
-        BR INPUT           ; THEN GET ANOTHER INPUT CHARACTER
+        LBR INPUT          ; THEN GET ANOTHER INPUT CHARACTER
 ;
-OUTP1:  LDI DATA
+OUTP1:  LDI LOW(PDDATA)
         PLO RD             ; POINT RD TO DATA AREA
         SEX RD             ;  AND MAKE IT THE X-REG
 ;
@@ -160,6 +168,7 @@ NOPR:   INC RD             ;  THIS INC TO PFLAG
         BZ PDRET           ; IF ZERO NO VIDEO OUTPUT JUST EXIT
 ;
 ; *--- VIDEO DISPLAY OUTPUT ROUTINE
+;       Serial bit-banged using Q
 ;
         LDI #09            ; RF IS COUNT OF BITS TO SEND
         PLO RF
@@ -185,7 +194,7 @@ OLOOP:  SEP RC
 PDRET:  DEC RD             ; POINT BACK TO CHAR JUST SENT
         LDN RD
         PHI RF             ; PUT TO RF.1
-        LDI DATA
+        LDI LOW(PDDATA)
         PLO RD             ; POINT TO "LAST"
         GHI RF
         STR RD             ; CURRENT CHAR IS NOW "LAST" CHAR
@@ -205,27 +214,32 @@ PDRET:  DEC RD             ; POINT BACK TO CHAR JUST SENT
 ;  VARIABLES USED IN THE PRINTER DRIVING ROUTINE.
 ;  IT ALSO CREATES THE PRINTER INDENTATION INSTRUCTION
 ;  CODE AND AMOUNT CONSTANTS.  THIS ROUTINE MUST BE
-;  EXECUTED ONLY ONCE AND BEFORE THE PRINTER DRIVER
-;  CAN BE CALLED.
+;  BEFORE THE PRINTER DRIVER CAN BE CALLED. IT MAY BE
+;  CALLED AGAIN TO RESET THE LINE COUNT; PFLAG IS LEFT ALONE.
 ;
 ; ENTRY CONDITIONS:
-;     R2 MUST BE INITIALIZED TO 3FFE AS A CALL AND RETURN
-;       STACK.
+;     R2 IS A VALID SCRT CALL AND RETURN STACK (ANYWHERE).
 ;
 ; EXIT:
-;     RD WILL BE POINTING TO NEW AND PERMANENT STACK
-;       BOTTOM AT 3FF8.
+;     R2 AND RD UNCHANGED.
+;
+; (Originally PDINIT built the data area by STXD-ing it onto the top of
+;  the stack at #3FFE and left R2 below it at #3FF8. The data area is now
+;  PDDATA in this module, so the stack is no longer touched.)
 ;
 ; ENTRY ('PDINIT')
 ;
-; (handwritten correction, applied: both lines below are printed as
-;  "INC RD", each struck out in red and corrected to "INC R2". R2 enters
-;  PDINIT already decremented by 2 -- its own CALL having pushed a return
-;  address onto it, since R2 is "a call and return stack" per the entry
-;  condition above -- so these two INCs put it back to #3FFE before the
-;  STXDs below walk it down to the stated exit value of #3FF8.)
-PDINIT: INC R2             ; POINT R2 BACK TO 3FFEH
-        INC R2
+        PUBLIC PDINIT
+;        
+PDINIT: GHI RD
+        STXD
+        GLO RD
+        STR R2             ; SAVE RD
+        LDI HIGH(FREE)
+        PHI RD
+        LDI LOW(FREE)
+        PLO RD             ; RD -> "FREE", TOP OF THE DATA AREA
+        SEX RD
         LDI #00
         STXD               ; CLEAR "FREE"...
         STXD               ;       "LCNT"
@@ -236,11 +250,26 @@ PDINIT: INC R2             ; POINT R2 BACK TO 3FFEH
         LDI #10
         STXD               ; STORE PRINTER INDENT INST CODE
         LDI CR
-        STXD               ; ASSUME A CR AS "LAST" OUTPUT
+        STR RD             ; ASSUME A CR AS "LAST" OUTPUT
+        SEX R2
+        LDXA
+        PLO RD
+        LDX
+        PHI RD             ; RESTORE RD
         RETN               ; AND RETURN
 ;
-; OBJECT ENDS AT: 0E9A
+; *--- PRINTER DRIVER DATA AREA (MUST BE IN RAM)
 ;
-; --- end of scanned pages 1-4; this is the end of the routine (PDRET/
-;     PDINIT fall through to "OBJECT ENDS AT" on page 4, the last line
-;     of the listing provided so far).
+; Same layout and order as the old #3FF9..#3FFF block. OUTPT walks it with
+; INC RD and OUT 3, so the order matters. It is inside the PROC, so it shares
+; the code's page and OUTPT only ever sets RD.0.
+;
+PDDATA:                    ; = "LAST", MOST RECENTLY OUTPUT CHAR
+        DB CR
+        DB #10,#31,#30     ; PRINTER INDENT INST CODE, AMOUNT "10"
+LCNT:   DB 0               ; LINES OUTPUT ON THIS PAGE
+FREE:   DB 0               ; SCRATCH: CURRENT CHAR
+PFLAG:  DB #FF             ; NON 0 = PRINTER AND VIDEO, 0 = PRINTER ONLY
+;
+        ENDP
+;

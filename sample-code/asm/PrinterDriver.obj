@@ -1,0 +1,13 @@
+.big
+:31a0 8f 73 9d 73 8d 52 92 bd 9f fb 16 3a bf f8 ff ad
+:31b0 0d c6 8d c8 f8 00 5d 72 ad 72 bd f0 af 30 9c f8
+:31c0 f9 ad ed f8 0d f3 1d 3a d4 3c c9 63 3c cc 63 3c
+:31d0 cf 63 30 d7 1d 1d 1d 9f fb 0d 3a f3 f8 01 f4 5d
+:31e0 fb 3c 3a f3 f8 06 af f8 0d 5d 3c ea 63 2d 2f 8f
+:31f0 3a ea 5d 1d 9f fa 7f 5d fb 0a c2 32 01 3c fd 63
+:3200 38 1d 0d 32 19 f8 09 af 7b dc 28 9f 76 bf cf 7b
+:3210 38 7a 2f 8f 3a 09 7a dc 50 2d 0d bf f8 f9 ad 9f
+:3220 5d e2 72 ad 72 bd f0 af 9f d5 12 12 f8 00 73 73
+:3230 f8 30 73 f8 31 73 f8 10 73 f8 0d 73 d5
+=OUTPT 31a0
+=PDINIT 322a

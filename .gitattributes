@@ -9,7 +9,9 @@
 *.asm   text
 *.inc   text
 *.m18   text
-*.pas   text
+# Pascal sources are compiled by ucsdpsys_compile (WSL/Linux), which reports a
+# syntax error on every line that ends in CR, so keep them LF on every platform.
+*.pas   text eol=lf
 *.md    text
 *.py    text
 *.js    text
