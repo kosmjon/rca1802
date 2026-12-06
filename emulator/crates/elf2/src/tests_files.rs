@@ -42,14 +42,14 @@ fn bin_load_ignores_memory_protect() {
 #[test]
 fn bin_load_outside_memory_is_rejected_and_changes_nothing() {
     let mut m = machine();
-    // 24K RAM ends at 5FFF; 4 bytes at 5FFE would reach 6001.
-    let e = m.load_bin(0x5FFE, &[9, 9, 9, 9]).unwrap_err();
+    // 32K RAM ends at 7FFF; 4 bytes at 7FFE would reach 8001.
+    let e = m.load_bin(0x7FFE, &[9, 9, 9, 9]).unwrap_err();
     assert!(
-        matches!(e, MachineError::OutsideMemory { addr: 0x6000, .. }),
+        matches!(e, MachineError::OutsideMemory { addr: 0x8000, .. }),
         "{e}"
     );
-    assert_eq!(m.peek(0x5FFE, 2), [0, 0], "memory unchanged");
-    assert!(e.to_string().contains("0000-5FFF"));
+    assert_eq!(m.peek(0x7FFE, 2), [0, 0], "memory unchanged");
+    assert!(e.to_string().contains("0000-7FFF"));
     assert!(matches!(
         m.load_bin(0xFFFF, &[1, 2]),
         Err(MachineError::TooLarge { .. })
@@ -124,12 +124,12 @@ fn invalid_hex_leaves_memory_unchanged() {
     let text = format!(
         "{}{}",
         hexfile::format(0x0100, &[1]),
-        hexfile::format(0x7000, &[1])
+        hexfile::format(0x9000, &[1])
     )
     .replace(":00000001FF\n:", ":");
     assert!(matches!(
         m.load_hex(&text),
-        Err(MachineError::OutsideMemory { addr: 0x7000, .. })
+        Err(MachineError::OutsideMemory { addr: 0x9000, .. })
     ));
     assert_eq!(m.peek(0x0100, 1), [0]);
 }

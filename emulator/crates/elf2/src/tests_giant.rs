@@ -41,7 +41,7 @@ fn monitor_waits_for_in_after_sizing_ram() {
     let c = m.cpu();
     assert_eq!(c.p, 4, "in the key routine");
     assert!((0xF029..=0xF02A).contains(&c.r[4]), "R4 = {:04X}", c.r[4]);
-    assert_eq!(c.r[2], 0x5FFF, "stack at the top of 24K RAM");
+    assert_eq!(c.r[2], 0x7FFF, "stack at the top of 32K RAM");
 }
 
 #[test]

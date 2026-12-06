@@ -47,6 +47,7 @@ NEXT:
         LDN     RC              ; Fetch Handler Low Byte
         PLO     R6              ; R6 = Full 16-bit Handler Address
         SEP     R6              ; Jump to Handler! (Leaf returns via SEP R3)
+        LBR NEXT;
 ;
 ; ============================================================================
 ; SHARED VM STACK & OPERAND HELPER SUBROUTINES (CALLED VIA SEP R3)
@@ -88,7 +89,7 @@ POP_RD_FN:
 FETCH_BIG_FN:
         LDA     R7              ; Read first byte
         ANI     $80             ; Test bit 7
-        BZ      FB_ONE          ; If 0, 1-byte operand
+        LBZ     FB_ONE          ; If 0, 1-byte operand
         DEC     R7              ; Back up to re-read first byte
         LDA     R7              ; Read High Byte with bit 7 set
         ANI     $7F             ; Clear flag bit 7

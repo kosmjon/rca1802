@@ -1,7 +1,7 @@
 //! Machine core tests (task 5).
 
 use crate::*;
-use cdp1802::CpuState;
+use cdp1802::{Bus, CpuState};
 use proptest::prelude::*;
 
 fn machine() -> Machine {
@@ -19,7 +19,7 @@ fn start(m: &mut Machine) {
 #[test]
 fn default_config_matches_signal_map() {
     let c = Config::default();
-    assert_eq!(c.ram_size, 24 * 1024);
+    assert_eq!(c.ram_size, 32 * 1024);
     assert_eq!(c.clock_hz, 1_789_773);
     assert_eq!(c.unmapped_read, 0xFF);
     assert_eq!(c.serial.unwrap().rx_ef, 3);
@@ -102,8 +102,8 @@ fn config_validation() {
 #[test]
 fn ram_size_and_unmapped_reads() {
     let mut m = machine();
-    assert_eq!(m.poke(0x5FFF, &[0x12, 0x34]), 1, "6000 is outside 24K RAM");
-    assert_eq!(m.peek(0x5FFF, 2), [0x12, 0xFF]);
+    assert_eq!(m.poke(0x7FFF, &[0x12, 0x34]), 1, "8000 is outside 32K RAM");
+    assert_eq!(m.peek(0x7FFF, 2), [0x12, 0xFF]);
     let m = Machine::new(Config {
         unmapped_read: 0x00,
         ..Config::default()
@@ -322,7 +322,7 @@ proptest! {
     fn prop_memory_protect(prog in proptest::collection::vec(any::<u8>(), 64),
                            regs in any::<[u16; 16]>(), presses in 0usize..8, latch in any::<u8>()) {
         let mut m = machine();
-        let mut image = vec![0u8; 24 * 1024];
+        let mut image = vec![0u8; 32 * 1024];
         image[..64].copy_from_slice(&prog);
         for (k, b) in image.iter_mut().enumerate().skip(64) {
             *b = (k * 7) as u8;
@@ -348,7 +348,7 @@ proptest! {
         m.cpu_mut().r[0] = 0;
         m.cpu_mut().p = 0;
         m.run(5_000);
-        prop_assert_eq!(m.peek(0, 24 * 1024), image);
+        prop_assert_eq!(m.peek(0, 32 * 1024), image);
     }
 }
 

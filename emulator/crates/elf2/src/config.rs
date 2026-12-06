@@ -53,7 +53,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             clock_hz: DEFAULT_CLOCK_HZ,
-            ram_size: 24 * 1024,
+            ram_size: 32 * 1024,
             unmapped_read: 0xFF,
             roms: Vec::new(),
             start_at_f000: false,

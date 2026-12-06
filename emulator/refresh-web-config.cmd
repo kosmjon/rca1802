@@ -1,4 +1,6 @@
 @echo off
+if not "%DEBUG"=="" echo on
+rem
 rem Regenerate web/config/presets.json from the .json files in config/,
 rem copy all configs into the web root, and re-stamp the cache-bust version.
 rem Run this after adding or editing any file in emulator\config\ without

@@ -22,7 +22,7 @@
       "description": "RAM size in bytes, mapped from address 0000.",
       "minimum": 256,
       "maximum": 65536,
-      "default": 24576
+      "default": 32768
     },
     "unmapped_read": {
       "$ref": "#/$defs/byte",

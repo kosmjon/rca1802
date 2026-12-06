@@ -80,33 +80,65 @@ OP_NOP2:
         SEP     R3              ; No-op: immediately fetch next opcode
 ;
 ;
-; --- UJP ($BA): Unconditional Relative Jump (Signed Byte Offset) ---
+; --- UJP ($B9): Unconditional Jump ---
+; --- FJP ($A1): False Jump (pop TOS; jump if bit 0 is 0) ---
+;
+; The operand is one signed byte n, and the jump rule (UCSD II) is:
+;   n >= 0 : forward jump, IPC := (address after the operand) + n
+;   n <  0 : jump through the procedure's jump table:
+;            entry  := JTAB + n            (JTAB = proc-number byte address)
+;            IPC    := entry - word(entry) (word is little-endian)
+; JTAB comes from the MSCW at [MP+0] = [R9], stored big-endian (high, low).
+; Uses RD, RE, RF and M(R2) as scratch.
 ;
         PUBLIC OP_UJP
 OP_UJP:
-        LDA     R7              ; D = signed 8-bit displacement
-        PLO     RD              ; RD.0 = displacement
-        ANI     $80             ; Sign-extend RD.0 into RD.1
-        LBZ     UJP_POS
-        LDI     $FF
-        LBR     UJP_ADD
-UJP_POS:
-        LDI     $00
-UJP_ADD:
-        PHI     RD              ; RD = 16-bit signed displacement
-        GLO     R7              ; R7 = R7 + RD
+        LDA     R7              ; D = n; R7 = address after the operand
+        PLO     RD              ; RD.0 = n
+        ANI     $80
+        LBNZ    UJP_JTAB        ; negative: go through the jump table
+        GLO     RD              ; R7 = R7 + n (n is 0..127)
         STR     R2
-        GLO     RD
+        GLO     R7
         ADD
         PLO     R7
         GHI     R7
-        STR     R2
-        GHI     RD
-        ADC
+        ADCI    0
         PHI     R7
         SEP     R3
-;
-; --- FJP ($A1): False Jump (Pop TOS; if bit 0 == 0, take relative jump) ---
+UJP_JTAB:
+        GHI     R9              ; RE = MP
+        PHI     RE
+        GLO     R9
+        PLO     RE
+        LDA     RE              ; RF = JTAB from the MSCW (big-endian)
+        PHI     RF
+        LDN     RE
+        PLO     RF
+        GLO     RD              ; RE = JTAB + n (n sign-extended to $FFnn)
+        STR     R2
+        GLO     RF
+        ADD
+        PLO     RE
+        GHI     RF
+        ADCI    $FF
+        PHI     RE
+        LDA     RE              ; RD = word(entry), little-endian
+        PLO     RD
+        LDN     RE
+        PHI     RD
+        DEC     RE              ; RE = entry address again
+        GLO     RD              ; R7 = entry - word(entry)
+        STR     R2
+        GLO     RE
+        SM
+        PLO     R7
+        GHI     RD
+        STR     R2
+        GHI     RE
+        SMB
+        PHI     R7
+        SEP     R3
 ;
         PUBLIC OP_FJP
 OP_FJP:
@@ -114,8 +146,8 @@ OP_FJP:
         INC     R8              ; Point to TOS Low Byte
         LDN     R8              ; D = TOS.0 (boolean value)
         ANI     $01             ; Test boolean truth bit
-        LBZ     OP_UJP          ; If False (0), execute UJP jump
-        INC     R7              ; If True (1), skip displacement byte
+        LBZ     OP_UJP          ; False: take the jump (same rule as UJP)
+        INC     R7              ; True: skip the operand byte
         SEP     R3
 ;
 ; --- Integer Comparisons ---
