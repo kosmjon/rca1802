@@ -16,13 +16,16 @@
             SCALL:R4.0;     SCRT call and retn handlers.
             SRETN:R5.0;
 ;
-; Set up timer to interrupt 20 / second
-; P=X=0 still so byte after OUT instr is written
+; Set up timer to interrupt about 20 times / second.
+; P=X=0 still so byte after OUT instr is written to the port.
+; Note: My emulator provides a very simple timer that can be programmed with a rate
+; via (configurable) port 6. It is like one very simple part of the CDP1878 chip.
+; Eventually I will update to emulate the real CDP1878.
 ;
             OUT 6;
-            DB 0x2B;        (1798733/8)/20
-            OUT 6;
-            DB 0xB2;
+            DB 0x2B;        (1798733/8)/20 = 0x2BB2 set hi byte
+            OUT 6;  
+            DB 0xB2;        Low byte
 ;
             RET;            Enable interrupts
             DB #23;          and make X=2,P=3
@@ -37,6 +40,7 @@ LOOP:       CALL SERIN;     Wait for char from ascii keyboard
             /LOOP
 ;
 ; ---- Send char in D to printer
+;
 PRINTCH:    D:(R2);
             '\n'^(X):D
             D=0? /.done;
@@ -47,8 +51,8 @@ PRINTCH:    D:(R2);
 ;
             ALIGN 2;
 ;
-ICOUNTH     DB 0
-ICOUNTL     DB 0
+ICOUNTH     DB 0            Word in which to count how many
+ICOUNTL     DB 0             interrupts have been serviced.
 ;
 ; **** Interrupt handler
 ;
@@ -56,6 +60,8 @@ ICOUNTL     DB 0
 ;        P=1 X=2
 ;        Assume usable stack at R2
 ;        Old X,P in internal T register (by hardware)
+;
+; Exit:  Everything restored as if intr never happened.
 ;
 IEXIT       RET;            Restore old X,P and INC R2(X)
 ;
