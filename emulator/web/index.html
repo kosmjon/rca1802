@@ -92,9 +92,9 @@
         <button id="tab-roms" class="tab" role="tab" aria-selected="false" aria-controls="pane-roms">ROMs and machine</button>
       </div>
       <div id="pane-load" class="pane" role="tabpanel">
-        <p class="hint">Choose a file, or drop a .bin / .hex file anywhere on the page.</p>
+        <p class="hint">Choose a file, or drop a .bin / .hex / .code file anywhere on the page.</p>
         <div class="toolbar">
-          <input type="file" id="file" accept=".bin,.hex,.rom">
+          <input type="file" id="file" accept=".bin,.hex,.rom,.code">
           <label>address <input id="file-addr" value="0000" size="5" spellcheck="false"></label>
           <label class="opt"><input type="checkbox" id="file-rom"> as ROM</label>
           <button id="file-load">Load</button>

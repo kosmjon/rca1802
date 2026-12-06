@@ -52,10 +52,10 @@ ICOUNTL     DB 0
 ;
 ; **** Interrupt handler
 ;
-; Entry: hw interrupt has occurred
+; Entry: Hardware interrupt has occurred
 ;        P=1 X=2
 ;        Assume usable stack at R2
-;        Old X,P in internal T registry (by hardware)
+;        Old X,P in internal T register (by hardware)
 ;
 IEXIT       RET;            Restore old X,P and INC R2(X)
 ;
@@ -78,12 +78,12 @@ IENTER:     R2-1:R2;        Assure pointing to free spot
             ADCI 0;
             D:(R6);         High byte + 0 w/carry, store back
 ;
-; DF SET EVERY 256 INCREMENTS
-;   TOGGLE Q
+;   Q On when low bit of high count is 1.
+;
             D&#01:D;        D still has hi byte of count
             D<>0? /.qon
             0:Q;            Else turn it off.
-            > ;             1-byte skip over 1:Q
+            > ;             Skip over 1:Q
 .qon:       1:Q
 ;
 ; ---- Prepare to exit
@@ -91,9 +91,9 @@ IENTER:     R2-1:R2;        Assure pointing to free spot
             STK:R6,D;       Restore R6 and D with DF bit
             SHRC;           Restore DF bit
             STK:D;          Restore D
-            IRX;
+            IRX;            Assure pointing to pre-interrupt X,P
 ;
-            /IEXIT;         Exit leaving R1 ready for next int.
+            /IEXIT;         Exit leaving R1 ready for next intr.
 ;
             ORG 0x0400
 STACK:      ;
