@@ -1043,6 +1043,7 @@ fn external_high_low_bytes_emit_slash_and_backslash() {
     assert!(recs.contains(&Record::ExternHigh {
         name: "delay".into(),
         addr: 0x2001,
+        low: 0,
     }));
     assert!(recs.contains(&Record::ExternLow {
         name: "delay".into(),
@@ -1123,7 +1124,7 @@ fn proc_local_high_low_bytes_emit_caret_and_v() {
         "tgt SEP R5\n",
         "    ENDP\n",
     ));
-    let hi = recs.iter().position(|r| *r == Record::ModuleHigh(0x0001));
+    let hi = recs.iter().position(|r| *r == Record::ModuleHigh(0x0001, 0x04));
     let lo = recs.iter().position(|r| *r == Record::ModuleLow(0x0003));
     let (hi, lo) = (hi.expect("^ record"), lo.expect("v record"));
     assert!(hi < lo, "high byte record must precede low byte record");
@@ -1355,4 +1356,32 @@ fn long_data_runs_are_split_into_short_object_lines() {
     let total: usize = lines.iter().map(|l| l.split(' ').count() - 1).sum();
     assert_eq!(total, 40);
     assert!(text.lines().all(|l| l.len() < 1000));
+}
+
+#[test]
+fn high_byte_of_a_relocatable_value_carries_its_low_byte() {
+    // Link/02 computes a `^`/`/` high byte as high(base + (placeholder<<8 |
+    // low)), so the low byte of the full value must be in the record or a
+    // carry out of the low byte is lost (e.g. proc base 08DB + label 009A).
+    let text = object_text(concat!(
+        "    PROC main\n",
+        "    LDI HIGH tgt\n",
+        "    LDI LOW tgt\n",
+        "    DS 150\n",
+        "tgt SEP R5\n",
+        "    ENDP\n",
+    ));
+    // tgt is at proc-relative 009A.
+    assert!(text.lines().any(|l| l == "^0001 9a"), "{text}");
+    assert!(text.lines().any(|l| l == "v0003"), "{text}");
+    // An external HIGH with an offset carries the offset's low byte.
+    let text = object_text(concat!(
+        "    ORG 0x2000\n",
+        "    EXTRN ext\n",
+        "    LDI HIGH (ext+0x80)\n",
+    ));
+    assert!(text.lines().any(|l| l == "/ext 2001 80"), "{text}");
+    // A zero low byte is not written (matches Asm/02 and older objects).
+    let text = object_text(concat!("    ORG 0x2000\n", "    EXTRN ext\n", "    LDI HIGH ext\n"));
+    assert!(text.lines().any(|l| l == "/ext 2001"), "{text}");
 }

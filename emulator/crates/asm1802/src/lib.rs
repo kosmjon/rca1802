@@ -1398,6 +1398,9 @@ struct RelocSite {
     addr: u32,
     reloc: Reloc,
     width: RelocWidth,
+    /// Low byte of the full value under a `HIGH` select (see
+    /// `expr::Value::high_low`); 0 otherwise.
+    low: u8,
 }
 
 struct Pass<'a, 'o> {
@@ -2048,6 +2051,7 @@ impl<'a, 'o> Pass<'a, 'o> {
                 ByteSel::High => Record::ExternHigh {
                     name: name.clone(),
                     addr,
+                    low: site.low,
                 },
                 ByteSel::Low => Record::ExternLow {
                     name: name.clone(),
@@ -2078,7 +2082,7 @@ impl<'a, 'o> Pass<'a, 'o> {
                 }
             }
             (Reloc::Module { byte }, RelocWidth::Byte) => match byte {
-                ByteSel::High => Record::ModuleHigh(addr),
+                ByteSel::High => Record::ModuleHigh(addr, site.low),
                 ByteSel::Low => Record::ModuleLow(addr),
                 ByteSel::Whole => Record::ModuleWord(addr),
             },
@@ -2098,8 +2102,15 @@ impl<'a, 'o> Pass<'a, 'o> {
     /// Evaluate an operand, returning the value and its relocation kind. Errors
     /// are recorded (and the value taken as 0, kind `Absolute`).
     fn eval_full(&mut self, text: Option<&str>, here: u32) -> (i64, Reloc) {
+        let (v, reloc, _) = self.eval_full_low(text, here);
+        (v, reloc)
+    }
+
+    /// Like `eval_full`, also returning the `HIGH` carry byte
+    /// (`expr::Value::high_low`).
+    fn eval_full_low(&mut self, text: Option<&str>, here: u32) -> (i64, Reloc, u8) {
         let Some(text) = text else {
-            return (0, Reloc::Absolute);
+            return (0, Reloc::Absolute, 0);
         };
         let lookup = Lookup {
             cur: &self.cur,
@@ -2111,11 +2122,11 @@ impl<'a, 'o> Pass<'a, 'o> {
                 if let Some(name) = v.undefined {
                     self.errs.push(format!("undefined symbol `{name}`"));
                 }
-                (v.value, v.reloc)
+                (v.value, v.reloc, v.high_low)
             }
             Err(e) => {
                 self.errs.push(e);
-                (0, Reloc::Absolute)
+                (0, Reloc::Absolute, 0)
             }
         }
     }
@@ -2124,8 +2135,18 @@ impl<'a, 'o> Pass<'a, 'o> {
     /// are producing an object. Absolute values bake their bytes with no
     /// record, so object mode and absolute mode emit identical bytes.
     fn record_reloc(&mut self, addr: u32, reloc: Reloc, width: RelocWidth) {
+        self.record_reloc_low(addr, reloc, width, 0);
+    }
+
+    /// `record_reloc` with the `HIGH` carry byte for a byte relocation.
+    fn record_reloc_low(&mut self, addr: u32, reloc: Reloc, width: RelocWidth, low: u8) {
         if self.obj && !matches!(reloc, Reloc::Absolute) {
-            self.relocs.push(RelocSite { addr, reloc, width });
+            self.relocs.push(RelocSite {
+                addr,
+                reloc,
+                width,
+                low,
+            });
         }
     }
 
@@ -2152,7 +2173,7 @@ impl<'a, 'o> Pass<'a, 'o> {
     /// A relocatable byte must be a `HIGH`/`LOW` byte select of a symbol; the
     /// evaluator carries the selected byte in the `Reloc`.
     fn byte_reloc(&mut self, text: Option<&str>, here: u32, addr: u32) -> u8 {
-        let (v, reloc) = self.eval_full(text, here);
+        let (v, reloc, low) = self.eval_full_low(text, here);
         if !(-0x8000..=0xFFFF).contains(&v) {
             self.errs.push(format!("value {v} does not fit in 16 bits"));
         }
@@ -2162,7 +2183,7 @@ impl<'a, 'o> Pass<'a, 'o> {
                 Reloc::Module { byte } | Reloc::External { byte, .. }
                     if matches!(byte, ByteSel::High | ByteSel::Low) =>
                 {
-                    self.record_reloc(addr, reloc, RelocWidth::Byte);
+                    self.record_reloc_low(addr, reloc, RelocWidth::Byte, low);
                 }
                 // A whole-word relocatable value placed in one byte has no
                 // meaning: the user wrote e.g. `LDI label` (needs HIGH/LOW).

@@ -1,0 +1,12 @@
+[package]
+name = "ptrace"
+version = "0.1.0"
+edition = "2021"
+description = "p-code tracer for the UCSD p-code VM running on the Elf II emulator"
+publish = false
+
+[dependencies]
+elf2 = { path = "../../../../emulator/crates/elf2" }
+
+# Standalone: not part of the emulator workspace.
+[workspace]

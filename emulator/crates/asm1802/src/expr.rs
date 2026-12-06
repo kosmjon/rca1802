@@ -78,6 +78,10 @@ pub(crate) struct Value {
     pub undefined: Option<String>,
     /// How the linker must relocate this value (`Absolute` = not at all).
     pub reloc: Reloc,
+    /// For `HIGH` of a relocatable value: the low byte of the full value.
+    /// The linker adds it before taking the high byte, so a carry out of the
+    /// low byte reaches the high byte. 0 otherwise.
+    pub high_low: u8,
 }
 
 /// A sub-expression's value together with its relocation character, threaded
@@ -112,6 +116,7 @@ pub(crate) fn eval(text: &str, here: i64, syms: &dyn Symbols) -> Result<Value, S
         here,
         syms,
         undefined: None,
+        high_low: 0,
     };
     p.skip_ws();
     if p.at_end() {
@@ -126,6 +131,7 @@ pub(crate) fn eval(text: &str, here: i64, syms: &dyn Symbols) -> Result<Value, S
         value: term.value,
         undefined: p.undefined,
         reloc: term.reloc,
+        high_low: p.high_low,
     })
 }
 
@@ -144,6 +150,8 @@ struct Parser<'a> {
     here: i64,
     syms: &'a dyn Symbols,
     undefined: Option<String>,
+    /// See [`Value::high_low`].
+    high_low: u8,
 }
 
 impl Parser<'_> {
@@ -391,6 +399,9 @@ impl Parser<'_> {
             };
             // On a relocatable value, HIGH/LOW selects a byte of the symbol:
             // the linker patches one byte (`/`/`\` external, `^`/`v` module).
+            if high && !t.is_abs() {
+                self.high_low = (t.value & 0xFF) as u8;
+            }
             let reloc = self.select_byte(t.reloc, high)?;
             return Ok(Term { value, reloc });
         }

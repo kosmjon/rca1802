@@ -1,0 +1,48 @@
+.big
+{OPS_CALL
+:0000 f8 7f bc f8 14 ac 9d 5c 1c 8d 5c 1c 9e 5c 1c 8e
+:0010 5c 1c 9f 5c 1c 8f 5c 8d ff 08 ae 9d 7f 00 be 4e
+:0020 ac 4e bc 4e af 0e bf 98 bd 88 ad 1d 8c 52 8d f7
+:0030 ae 9c 52 9d 77 be 8e ff 0a ac 9e 7f 00 bc 8f ca
+:0040 00 46 9f c2 00 4d 4d 5e 1e 2f c0 00 3e 9c be 8c
+:0050 ae f8 7f bf f8 14 af 4f 5e 1e 4f 5e 1e 4f 5e 1e
+:0060 4f 5e 1e 99 5e 1e 89 5e 1e f8 7f bf f8 12 af 4f
+:0070 5e 1e 0f 5e 1e 97 5e 1e 87 5e f8 7f bd f8 18 ad
+:0080 2f 4d 5f 1f 0d 5f 9c b9 b8 8c a9 a8 28 f8 7f bf
+:0090 f8 14 af 4f bd 0f ad 1d 0d c2 00 a1 fa 80 c2 00
+:00a0 ab e8 8a 73 9a 73 e2 99 ba 89 aa 2d 2d 2d 4d ae
+:00b0 0d be 2d 8e 52 8d f7 ad 9e 52 9d 77 bd 9d b7 8d
+:00c0 a7 d3 f8 00 c0 00 c9 f8 01 bc 47 ac f8 7f be f8
+:00d0 12 ae 4e bf 0e af 8c fe ad f8 00 7e bd 1d 1d 8d
+:00e0 52 8f f7 ad 9d 52 9f 77 bd 4d ae 0d be 2d 8e 52
+:00f0 8d f7 ad 9e 52 9d 77 bd 9c ca 01 03 99 be 89 ae
+:0100 c0 00 00 9a be 8a ae c0 00 00 f8 00 c0 01 11 f8
+:0110 01 bc 47 ac 99 be 89 ae 4e bd 0e ad 8d ff 08 ae
+:0120 9d 7f 00 be 4e af 4e bf 4e 52 8f f4 af 0e 52 9f
+:0130 74 bf 8f fc 09 af 9f 7c 00 bf 89 52 8f f4 af 99
+:0140 52 9f 74 bf 9c c2 01 52 99 be 89 ae 2e 2e 4e ba
+:0150 0e aa 9f b8 8f a8 8c ae f8 00 be 8e fe ae 9e 7e
+:0160 be 8e fc 08 ae 9e 7c 00 be 89 52 8e f4 ae 99 52
+:0170 9e 74 be 8c c2 01 88 4e bf 0e af e8 8f 73 9f 73
+:0180 e2 2e 2e 2e 2c c0 01 73 99 be 89 ae 1e 1e 1e 1e
+:0190 4e bd 4e ad f8 7f bf f8 12 af 4e 5f 1f 4e 5f 4e
+:01a0 b7 0e a7 9d b9 8d a9 d3
+#0040
+#0044
+#004b
+#009a
+#009f
+#00c5
+#00fa
+#0101
+#0108
+#010d
+#0146
+#0175
+#0186
+=CALL_PROC 0000
+=OP_RNP 010a
+=OP_RBP 010f
+=OP_CLP 00c2
+=OP_CGP 00c7
+}

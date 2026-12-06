@@ -1,0 +1,20 @@
+.big
+{LOADER_P
+:0000 f8 20 bf f8 04 af 4f fe 52 f8 20 f4 bd f8 00 ad
+:0010 1f 4f 52 8d f4 ae 0f 52 9d 74 be 9e bf 8e af 8e
+:0020 ff 04 ad 9e 7f 00 bd 4d ac 0d bc 2d 8c 52 8d f7
+:0030 ad 9c 52 9d 77 bd f8 7f bc f8 12 ac f8 00 5c 1c
+:0040 5c f8 7f bc f8 1a ac f8 00 5c 1c 1c 5c f8 7f bc
+:0050 f8 10 ac f8 d6 5c e8 f8 08 73 f8 00 73 e2 e8 f8
+:0060 07 73 f8 00 73 e2 e8 f8 06 73 f8 00 73 e2 e8 f8
+:0070 05 73 f8 00 73 e2 e8 f8 04 73 f8 00 73 e2 e8 f8
+:0080 03 73 f8 00 73 e2 e8 f8 02 73 f8 00 73 e2 e8 f8
+:0090 01 73 f8 00 73 e2 e8 f8 10 73 f8 7f 73 e2 e8 f8
+:00a0 00 73 f8 00 73 e2 e8 f8 00 73 f8 00 73 e2 e8 f8
+:00b0 00 73 f8 00 73 e2 e8 f8 00 73 f8 00 73 e2 98 b9
+:00c0 ba 88 a9 aa 19 1a e8 f8 11 73 f8 00 73 e2 e8 f8
+:00d0 22 73 f8 00 73 e2 99 be 89 ae f8 7f b7 f8 10 a7
+:00e0 c0 00 00
+!CALL_PROC 00e1
+=LOADER 0000
+}

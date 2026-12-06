@@ -50,58 +50,23 @@ NEXT:
         LBR NEXT;
 ;
 ; ============================================================================
-; SHARED VM STACK & OPERAND HELPER SUBROUTINES (CALLED VIA SEP R3)
+; JMP_RD: indirect jump for handlers (borrows R3)
 ; ============================================================================
-;        .ORG    $1400
-
-; ----------------------------------------------------------------------------
-; PUSH_RD: Push 16-bit RD onto VM Evaluation Stack (R8) in Big-Endian order
-;          Call from R6 leaf handler via: SEP R3 (after loading R3=PUSH_RD)
-;          Or inline macro / direct jump.
-; ----------------------------------------------------------------------------
-        PUBLIC PUSH_RD_FN
-PUSH_RD_FN:     
-        SEX     R8              ; Select VM Evaluation Stack
-        GLO     RD              ; Push Low Byte first (higher address)
-        STXD
-        GHI     RD              ; Push High Byte second (lower address = TOS)
-        STXD
-        SEX     R2              ; Restore Hardware Stack
-        SEP     R6              ; Return to R6 Handler
-
-; ----------------------------------------------------------------------------
-; POP_RD: Pop 16-bit Top-Of-Stack from R8 into RD
-; ----------------------------------------------------------------------------
-        PUBLIC POP_RD_FN
-POP_RD_FN: 
-        INC     R8              ; Advance R8 to TOS High Byte
-        LDA     R8              ; Load High Byte, advance to Low Byte
-        PHI     RD
-        LDN     R8              ; Load Low Byte (R8 now points to new free slot)
-        PLO     RD
-        SEP     R6              ; Return to R6 Handler
-
-; ----------------------------------------------------------------------------
-; FETCH_BIG: Decode 1-byte (0..127) or 2-byte big-endian (0..32767) inline
-;            operand from R7 (IPC) into RD.
-; ----------------------------------------------------------------------------
-        PUBLIC FETCH_BIG_FN
-FETCH_BIG_FN:
-        LDA     R7              ; Read first byte
-        ANI     $80             ; Test bit 7
-        LBZ     FB_ONE          ; If 0, 1-byte operand
-        DEC     R7              ; Back up to re-read first byte
-        LDA     R7              ; Read High Byte with bit 7 set
-        ANI     $7F             ; Clear flag bit 7
-        PHI     RD
-        LDA     R7              ; Read Low Byte
-        PLO     RD
+; A handler (P = R6) with a target address in RD does:
+;         LOADR   R3, JMP_RD
+;         SEP     R3
+; JMP_RD runs with P = R3, points R6 at the target and switches to it. The
+; target is ordinary handler code: it ends with SEP R3, which lands on the
+; LBR NEXT below. Any code reached by borrowing R3 must leave R3 on a path
+; back to NEXT in the same way.
+; ============================================================================
+        PUBLIC JMP_RD
+JMP_RD:
+        GHI     RD
+        PHI     R6
+        GLO     RD
+        PLO     R6
         SEP     R6
-FB_ONE: DEC     R7              ; Re-read 7-bit unsigned value
-        LDA     R7
-        PLO     RD
-        LDI     0
-        PHI     RD
-        SEP     R6
+        LBR     NEXT
 ;
         ENDP

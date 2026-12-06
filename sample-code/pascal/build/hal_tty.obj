@@ -1,0 +1,44 @@
+.big
+.align page
+{HAL_TTY
+:0000 d3 e4 71 24 bf 96 73 86 73 93 b6 83 a6 46 b3 46
+:0010 a3 9f e4 70 24 30 00 d3 e5 71 25 bf 96 b3 86 a3
+:0020 60 72 a6 f0 b6 9f e5 70 25 30 17 f8 3c be d5 fc
+:0030 00 9e 3a 37 3e 44 c8 3e 44 ff 00 9e fa fe ae ce
+:0040 2e 8e 3a 3e d5 9e 32 44 3e 48 f6 d4 00 3e 3e 45
+:0050 f8 7f af 9e f6 36 5b 3b 5c 7b 38 7a d4 00 3b 8f
+:0060 f6 af 36 66 f9 80 33 52 7a d4 00 3b 8f d5 ac bc
+:0070 9e 3a 75 8c d5 f8 0a af d4 00 3b fc 00 d4 00 3b
+:0080 c7 7a 38 7b 9c ff 00 76 bc 2f 8f ca 00 7d 8c d5
+:0090 ac 9e 73 8e 73 9f 73 8f 73 f8 3c be 8c d4 00 6e
+:00a0 60 72 af 72 bf 72 ae f0 be 8c d6 c0 00 00 9e 73
+:00b0 8e 73 9f 73 8f 73 f8 3c be d4 00 45 ac c0 00 a0
+<0016
+<002a
+<0033
+<0035
+<0038
+<0043
+<0047
+<0049
++004c
+<004f
+<0056
+<0058
++005d
+<0063
+<0067
++006a
+<0072
++0079
++007e
+#008c
++009e
+!NEXT 00ac
++00ba
+#00be
+=SCALL 0001
+=SRETN 0018
+=TTY_PUTC 0090
+=TTY_GETC 00ae
+}

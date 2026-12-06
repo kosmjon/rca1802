@@ -88,8 +88,11 @@ pub(crate) enum Record {
     ExternRef { name: String, addr: u16 },
     /// `!name addr`: external long-branch operand (never relaxed).
     ExternLongBranch { name: String, addr: u16 },
-    /// `/name addr`: external high byte into the 1 byte at `addr`.
-    ExternHigh { name: String, addr: u16 },
+    /// `/name addr [low]`: external high byte into the 1 byte at `addr`.
+    /// `low` is the low byte of the full value (symbol + offset); the linker
+    /// adds it first so a carry reaches the high byte. Written only when
+    /// non-zero, as Asm/02 does.
+    ExternHigh { name: String, addr: u16, low: u8 },
     /// `\name addr`: external low byte into the 1 byte at `addr`.
     ExternLow { name: String, addr: u16 },
     /// `{name`: begin a relocatable procedure (also defines `name` public).
@@ -98,8 +101,11 @@ pub(crate) enum Record {
     ProcEnd,
     /// `+addr`: PROC-local full address; add module load address to 2 bytes.
     ModuleWord(u16),
-    /// `^addr`: PROC-local high byte; add load-address high byte to 1 byte.
-    ModuleHigh(u16),
+    /// `^addr [low]`: PROC-local high byte; add the load address to the
+    /// 16-bit value (placeholder high byte, `low`) and keep its high byte.
+    /// `low` is the low byte of the proc-relative value, needed for the
+    /// carry; written only when non-zero, as Asm/02 does.
+    ModuleHigh(u16, u8),
     /// `vaddr`: PROC-local low byte; add load-address low byte to 1 byte.
     ModuleLow(u16),
     /// `<addr`: PROC-local short branch; the low byte in the data is the
@@ -153,8 +159,11 @@ fn write_record(out: &mut String, r: &Record) {
         Record::ExternLongBranch { name, addr } => {
             let _ = write!(out, "!{name} {addr:04x}");
         }
-        Record::ExternHigh { name, addr } => {
+        Record::ExternHigh { name, addr, low } => {
             let _ = write!(out, "/{name} {addr:04x}");
+            if *low != 0 {
+                let _ = write!(out, " {low:02x}");
+            }
         }
         Record::ExternLow { name, addr } => {
             let _ = write!(out, "\\{name} {addr:04x}");
@@ -166,8 +175,11 @@ fn write_record(out: &mut String, r: &Record) {
         Record::ModuleWord(a) => {
             let _ = write!(out, "+{a:04x}");
         }
-        Record::ModuleHigh(a) => {
+        Record::ModuleHigh(a, low) => {
             let _ = write!(out, "^{a:04x}");
+            if *low != 0 {
+                let _ = write!(out, " {low:02x}");
+            }
         }
         Record::ModuleLow(a) => {
             let _ = write!(out, "v{a:04x}");
@@ -227,8 +239,18 @@ fn parse_record(line: &str) -> Result<Record, String> {
             Ok(Record::ExternLongBranch { name, addr })
         }
         b'/' => {
-            let (name, addr) = split_name_value(rest)?;
-            Ok(Record::ExternHigh { name, addr })
+            let mut parts = rest.split_whitespace();
+            let name = parts.next().ok_or("expected `name addr [low]`")?;
+            let addr = parse_addr(parts.next().ok_or("expected `name addr [low]`")?)?;
+            let low = parse_low(parts.next())?;
+            if parts.next().is_some() {
+                return Err("too many fields in `/` record".into());
+            }
+            Ok(Record::ExternHigh {
+                name: name.to_string(),
+                addr,
+                low,
+            })
         }
         b'\\' => {
             let (name, addr) = split_name_value(rest)?;
@@ -247,7 +269,15 @@ fn parse_record(line: &str) -> Result<Record, String> {
             Ok(Record::ProcEnd)
         }
         b'+' => Ok(Record::ModuleWord(parse_addr(rest)?)),
-        b'^' => Ok(Record::ModuleHigh(parse_addr(rest)?)),
+        b'^' => {
+            let mut parts = rest.split_whitespace();
+            let addr = parse_addr(parts.next().ok_or("`^` needs an address")?)?;
+            let low = parse_low(parts.next())?;
+            if parts.next().is_some() {
+                return Err("too many fields in `^` record".into());
+            }
+            Ok(Record::ModuleHigh(addr, low))
+        }
         b'v' => Ok(Record::ModuleLow(parse_addr(rest)?)),
         b'<' => Ok(Record::ShortBranch(parse_addr(rest)?)),
         b'#' => Ok(Record::LocalLongBranch(parse_addr(rest)?)),
@@ -306,6 +336,13 @@ fn split_name_value(rest: &str) -> Result<(String, u16), String> {
     Ok((name.to_string(), parse_addr(value.trim())?))
 }
 
+/// The optional low-byte field of a `^` or `/` record (absent = 0).
+fn parse_low(s: Option<&str>) -> Result<u8, String> {
+    match s {
+        None => Ok(0),
+        Some(s) => u8::from_str_radix(s, 16).map_err(|_| format!("bad low byte `{s}`")),
+    }
+}
 fn parse_addr(s: &str) -> Result<u16, String> {
     let s = s.trim();
     u16::from_str_radix(s, 16).map_err(|_| format!("bad address `{s}`"))
@@ -332,6 +369,12 @@ mod tests {
             Record::ExternHigh {
                 name: "delay".into(),
                 addr: 0x2001,
+                low: 0,
+            },
+            Record::ExternHigh {
+                name: "delay".into(),
+                addr: 0x2003,
+                low: 0x40,
             },
             Record::ExternLow {
                 name: "delay".into(),
@@ -347,7 +390,8 @@ mod tests {
             },
             Record::ProcBegin("delay".into()),
             Record::ModuleWord(0x0009),
-            Record::ModuleHigh(0x0003),
+            Record::ModuleHigh(0x0003, 0),
+            Record::ModuleHigh(0x0004, 0x9a),
             Record::ModuleLow(0x0005),
             Record::ShortBranch(0x0007),
             Record::LocalLongBranch(0x000d),
@@ -376,6 +420,12 @@ mod tests {
             Record::ExternHigh {
                 name: "delay".into(),
                 addr: 0x2001,
+                low: 0,
+            },
+            Record::ExternHigh {
+                name: "delay".into(),
+                addr: 0x2003,
+                low: 0x40,
             },
             Record::ExternLow {
                 name: "delay".into(),
@@ -405,6 +455,7 @@ mod tests {
 .big
 ?delay 2002
 /delay 2001
+/delay 2003 40
 \\delay 2004
 :2000 7b d4 00 00 7a f8 7f bc d4 00 03
 =delay 2100

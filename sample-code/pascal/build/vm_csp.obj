@@ -1,0 +1,232 @@
+.big
+{VM_CSP
+:0000 47 ad ff 29 c3 00 10 f8 00 be f8 43 ae c0 00 2e
+:0010 27 c0 00 00 47 ca 00 28 47 ad ff 20 c3 00 29 f8
+:0020 00 be f8 9a ae c0 00 2e 17 27 27 c0 00 00 8d fe
+:0030 52 8e f4 ae 9e 7c 00 be 4e bd 0e ad f8 00 b3 f8
+:0040 00 a3 d3 00 99 00 95 00 95 00 95 00 95 00 95 00
+:0050 95 00 95 00 95 00 95 00 95 00 95 00 95 00 95 00
+:0060 95 00 95 00 95 00 95 00 95 00 95 00 95 00 95 00
+:0070 95 00 95 00 95 00 95 00 95 00 95 00 95 00 95 00
+:0080 95 00 95 00 95 00 95 00 95 00 95 00 95 00 95 00
+:0090 95 00 95 00 95 27 c0 00 00 d3 00 da 00 da 00 da
+:00a0 00 da 00 da 00 da 00 da 00 da 00 da 00 da 01 d5
+:00b0 02 32 00 da 01 1b 00 da 00 da 02 97 01 a6 00 da
+:00c0 00 df 00 da 03 00 03 66 00 da 00 da 00 da 00 da
+:00d0 00 da 00 da 00 da 00 da 00 da 27 27 c0 00 00 18
+:00e0 48 be 08 ae 18 48 bd 08 ad 18 18 4d af 9e ca 01
+:00f0 0a 8f 52 8e f7 cb 01 0a c2 01 0a ae f8 00 b3 f8
+:0100 00 a3 f8 20 d3 2e 8e ca 00 fc 8f c2 01 1a f8 00
+:0110 b3 f8 00 a3 4d d3 2f c0 01 0a d3 18 48 be 08 ae
+:0120 9e c2 01 27 f8 00 ae 8e be 18 48 bd 08 ad 18 18
+:0130 f8 00 af bf 9d fa 80 c2 01 45 f8 01 bf 8d fd 00
+:0140 ad 9d 7d 00 bd f8 00 ac f8 10 ae 8d fe ad 9d 7e
+:0150 bd 8c 7e ac 8c ff 0a cb 01 5c ac 1d 2e 8e ca 01
+:0160 4b 8c fc 30 73 1f 8d ca 01 45 9d ca 01 45 9f 52
+:0170 8f f4 52 9e f7 cb 01 8a c2 01 8a ae f8 00 b3 f8
+:0180 00 a3 f8 20 d3 2e 8e ca 01 7c 9f c2 01 97 f8 00
+:0190 b3 f8 00 a3 f8 2d d3 f8 00 b3 f8 00 a3 60 f0 d3
+:01a0 2f 8f ca 01 97 d3 18 48 be 08 ae 18 48 bd 08 ad
+:01b0 18 18 9e ca 01 cc 8e c2 01 cc 2e 8e c2 01 cc f8
+:01c0 00 b3 f8 00 a3 f8 20 d3 2e c0 01 bb f8 00 b3 f8
+:01d0 00 a3 8d d3 d3 18 18 18 18 18 18 f8 7f be f8 1a
+:01e0 ae 0e ca 02 21 f8 00 b3 f8 00 a3 d3 fa 7f fb 0a
+:01f0 ca 02 0a 1e 1e 0e 2e 2e c2 02 05 1e 1e f8 00 5e
+:0200 2e 2e c0 01 e5 f8 0d c0 02 0c fb 0a 1e 5e fb 0d
+:0210 c2 02 18 f8 00 c0 02 1a f8 01 1e 5e 2e 2e f8 01
+:0220 5e 1e 0e af fb 03 c2 02 8e 8f fb 04 c2 02 8e c0
+:0230 02 85 18 18 18 18 18 18 f8 7f be f8 1a ae 0e ca
+:0240 02 7e f8 00 b3 f8 00 a3 d3 fa 7f fb 0a ca 02 67
+:0250 1e 1e 0e 2e 2e c2 02 62 1e 1e f8 00 5e 2e 2e c0
+:0260 02 42 f8 0d c0 02 69 fb 0a 1e 5e fb 0d c2 02 75
+:0270 f8 00 c0 02 77 f8 01 1e 5e 2e 2e f8 01 5e 1e 0e
+:0280 fb 0d c2 02 8e e8 f8 00 73 f8 00 73 e2 d3 e8 f8
+:0290 01 73 f8 00 73 e2 d3 18 48 bd 08 ad 18 18 f8 7f
+:02a0 be f8 1a ae 0e ca 02 e4 f8 00 b3 f8 00 a3 d3 fa
+:02b0 7f fb 0a ca 02 cd 1e 1e 0e 2e 2e c2 02 c8 1e 1e
+:02c0 f8 00 5e 2e 2e c0 02 a8 f8 0d c0 02 cf fb 0a 1e
+:02d0 5e fb 0d c2 02 db f8 00 c0 02 dd f8 01 1e 5e 2e
+:02e0 2e f8 01 5e 1e 0e af f8 7f be f8 1a ae f8 00 5e
+:02f0 8f fb 0d ca 02 f9 f8 20 af f8 00 5d 1d 8f 5d d3
+:0300 18 18 f8 7f be f8 1a ae 0e ca 03 48 f8 00 b3 f8
+:0310 00 a3 d3 fa 7f fb 0a ca 03 31 1e 1e 0e 2e 2e c2
+:0320 03 2c 1e 1e f8 00 5e 2e 2e c0 03 0c f8 0d c0 03
+:0330 33 fb 0a 1e 5e fb 0d c2 03 3f f8 00 c0 03 41 f8
+:0340 01 1e 5e 2e 2e f8 01 5e 1e 0e af fb 03 c2 03 65
+:0350 8f fb 04 c2 03 65 f8 7f be f8 1a ae f8 00 5e 8f
+:0360 fb 0d ca 03 02 d3 18 18 f8 00 b3 f8 00 a3 f8 0d
+:0370 d3 f8 00 b3 f8 00 a3 f8 0a d3 d3
+#0005
+^0008 43
+v000b
+#000e
+!OP_UNIMP 0012
+#0016
+#001d
+^0020 9a
+v0023
+#0026
+!OP_UNIMP 002c
+/JMP_RD 003d
+\JMP_RD 0040
++0043
++0045
++0047
++0049
++004b
++004d
++004f
++0051
++0053
++0055
++0057
++0059
++005b
++005d
++005f
++0061
++0063
++0065
++0067
++0069
++006b
++006d
++006f
++0071
++0073
++0075
++0077
++0079
++007b
++007d
++007f
++0081
++0083
++0085
++0087
++0089
++008b
++008d
++008f
++0091
++0093
+!OP_UNIMP 0097
++009a
++009c
++009e
++00a0
++00a2
++00a4
++00a6
++00a8
++00aa
++00ac
++00ae
++00b0
++00b2
++00b4
++00b6
++00b8
++00ba
++00bc
++00be
++00c0
++00c2
++00c4
++00c6
++00c8
++00ca
++00cc
++00ce
++00d0
++00d2
++00d4
++00d6
++00d8
+!OP_UNIMP 00dd
+#00ef
+#00f6
+#00f9
+/TTY_PUTC 00fd
+\TTY_PUTC 0100
+#0108
+#010c
+/TTY_PUTC 010f
+\TTY_PUTC 0112
+#0118
+#0122
+#0138
+#0158
+#015f
+#0168
+#016c
+#0176
+#0179
+/TTY_PUTC 017d
+\TTY_PUTC 0180
+#0188
+#018c
+/TTY_PUTC 018f
+\TTY_PUTC 0192
+/TTY_PUTC 0198
+\TTY_PUTC 019b
+#01a3
+#01b4
+#01b8
+#01bd
+/TTY_PUTC 01c0
+\TTY_PUTC 01c3
+#01ca
+/TTY_PUTC 01cd
+\TTY_PUTC 01d0
+#01e3
+/TTY_GETC 01e6
+\TTY_GETC 01e9
+#01f1
+#01f9
+#0203
+#0208
+#0211
+#0216
+#0227
+#022d
+#0230
+#0240
+/TTY_GETC 0243
+\TTY_GETC 0246
+#024e
+#0256
+#0260
+#0265
+#026e
+#0273
+#0283
+#02a6
+/TTY_GETC 02a9
+\TTY_GETC 02ac
+#02b4
+#02bc
+#02c6
+#02cb
+#02d4
+#02d9
+#02f4
+#030a
+/TTY_GETC 030d
+\TTY_GETC 0310
+#0318
+#0320
+#032a
+#032f
+#0338
+#033d
+#034e
+#0354
+#0363
+/TTY_PUTC 0369
+\TTY_PUTC 036c
+/TTY_PUTC 0372
+\TTY_PUTC 0375
+=OP_CSP 0000
+=OP_CXP 0014
+}

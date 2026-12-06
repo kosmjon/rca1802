@@ -1,13 +1,11 @@
 .big
 {VM_CORE
-:0000 47 ac f8 00 bc 0c b6 f8 00 bc 0c a6 d6 e8 8d 73
-:0010 9d 73 e2 d6 18 48 bd 08 ad d6 47 fa 80 32 27 27
-:0020 47 fa 7f bd 47 ad d6 27 47 ad f8 00 bd d6
+:0000 47 ac f8 00 bc 0c b6 f8 00 bc 0c a6 d6 c0 00 00
+:0010 9d b6 8d a6 d6 c0 00 00
 /TBL_HI 0003
 /TBL_LO 0008
-<001e
+#000e
+#0016
 =NEXT 0000
-=PUSH_RD_FN 000d
-=POP_RD_FN 0014
-=FETCH_BIG_FN 001a
+=JMP_RD 0010
 }

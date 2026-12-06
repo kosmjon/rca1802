@@ -154,6 +154,17 @@ High Memory
 Low Memory
 ```
 
+> **Correction (implemented VM, `sample-code/pascal/ops_call.asm`).** The
+> diagram above is not how parameters end up. Following the reference
+> p-machine (`call()` in ucsd-psystem-vm), variables 1..P are the
+> **parameters** and the locals come after them: variable word *n* is at
+> `MP + 10 + 2*(n-1)`. The caller pushes the parameters; the call moves that
+> block down by `DATASIZE` bytes so the locals fit above it, then builds the
+> MSCW below. A base procedure (lexical level <= 0) also saves the caller's
+> GP (`RA`) at `MP - 2` and sets `RA = MP`. Function results are variables
+> 1..n, which `RNP n` / `RBP n` push back for the caller. The steps below are
+> the original sketch and are superseded by `CALL_PROC` and `RET_COMMON`.
+
 ### `CLP p` (Call Local Procedure) & `RNP n` (Return Non-Base Procedure)
 
 1. **`CLP p` Steps:** Fetch procedure number `p` (`LDA R7`), look up `DATASIZE` and `ENTER_IC` in the segment's Procedure Dictionary, subtract `DATASIZE` from `SP` (`R8`) to allocate locals, push the 5 MSCW words (`MSIPC`, `MSSEG`, `MSDYN`, `MSSTAT`, `MSJTAB`) via `STXD` with `SEX R8`, set `R9 = R8 + 1`, and load `ENTER_IC` into `R7`.
@@ -375,15 +386,19 @@ High Address (End of Segment)
   | ...                   |
 ```
 
-Each procedure's **Jump Table (`JTAB`)** sits immediately after its P-code body and contains:
+Each procedure's **Jump Table (`JTAB`)** sits immediately after its P-code body and contains
+(corrected: the four attribute words were listed in reverse order; this order is
+confirmed by `simple.code`, the ucsd-psystem-xc disassembler and the reference
+p-machine):
 
 | Offset from `JTAB` | Field Name | Description |
 | :--- | :--- | :--- |
-| **`JTAB - 8`** | `ENTER_IC` | 2-byte self-relative backward offset to the first P-code instruction of the procedure. |
-| **`JTAB - 6`** | `EXIT_IC` | 2-byte self-relative backward offset to the procedure's exit cleanup code. |
-| **`JTAB - 4`** | `PARAMSIZE` | 2-byte size (in bytes) of parameters passed on the stack. |
-| **`JTAB - 2`** | `DATASIZE` | 2-byte size (in bytes) of local variables to allocate below parameters. |
-| **`JTAB + 0`** | `PROC_NUM / LEX_LEV` | Low byte = procedure number; High byte = lexical nesting level (`0` = outer). |
+| **`JTAB + 0`** | `PROC_NUM / LEX_LEV` | First byte = procedure number; second byte = lexical level (`0` = outer, signed). |
+| **`JTAB - 2`** | `ENTER_IC` | 2-byte self-relative backward offset to the first P-code instruction of the procedure. |
+| **`JTAB - 4`** | `EXIT_IC` | 2-byte self-relative backward offset to the procedure's exit cleanup code. |
+| **`JTAB - 6`** | `PARAMSIZE` | 2-byte size (in bytes) of parameters passed on the stack. |
+| **`JTAB - 8`** | `DATASIZE` | 2-byte size (in bytes) of local variables. |
+| **`JTAB - 10`** and below | jump table | Self-relative entries used by `UJP`/`FJP` with a negative operand `n`: target = `(JTAB+n) - word(JTAB+n)`. |
 
 * **Address Resolution Formula:** All UCSD internal segment pointers (`ENTER_IC`, `EXIT_IC`, `JTAB` offsets) are **self-relative backward byte distances**: `Target_Address = Pointer_Field_Address - Unsigned_16Bit_Value_At_Field`.
 
@@ -456,8 +471,19 @@ The `CSP` opcode (`$9E`) reads an inline procedure ID byte and dispatches system
 | **`3`** | `MOVERIGHT` | `Len`, `DstOff`, `DstBase`, `SrcOff`, `SrcBase` | Copies `Len` bytes backward (handles overlapping buffers). |
 | **`5`** | `UNITREAD` | `Ctrl`, `Block`, `Len`, `BufOff`, `BufBase`, `Unit` | Reads `Len` bytes from logical unit (`1`=Console, `4/5`=Disk). |
 | **`6`** | `UNITWRITE` | `Ctrl`, `Block`, `Len`, `BufOff`, `BufBase`, `Unit` | Writes `Len` bytes to logical unit (`1/2`=Console, `4/5`=Disk). |
-| **`21`** | `MARK` | `VarAddr` | Stores current Heap Pointer `NP` (`RB`) into `VarAddr`. |
-| **`22`** | `RELEASE` | `VarAddr` | Restores Heap Pointer `NP` (`RB`) from `VarAddr`. |
+| **`32`** | `MARK` | `VarAddr` | Stores current Heap Pointer `NP` (`RB`) into `VarAddr`. |
+| **`33`** | `RELEASE` | `VarAddr` | Restores Heap Pointer `NP` (`RB`) from `VarAddr`. |
+
+> **Correction.** `MARK` and `RELEASE` are 32 and 33; 21 and 22 are
+> `LOADSEGMENT` and `UNLOADSEGMENT`. Full numbering (from ucsd-psystem-xc):
+> 0 IOCHECK, 1 NEW, 2 MOVELEFT, 3 MOVERIGHT, 4 EXIT, 5 UNITREAD, 6 UNITWRITE,
+> 7 IDSEARCH, 8 TREESEARCH, 9 TIME, 10 FILLCHAR, 11 SCAN, 12 UNITSTATUS,
+> 21 LOADSEGMENT, 22 UNLOADSEGMENT, 23 TRUNC, 24 ROUND, 25-31 float math
+> (SIN COS LOG ATAN LN EXP SQRT), 32 MARK, 33 RELEASE, 34 IORESULT,
+> 35 UNITBUSY, 36 PWROFTEN, 37 UNITWAIT, 38 UNITCLEAR, 39 HALT, 40 MEMAVAIL.
+> Note also that compiled programs do their text I/O through `CXP 0, n` calls
+> into the operating system (e.g. 19 `fwritestring`, 13 `fwriteint`,
+> 22 `fwriteln`), not directly through `CSP`.
 
 ### `CSP_UNITWRITE` Console Output Routine (1802 Assembly)
 
@@ -516,6 +542,14 @@ UW_DN:  LBR  NEXT           ; Resume P-code dispatch
 ---
 
 ## 11. Core UCSD II.0 Opcode Reference & Handler Patterns
+
+> **Correction.** Several opcode numbers in this table from `$AF` up are not
+> the standard II.0/II.1 numbers (there is no `CALL` at `$AF`; `UJP` is
+> `$B9`, `LEQI` `$C8`, `CXP` `$CD`, `NOP` `$D7`, `SLDL 1-16` `$D8-$E7`,
+> `SLDO 1-16` `$E8-$F7`, `SIND 0-7` `$F8-$FF`). The authoritative list is the
+> one in `sample-code/pascal/tools/gen_tables.ps1` (from ucsd-psystem-xc
+> `ii_1.cc`), which generates `vm_tables.asm`. The handler patterns below are
+> still useful as sketches.
 
 | Hex | Mnemonic | Operands | Stack Effect | 1802 Handler Pattern |
 | :--- | :--- | :--- | :--- | :--- |
