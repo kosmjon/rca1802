@@ -46,12 +46,12 @@
 ;        "PFLAG" IS UNCHANGED UNLESS THE INPUT
 ;            CHARACTER WAS A CTRL-V.
 ;
-; PD EQUATES
-;
         EXTRN INPUT;            INPUT ROUTINE (disassembler.m18; was #319C)
+;        
 ;       The driver's data area (LAST .. PFLAG) is PDDATA, at the end of
 ;       this module. It used to sit at a fixed #3FF9, carved off the top of
 ;       R2's page by PDINIT; now R2 can be any valid stack.
+;
 LINES:  EQU 6;                  NUMBER OF LINES BETWEEN PAGES
 LPP:    EQU 60;                 NUMBER OF LINES PER PAGE (60)
 CR:     EQU #0D;                ASCII CODE FOR CARRIAGE RETURN.
@@ -61,8 +61,6 @@ CTRLV:  EQU #16;                AND CONTROL-V
 ; The driver uses short branches, so keep the whole PROC inside one page.
         PROCALIGN PAGE
         PROC PDRIVER
-;
-; ENTRY ('OUTPT')
 ;
         PUBLIC OUTPT
 ;

@@ -73,6 +73,17 @@ workflow stamps the commit SHA. Nothing needs the version by hand.
     VID-1 remains the keyboard and screen. The default EF lines (2 and 1) overlap the
     cassette and Pixie lines; if you fit those too, move the keyboard/printer to free
     EF lines (3, 4) in the JSON.
+
+    To emulate a particular printer's commands, add a `codes` list to `printer`.
+    Each entry is a control code, an action, and how its argument bytes are read:
+    ```json
+    "codes": [ { "code": 16, "action": "SetColumn", "args": "Decimal2" } ]
+    ```
+    With this entry, `10 31 30` (hex) moves the print head to column 10: the two
+    argument bytes are ASCII digits and are not printed. `SetColumn` (move the head
+    to a column, clamped to the line width) is the only action so far, and
+    `Decimal2` (two ASCII digits) the only argument format. Without `codes`, the
+    printer handles only CR, LF, FF, BS and HT.
 - **URL parameters**: `?load=FILE[@ADDR]` loads `programs/FILE` (the project test
   programs) after start-up, `&run=1` then sets RUN, `?fresh=1` ignores the saved state.
   Example: `?load=pixie64x128.hex&run=1`.

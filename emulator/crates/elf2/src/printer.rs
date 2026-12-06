@@ -12,6 +12,12 @@
 //! | BS (0x08) | backspace one column (stops at column 0) |
 //! | HT (0x09) | tab to the next multiple of 8 columns |
 //!
+//! **Printer-specific commands.** The configuration's `codes` list adds
+//! commands that take argument bytes, to emulate a particular printer (e.g.
+//! `0x10 '1' '0'` = move the head to column 10). After a listed code, the next
+//! [`PrinterArgs::byte_count`] bytes are its arguments (never printed), then
+//! the action runs. A listed code takes precedence over a built-in one.
+//!
 //! The paper is continuous: printed lines accumulate forever (fan-fold), and the
 //! front end shows them as white paper. *Tear off* ([`Printer::tear_off`]) throws
 //! the current sheet away and starts fresh.
@@ -22,12 +28,22 @@
 //! takes the current machine-cycle count so the busy window is measured in emulated
 //! time.
 
-use crate::config::PrinterConfig;
+use crate::config::{PrinterAction, PrinterArgs, PrinterCode, PrinterConfig};
 
 /// A printed line: the glyphs across the page (trailing blanks trimmed on read).
 type Line = Vec<u8>;
 
+/// A configured command whose argument bytes are still arriving.
+struct Pending {
+    cmd: PrinterCode,
+    args: Vec<u8>,
+}
+
 pub struct Printer {
+    /// Printer-specific commands, indexed by code (later config entries win).
+    codes: [Option<PrinterCode>; 256],
+    /// The command collecting its arguments, if any.
+    pending: Option<Pending>,
     width: usize,
     page_lines: usize,
     cr_feeds: bool,
@@ -47,7 +63,13 @@ impl Printer {
     pub fn new(cfg: &PrinterConfig, cycles_per_second: u32) -> Self {
         // busy_ms of emulated time, converted to machine cycles.
         let busy_cycles = u64::from(cfg.busy_ms) * u64::from(cycles_per_second) / 1000;
+        let mut codes = [None; 256];
+        for c in &cfg.codes {
+            codes[c.code as usize] = Some(*c);
+        }
         Printer {
+            codes,
+            pending: None,
             width: cfg.width.max(1) as usize,
             page_lines: cfg.page_lines.max(1) as usize,
             cr_feeds: cfg.cr_feeds,
@@ -68,6 +90,26 @@ impl Printer {
     /// `OUT 3`: accept one byte and start a busy window.
     pub fn write(&mut self, byte: u8, cycle: u64) {
         self.busy_until = cycle + self.busy_cycles;
+        if let Some(mut p) = self.pending.take() {
+            p.args.push(byte);
+            if p.args.len() < p.cmd.args.byte_count() {
+                self.pending = Some(p);
+            } else {
+                self.run_command(p.cmd, &p.args);
+            }
+            return;
+        }
+        if let Some(cmd) = self.codes[byte as usize] {
+            if cmd.args.byte_count() == 0 {
+                self.run_command(cmd, &[]);
+            } else {
+                self.pending = Some(Pending {
+                    cmd,
+                    args: Vec::new(),
+                });
+            }
+            return;
+        }
         match byte {
             0x0A => self.line_feed(),
             0x0D => {
@@ -86,6 +128,16 @@ impl Printer {
             // Other control codes are ignored (a real printer does its own thing;
             // we keep the paper readable).
             _ => {}
+        }
+    }
+
+    /// Run a configured command once all its argument bytes have arrived.
+    fn run_command(&mut self, cmd: PrinterCode, args: &[u8]) {
+        let Some(value) = decode_args(cmd.args, args) else {
+            return; // malformed arguments: ignore the command
+        };
+        match cmd.action {
+            PrinterAction::SetColumn => self.col = value.min(self.width - 1),
         }
     }
 
@@ -126,6 +178,7 @@ impl Printer {
         self.lines = vec![Vec::new()];
         self.col = 0;
         self.line_in_page = 0;
+        self.pending = None;
     }
 
     /// The paper so far, one string per line (trailing blanks trimmed).
@@ -147,5 +200,17 @@ impl Printer {
     /// Print-head position as (line, column), both from 0.
     pub fn head(&self) -> (usize, usize) {
         (self.lines.len() - 1, self.col)
+    }
+}
+
+/// Decode a command's argument bytes, or `None` if they are malformed.
+fn decode_args(format: PrinterArgs, args: &[u8]) -> Option<usize> {
+    match format {
+        PrinterArgs::Decimal2 => match args {
+            [t, u] if t.is_ascii_digit() && u.is_ascii_digit() => {
+                Some(usize::from(t - b'0') * 10 + usize::from(u - b'0'))
+            }
+            _ => None,
+        },
     }
 }

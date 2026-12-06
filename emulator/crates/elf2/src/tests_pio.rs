@@ -187,6 +187,84 @@ fn printer_cr_lf_and_tear_off() {
     assert_eq!(fresh, vec![String::new()], "tear off starts a blank sheet");
 }
 
+/// A printer with `0x10 nn` (two ASCII digits) = move the head to column nn.
+fn with_set_column() -> Machine {
+    with_printer(PrinterConfig {
+        codes: vec![PrinterCode {
+            code: 0x10,
+            action: PrinterAction::SetColumn,
+            args: PrinterArgs::Decimal2,
+        }],
+        ..PrinterConfig::default()
+    })
+}
+
+/// OUT 3 each byte of `bytes` in turn (at most 0xD0 of them), then IDL.
+fn print_bytes(m: &mut Machine, bytes: &[u8]) {
+    m.poke(0x30, bytes);
+    let mut prog = vec![0xF8, 0x30, 0xA2, 0xE2];
+    prog.extend(std::iter::repeat_n(0x63, bytes.len()));
+    prog.push(0x00);
+    m.poke(0, &prog);
+    run(m);
+}
+
+#[test]
+fn printer_set_column_indents_the_line() {
+    let mut m = with_set_column();
+    // The disassembler's printer driver: CR, then 10 '1' '0' indent, then text.
+    print_bytes(&mut m, &[b'A', 0x0D, 0x10, b'1', b'0', b'B', b'C']);
+    let paper = m.printer_paper().unwrap();
+    assert_eq!(paper[0], "A");
+    assert_eq!(paper[1], "          BC", "BC starts at column 10; the digits are not printed");
+}
+
+#[test]
+fn printer_set_column_moves_left_and_clamps() {
+    let mut m = with_set_column();
+    // Move left: overstrike column 1. Then a column past the width clamps to 79.
+    print_bytes(&mut m, &[b'A', b'B', b'C', 0x10, b'0', b'1', b'X', 0x10, b'9', b'9', b'Z']);
+    let paper = m.printer_paper().unwrap();
+    assert_eq!(paper[0].len(), 80, "Z landed in the last column (79)");
+    assert!(paper[0].starts_with("AXC"), "{:?}", paper[0]);
+    assert!(paper[0].ends_with('Z'));
+}
+
+#[test]
+fn printer_set_column_with_bad_digits_is_ignored() {
+    let mut m = with_set_column();
+    // 'x' is not a digit: the command and both argument bytes vanish.
+    print_bytes(&mut m, &[b'A', 0x10, b'x', b'5', b'B']);
+    assert_eq!(m.printer_paper().unwrap()[0], "AB");
+}
+
+#[test]
+fn printer_without_codes_ignores_0x10_and_prints_the_digits() {
+    let mut m = with_printer(PrinterConfig::default());
+    print_bytes(&mut m, &[0x10, b'1', b'0', b'B']);
+    assert_eq!(m.printer_paper().unwrap()[0], "10B", "unchanged default behaviour");
+}
+
+#[test]
+fn printer_codes_parse_from_json_and_reject_printable_codes() {
+    let ok = Config::from_json(
+        r#"{ "printer": { "codes": [ { "code": 16, "action": "SetColumn" } ] } }"#,
+    )
+    .expect("args defaults to Decimal2");
+    assert_eq!(
+        ok.printer.unwrap().codes,
+        vec![PrinterCode {
+            code: 0x10,
+            action: PrinterAction::SetColumn,
+            args: PrinterArgs::Decimal2
+        }]
+    );
+    let bad = Config::from_json(
+        r#"{ "printer": { "codes": [ { "code": 65, "action": "SetColumn" } ] } }"#,
+    );
+    assert!(bad.is_err(), "'A' is printable, not a control code");
+}
+
 #[test]
 fn printer_ready_ef_goes_busy_then_ready() {
     // A long busy window so the effect is observable across one instruction.

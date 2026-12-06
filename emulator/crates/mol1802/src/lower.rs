@@ -574,7 +574,9 @@ fn lower_constant_arithmetic(reg: RegRef, is_add: bool, k: i64) -> Vec<String> {
     let (add_op, carry_op) = if is_add {
         ("ADI", "ADCI")
     } else {
-        ("SMI", "SDBI")
+        // High byte is `Rn.1 - high - borrow`: SMBI (D - imm), not SDBI
+        // (imm - D), which would negate the high byte.
+        ("SMI", "SMBI")
     };
     vec![
         format!("GLO {name}"),
@@ -1502,7 +1504,7 @@ mod tests {
                 "SMI 5".to_string(),
                 "PLO R3".to_string(),
                 "GHI R3".to_string(),
-                "SDBI 0".to_string(),
+                "SMBI 0".to_string(),
                 "PHI R3".to_string(),
             ])
         );

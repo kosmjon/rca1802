@@ -47,10 +47,10 @@ START:  @OMESS;
 ;
 ;*--- GET THE ADDRESS
 ;
-        @BIN        ; GET UPPER BYTE
+        @BIN;                   GET UPPER BYTE
         PHI R7
-        @BIN        ; GET LOWER
-        PLO R7          ; STORE TO R7
+        @BIN;                   GET LOWER
+        PLO R7;                 STORE TO R7
 ;
         @OMESS      ; SKIP A LINE
         DB #0D,#8A
@@ -60,16 +60,16 @@ START:  @OMESS;
 MLOOP:  @OMESS      ; SKIP A LINE
         DB #0D,#8A
 ;
-        GHI R7          ; GET HIGH R7
-        @CONHXA     ; CONVERT AND PRINT IT
+        GHI R7;                 GET HIGH R7
+        @CONHXA;                CONVERT AND PRINT IT
         GLO R7
-        @CONHXA     ; SAME FOR LOW R7
+        @CONHXA;                SAME FOR LOW R7
         @OMESS
         DB ' ',#A0;             PRINT 2 SPACES
 ;
         OPCODES:R9;
         LDN R7;                 GET BYTE FROM ADDR ENTERED
-        @CONHXA;            PRINT IT
+        @CONHXA;                PRINT IT
         #08:RB.0;               SET COUNT FOR SPACES-TO-PRINT
         (R7++):D:(R2)
 ;;        LDA R7          ; GET IT AGAIN AND POINT TO NEXT

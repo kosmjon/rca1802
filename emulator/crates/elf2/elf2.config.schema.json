@@ -338,6 +338,34 @@
           "description": "Milliseconds the printer is busy (EF low) after accepting a byte.",
           "minimum": 0,
           "default": 5
+        },
+        "codes": {
+          "type": "array",
+          "description": "Printer-specific commands, to emulate a particular printer. Empty by default (only CR, LF, FF, BS, HT act). A listed code takes precedence over a built-in one; later entries override earlier ones.",
+          "default": [],
+          "items": { "$ref": "#/$defs/printerCode" }
+        }
+      }
+    },
+    "printerCode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "action"],
+      "properties": {
+        "code": {
+          "type": "integer",
+          "description": "Control code: 0-31 or 127.",
+          "minimum": 0,
+          "maximum": 127
+        },
+        "action": {
+          "enum": ["SetColumn"],
+          "description": "SetColumn: move the print head to the column given by the arguments (0 = left margin), clamped to the last column."
+        },
+        "args": {
+          "enum": ["Decimal2"],
+          "description": "How the argument bytes after the code are read. Decimal2: two ASCII digits, tens first ('1','0' = 10); a non-digit makes the command a no-op.",
+          "default": "Decimal2"
         }
       }
     },

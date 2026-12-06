@@ -31,5 +31,6 @@
   "parallel_sr_to_int": false,
   "cassette": false,
   "parallel_keyboard": { "ef": 2, "port": 5 },
-  "printer": { "ef": 1, "port": 3, "width": 80, "page_lines": 66, "cr_feeds": true, "busy_ms": 5 }
+  "printer": { "ef": 1, "port": 3, "width": 80, "page_lines": 66, "cr_feeds": true, "busy_ms": 5,
+               "codes": [ { "code": 16, "action": "SetColumn", "args": "Decimal2" } ] }
 }

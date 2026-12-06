@@ -93,7 +93,7 @@ impl Default for ParallelKeyboardConfig {
 /// Parallel dot-matrix printer: `OUT <port>` (default 3) prints a byte; `ef`
 /// reads high when the printer is ready to accept one (requirement: parallel
 /// printer output).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PrinterConfig {
     /// EF line that reads high when the printer is ready. Default EF1.
@@ -111,6 +111,11 @@ pub struct PrinterConfig {
     pub cr_feeds: bool,
     /// Milliseconds the printer is busy (EF low) after accepting a byte.
     pub busy_ms: u32,
+    /// Printer-specific control codes (commands with argument bytes), to
+    /// emulate a particular printer. Empty by default: only the built-in codes
+    /// (CR, LF, FF, BS, HT) act. A listed code takes precedence over a built-in
+    /// one; later entries override earlier ones for the same code.
+    pub codes: Vec<PrinterCode>,
 }
 
 impl Default for PrinterConfig {
@@ -122,8 +127,47 @@ impl Default for PrinterConfig {
             page_lines: 66,
             cr_feeds: true,
             busy_ms: 5,
+            codes: Vec::new(),
         }
     }
+}
+
+/// What a printer control code does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PrinterAction {
+    /// Move the print head to the column given by the argument (0 = left
+    /// margin), clamped to the last column. On an empty line this indents.
+    /// Moving left keeps what is already printed (the next glyphs overstrike).
+    SetColumn,
+}
+
+/// How a printer command's argument bytes, which follow the code, are read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum PrinterArgs {
+    /// Two ASCII decimal digits, tens first: `'1','0'` = 10. If either byte is
+    /// not a digit the command is ignored (both bytes are still consumed).
+    #[default]
+    Decimal2,
+}
+
+impl PrinterArgs {
+    /// Number of argument bytes that follow the code.
+    pub fn byte_count(self) -> usize {
+        match self {
+            PrinterArgs::Decimal2 => 2,
+        }
+    }
+}
+
+/// A printer control code, its action, and its argument format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrinterCode {
+    /// 00-1F or 7F.
+    pub code: u8,
+    pub action: PrinterAction,
+    /// Argument format; default `Decimal2`.
+    #[serde(default)]
+    pub args: PrinterArgs,
 }
 
 /// Virtual periodic timer (Requirement: timer interrupt).
@@ -401,6 +445,17 @@ impl Config {
             }
             if p.page_lines == 0 {
                 return bad("printer.page_lines", "must be at least 1".into());
+            }
+            for c in &p.codes {
+                if c.code >= 0x20 && c.code != 0x7F {
+                    return bad(
+                        "printer.codes",
+                        format!(
+                            "{:02X} is a printable character, not a control code",
+                            c.code
+                        ),
+                    );
+                }
             }
         }
         if let Some(t) = &self.timer {

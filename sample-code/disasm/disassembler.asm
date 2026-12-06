@@ -66,7 +66,7 @@ START:  CALL OMESS
         CALL BIN ; GET UPPER BYTE
         PHI R7
         CALL BIN ; GET LOWER
-        PLO R7          ; STORE TO R7
+        PLO R7;                 STORE TO R7
 ;
         CALL OMESS ; SKIP A LINE
         DB #0D,#8A
@@ -76,7 +76,7 @@ START:  CALL OMESS
 MLOOP:  CALL OMESS ; SKIP A LINE
         DB #0D,#8A
 ;
-        GHI R7          ; GET HIGH R7
+        GHI R7;                 GET HIGH R7
         CALL CONHXA ; CONVERT AND PRINT IT
         GLO R7
         CALL CONHXA ; SAME FOR LOW R7
@@ -109,7 +109,7 @@ BACK1:  GLO R9 ; R9-6:R9
         SMI 6
         PLO R9
         GHI R9
-        SDBI 0
+        SMBI 0
         PHI R9
 ;
 FOUND:  LDA R9 ; LDA R9          ; GET CODE FOR TYPE OF OP

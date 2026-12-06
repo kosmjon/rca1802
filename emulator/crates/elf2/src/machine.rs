@@ -325,7 +325,7 @@ impl Machine {
         let has_parallel = config.parallel_1852;
         let has_cassette = config.cassette;
         let config_pkeyboard = config.parallel_keyboard;
-        let config_printer = config.printer;
+        let config_printer = config.printer.clone();
         let config_timer = config.timer;
         let cycles_per_second = config.cycles_per_second();
         let mut sys = System {
@@ -347,12 +347,14 @@ impl Machine {
             parallel: has_parallel.then(Cdp1852Ports::default),
             cassette: has_cassette.then(Cassette::default),
             pkeyboard: config_pkeyboard.map(|_| crate::pkeyboard::ParallelKeyboard::new()),
-            printer: config_printer.map(|c| crate::printer::Printer::new(&c, cycles_per_second)),
+            printer: config_printer
+                .as_ref()
+                .map(|c| crate::printer::Printer::new(c, cycles_per_second)),
             timer: config_timer.map(crate::timer::VirtualTimer::new),
             pkeyboard_ef: config_pkeyboard.map_or(0, |c| c.ef),
             pkeyboard_port: config_pkeyboard.map_or(0, |c| c.port),
-            printer_ef: config_printer.map_or(0, |c| c.ef),
-            printer_port: config_printer.map_or(0, |c| c.port),
+            printer_ef: config_printer.as_ref().map_or(0, |c| c.ef),
+            printer_port: config_printer.as_ref().map_or(0, |c| c.port),
             cycle: 0,
         };
         let mut cpu = Cpu::new();

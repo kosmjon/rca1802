@@ -302,7 +302,8 @@ instruction sequence automatically, whether `k` is small or large.
    `DEC Rn` (for `-`) instructions.
 2. For `|k| > 4`, the compiler SHALL emit the general 16-bit add/subtract
    through `D`: `GLO Rn` / `ADI LOW(k)` / `PLO Rn` / `GHI Rn` / `ADCI HIGH(k)` /
-   `PHI Rn` (subtract: `SMI`/`SDBI` in place of `ADI`/`ADCI`).
+   `PHI Rn` (subtract: `SMI`/`SMBI` in place of `ADI`/`ADCI`; `SMBI` computes
+   `Rn.1 - HIGH(k) - borrow`, whereas `SDBI` would compute `HIGH(k) - Rn.1`).
 3. The threshold in 8.1/8.2 (4) SHALL be a named constant in the implementation
    (not scattered magic numbers), so it can be tuned later without a design
    change.

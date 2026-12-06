@@ -830,7 +830,7 @@ above that it looks inside an immediate):
 - `1 <= |k| <= 4` emits `k` repeated `INC Rn` (add) or `DEC Rn` (subtract).
 - `|k| > 4` emits the general form through `D`:
   `GLO Rn` / `ADI low(k)` / `PLO Rn` / `GHI Rn` / `ADCI high(k)` / `PHI Rn`
-  (subtract uses `SMI`/`SDBI` in place of `ADI`/`ADCI`).
+  (subtract uses `SMI`/`SMBI` in place of `ADI`/`ADCI`).
 
 ```
     R3+1:R3       ; INC R3

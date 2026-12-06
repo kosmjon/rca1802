@@ -26,7 +26,8 @@ pub mod vid1;
 pub use snapshot::{SNAPSHOT_MAGIC, SNAPSHOT_VERSION};
 
 pub use config::{
-    Config, ControlCode, ParallelKeyboardConfig, Parity, PixieConfig, PrinterConfig, RomSlot,
+    Config, ControlCode, ParallelKeyboardConfig, Parity, PixieConfig, PrinterAction, PrinterArgs,
+    PrinterCode, PrinterConfig, RomSlot,
     SerialConfig, TimerConfig, Vid1Action, Vid1Config, DEFAULT_CLOCK_HZ,
 };
 pub use error::{ConfigError, MachineError};
