@@ -45,6 +45,11 @@ parity is **odd** (the Questdata article says even).
 ## Status
 
 - `output/giantboard/giant_decoded.bin`: exact match with `reference/giantboard.hex`.
+- `output/chess/chess_QSE.*`: `recordings/other-sources/chess_QSE_Filt.wav`
+  (found online, Quest Super Elf format). Header address 0000, count 0D00;
+  all 3,332 frames pass even parity. Decoded by `work/chess/qse.py`, a plain
+  cycle-timing decoder (the signal is clean square waves: '1' ~500 us, '0'
+  ~1500 us).
 - `output/tinybasic/TinyBasic_partial.bin`: take 1 decode, 0000-0F77, first 14
   bytes patched from known values. Text and BASIC program read correctly; some
   1802 code regions still contain bit errors. Take 1 was clipped and cut off
