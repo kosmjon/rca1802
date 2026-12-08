@@ -87,10 +87,8 @@ IENTER:     R2-1:R2;        Assure pointing to free spot
 ;   Q On when low bit of high count is 1.
 ;
             D&#01:D;        D still has hi byte of count
-            D<>0? /.qon
-            0:Q;            Else turn it off.
-            > ;             Skip over 1:Q
-.qon:       1:Q
+            D=0? {0:Q, >}
+            1:Q
 ;
 ; ---- Prepare to exit
 ;
