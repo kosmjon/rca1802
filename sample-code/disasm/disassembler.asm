@@ -226,24 +226,24 @@ BIN:    CALL HEXIT ; CONVERT TO HEX
         SHL
         SHL
         SHL
-        SHL             ; MAKE IT THE HIGH HALF
-        PLO RF          ; SAVE IN RF.0
+        SHL;            MAKE IT THE HIGH HALF
+        PLO RF;         SAVE IN RF.0
         CALL HEXIT ; DO SAME FOR LOW
-        STR R2          ; STORE TO M(R(X))
-        GLO RF          ; GET SAVED HIGH HALF
-        OR              ; OR THEM TOGETHER
-        PHI RF          ; COMPLETED BYTE TO RF.1
+        STR R2;         STORE TO M(R(X))
+        GLO RF;         GET SAVED HIGH HALF
+        OR;             OR THEM TOGETHER
+        PHI RF;         COMPLETED BYTE TO RF.1
         RETN
 ;
 ; HEXIT  PERFORMS ASCII TO HEX CONVERSION
 ;
 HEXIT:  CALL INPUT ; GET CHARACTER
-        SMI #41         ; IS IT LT A-F?
-        BPZ LETTR       ; NO THEN HANDLE AS A LETTER
-        ADI #11         ; YES, ADD 11
+        SMI #41;        IS IT LT A-F?
+        BPZ LETTR;      NO THEN HANDLE AS A LETTER
+        ADI #11;        YES, ADD 11
         LSKP
-LETTR:  SMI #06         ; SUBTRACT 6
-        ANI #0F         ; EITHER WAY TAKE ONLY LOW HALF
+LETTR:  SMI #06;        SUBTRACT 6
+        ANI #0F;        EITHER WAY TAKE ONLY LOW HALF
         RETN
 ;
 ;*--- INPUT ROUTINE

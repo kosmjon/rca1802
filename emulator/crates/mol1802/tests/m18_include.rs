@@ -41,7 +41,9 @@ fn m18_include_is_transpiled_and_assembled() {
     assert!(top.contains("INCLUDE \"plain.asm\""), "{top}");
     assert_eq!(
         std::fs::read_to_string(dir.join("lib.asm")).unwrap(),
-        "LIB: GLO R3\n"
+        "; GENERATED FILE -- DO NOT HAND-EDIT.\n\
+         ; Transpiled by mol1802 from lib.m18; edit that file and rebuild instead.\n\
+         LIB: GLO R3\n"
     );
     // GLO R3 (0x83), NOP (0xC4)
     let hex = std::fs::read_to_string(dir.join("top.hex")).unwrap();

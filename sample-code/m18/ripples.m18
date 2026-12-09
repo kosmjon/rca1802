@@ -31,7 +31,9 @@ start:      entry:R3;
           ; Blank a display buffer to initially display so that there isn't
           ; garbage on-screen before the first drawn frame is ready.
 ;
-entry:      ldi   127+low display         ; initialize to end of second page
+entry:      stack:R2;                   own stack (Elf/OS provided one; bare metal doesn't)
+;
+            ldi   127+low display         ; initialize to end of second page
             plo   r0
             ldi   1+high display
             phi   r0
@@ -181,18 +183,22 @@ nextpix:    (RA++):D;                     ; get square of x and add to y+t
           ; lines again, just backwards. This increases the speed slightly
           ; since only half the display needs to actually be drawn.
 ;
-intmain:    dec   r2                    ; preserve x, p register designations
-            sav
+intmain:    dec   r2                    ; 2 preserve x, p register designations
+            sav;                          2
 ;
-            dec   r2                    ; preserve d register content
-            str   r2
+            dec   r2                    ; 2 preserve d register content
+            str   r2;                     2
 ;
-            dec   r2                    ; preserve df flag by shifting to d
-            shlc
-            str   r2
+            dec   r2                    ; 2 preserve df flag by shifting to d
+            shlc;                         2
+            str   r2;                     2
 ;
-            RF.1:D:R0.1;                start address of current page
-            low display:R0.0
+            RF.1:D:R0.1;                  4 start address of current page
+            low display:R0.0;             4
+;
+            ;SEX R2;
+            ;SEX R2;
+;            NOP*3;                        6 = 28 cycles to this point.
 ;
           ; Display top half of the screen fairly conventionally, repeating
           ; each raster line four times, then testing if at the midway point.
@@ -285,5 +291,11 @@ squares:    db    ($-squares)*($-squares)
           ; space is reserved for them, but they will not actually be included.
 ;
 display:    ds    512
+;
+          ; Stack for running without Elf/OS: 256 bytes just after the display
+          ; buffers, so the program needs no RAM beyond its own end.
+;
+            ds    255
+stack:      ds    1
 ;
 end:        end   begin

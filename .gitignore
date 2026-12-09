@@ -1,5 +1,6 @@
 # Cassette recordings (large; kept out of the repo for now)
-#*.wav
+*.wav
+*.mp3
 
 # ROM / firmware images and dumps (not ours to publish)
 cassette-loader/reference/*.hex

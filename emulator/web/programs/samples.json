@@ -4,5 +4,11 @@
     "name": "Pixie animation",
     "address": "0000",
     "description": "Animates the CDP1861 Pixie display. Loads at 0000; press RUN."
+  },
+  {
+    "file": "ripples.hex",
+    "name": "Ripples",
+    "address": "0000",
+    "description": "Animated ripple pattern on the CDP1861 Pixie display, by David S. Madole (GPL v3). Needs a machine with the Pixie fitted (e.g. Default Elf II). Loads at 0000; press RUN."
   }
 ]

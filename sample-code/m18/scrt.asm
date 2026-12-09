@@ -1,3 +1,5 @@
+; GENERATED FILE -- DO NOT HAND-EDIT.
+; Transpiled by mol1802 from scrt.m18; edit that file and rebuild instead.
 ; Standard Call and Return Technique (SCRT) CALL
 ; User must have set up
 ; Define a macro "CALL addr" which expands to

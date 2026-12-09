@@ -218,8 +218,9 @@ A counter of machine cycles within a frame: `line = cycle / 14`, `col = cycle % 
 
 - Lines 0..79: blanking. INT is asserted for 28 cycles about two lines before the
   first active line (80). On the CPU's interrupt-acknowledge cycle the chip aligns its
-  counter so the first DMA burst starts 29 cycles later, as the real chip does using
-  the state-code lines.
+  counter so the first DMA burst starts 30 cycles after that cycle starts (a 29-cycle
+  interrupt prologue, as in RCA's VIP routine), as the real chip does using the
+  state-code lines.
 - 128 active lines. At `col == 0` the chip asserts DMA-OUT for 8 cycles. Each
   `dma_out(byte)` call stores the byte into the current line buffer.
 - EF1 is asserted for the 4 lines before the display and the last 4 active lines

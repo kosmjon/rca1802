@@ -253,6 +253,19 @@ fn run(args: &Args) -> Result<bool, String> {
     Ok(true)
 }
 
+/// The comment put at the top of every `.asm` that `mol1802` writes, so it is
+/// not mistaken for a source file. Names only the source's file name (not its
+/// full path), so the output is the same on every machine.
+fn generated_header(source: &Path) -> String {
+    let name = source
+        .file_name()
+        .map_or_else(|| source.display().to_string(), |n| n.to_string_lossy().into_owned());
+    format!(
+        "; GENERATED FILE -- DO NOT HAND-EDIT.\n\
+         ; Transpiled by mol1802 from {name}; edit that file and rebuild instead.\n"
+    )
+}
+
 /// The deepest `.m18` include nesting allowed, matching `asm1802`'s limit.
 const MAX_INCLUDE_DEPTH: usize = 16;
 
@@ -298,6 +311,7 @@ fn transpile_tree(
     };
 
     let (generated, targets) = mol1802::rewrite_m18_includes(&generated);
+    let generated = format!("{}{generated}", generated_header(source));
     stack.push(canonical);
     for target in &targets {
         let target_path = Path::new(target);

@@ -3,9 +3,10 @@
 ;
 ; Displays the 1024 bytes at 0100-04FF, one 8-byte row per scanline.
 ; Main program runs on R3, interrupt routine on R1, stack on R2 (top 00FF).
-; The interrupt routine takes exactly 28 machine cycles before the first DMA
-; burst (the 1861 starts DMA 29 cycles after the interrupt-acknowledge cycle),
-; then lets R0 run on through memory for all 128 lines.
+; The interrupt routine takes exactly 29 machine cycles before the first DMA
+; burst, not counting the interrupt-acknowledge cycle (the 1861 starts DMA 30
+; cycles after the acknowledge cycle starts), the same as RCA's VIP routine.
+; It then lets R0 run on through memory for all 128 lines.
 ;
 ; addr  bytes     label  instruction        cycles
 0000    F8 00            LDI  00
@@ -25,16 +26,17 @@
 0012    30 12     WAIT:  BR   WAIT
 0014    72        RET:   LDXA               ; restore D
 0015    70               RET                ; restore X,P; IE = 1
-0016    C4        ISR:   NOP                ; 3
-0017    22               DEC  R2            ; 2
-0018    78               SAV                ; 2  push T
-0019    22               DEC  R2            ; 2
-001A    52               STR  R2            ; 2  push D
-001B    C4               NOP                ; 3
+0016    E2        ISR:   SEX  R2            ; 2
+0017    E2               SEX  R2            ; 2
+0018    22               DEC  R2            ; 2
+0019    78               SAV                ; 2  push T
+001A    22               DEC  R2            ; 2
+001B    52               STR  R2            ; 2  push D
 001C    C4               NOP                ; 3
 001D    C4               NOP                ; 3
-001E    F8 01            LDI  01            ; 2
-0020    B0               PHI  R0            ; 2
-0021    F8 00            LDI  00            ; 2
-0023    A0               PLO  R0            ; 2  = 28; R0 = 0100
-0024    30 14            BR   RET           ; runs in the gaps between DMA bursts
+001E    C4               NOP                ; 3
+001F    F8 01            LDI  01            ; 2
+0021    B0               PHI  R0            ; 2
+0022    F8 00            LDI  00            ; 2
+0024    A0               PLO  R0            ; 2  = 29; R0 = 0100
+0025    30 14            BR   RET           ; runs in the gaps between DMA bursts

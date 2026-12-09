@@ -42,16 +42,16 @@ INTRPT      DEC R2              2
             DEC R2              6 cycles, used to
             STR R2              8 determine when to
             INC R5              10 shift/roll.
-            GLO R0              12 (was NOP: that 3-cycle instruction made this
-            GHI R4              14 preamble 29 cycles, not 28, shifting every
-            PHI R0              16 displayed line 1 byte to the right)
-            GLO R4              18
-            PLO R0              20
+            NOP                 13 (NOP is 3 cycles; the first DMA must
+            GHI R4              15 come after exactly 29, as in RCA's VIP
+            PHI R0              17 routine)
+            GLO R4              19
+            PLO R0              21
 ;   
-            GLO R0              22
-            GLO R0              24
-REFRESH     GLO R0              26
-            SEX R2              28 8 DMA Cycles
+            GLO R0              23
+            GLO R0              25
+REFRESH     GLO R0              27
+            SEX R2              29 8 DMA Cycles
 ;
             SEX R2
             DEC R0

@@ -149,7 +149,7 @@ fn chip_timing_per_frame() {
 }
 
 #[test]
-fn interrupt_ack_aligns_first_dma_29_cycles_later() {
+fn interrupt_ack_aligns_first_dma_30_cycles_later() {
     let mut bus = Probe { p: Cdp1861::new() };
     bus.p.set_on(true);
     while !bus.p.interrupt() {

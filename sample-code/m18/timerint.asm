@@ -26,13 +26,16 @@
             LDI SRETN ; SRETN:R5.0
             PLO R5
 ;
-; Set up timer to interrupt 20 / second
-; P=X=0 still so byte after OUT instr is written
+; Set up timer to interrupt about 20 times / second.
+; P=X=0 still so byte after OUT instr is written to the port.
+; Note: My emulator provides a very simple timer that can be programmed with a rate
+; via (configurable) port 6. It is like one very simple part of the CDP1878 chip.
+; Eventually I will update to emulate the real CDP1878.
 ;
             OUT 6;
-            DB 0x2B;        (1798733/8)/20
-            OUT 6;
-            DB 0xB2;
+            DB 0x2B;        (1798733/8)/20 = 0x2BB2 set hi byte
+            OUT 6;  
+            DB 0xB2;        Low byte
 ;
             RET;            Enable interrupts
             DB #23;          and make X=2,P=3
@@ -47,6 +50,7 @@ LOOP:       CALL SERIN;     Wait for char from ascii keyboard
             BR LOOP
 ;
 ; ---- Send char in D to printer
+;
 PRINTCH:    STR R2
             LDI #0A ; #0A^(X):D
             XOR
@@ -59,15 +63,17 @@ PRINTCH__done:      RETN;
 ;
             ALIGN 2;
 ;
-ICOUNTH     DB 0
-ICOUNTL     DB 0
+ICOUNTH     DB 0            Word in which to count how many
+ICOUNTL     DB 0             interrupts have been serviced.
 ;
 ; **** Interrupt handler
 ;
-; Entry: hw interrupt has occurred
+; Entry: Hardware interrupt has occurred
 ;        P=1 X=2
 ;        Assume usable stack at R2
-;        Old X,P in internal T registry (by hardware)
+;        Old X,P in internal T register (by hardware)
+;
+; Exit:  Everything restored as if intr never happened.
 ;
 IEXIT       RET;            Restore old X,P and INC R2(X)
 ;
@@ -98,13 +104,14 @@ IENTER:     DEC R2 ; Assure pointing to free spot
             ADCI 0;
             STR R6 ; High byte + 0 w/carry, store back
 ;
-; DF SET EVERY 256 INCREMENTS
-;   TOGGLE Q
+;   Q On when low bit of high count is 1.
+;
             ANI #01 ; D still has hi byte of count
-            BNZ IENTER__qon
-            REQ ; Else turn it off.
-            SKP ; 1-byte skip over 1:Q
-IENTER__qon: SEQ
+            BNZ MOL_BK0_end ; D=0? {0:Q, >}
+            REQ
+            SKP
+MOL_BK0_end:
+            SEQ
 ;
 ; ---- Prepare to exit
 ;
@@ -117,9 +124,9 @@ IENTER__qon: SEQ
             SHRC;           Restore DF bit
             IRX ; STK:D
             LDX ; Restore D
-            IRX;
+            IRX;            Assure pointing to pre-interrupt X,P
 ;
-            BR IEXIT ; Exit leaving R1 ready for next int.
+            BR IEXIT ; Exit leaving R1 ready for next intr.
 ;
             ORG 0x0400
 STACK:      ;

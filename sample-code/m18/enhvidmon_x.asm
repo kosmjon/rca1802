@@ -22,6 +22,7 @@ STACK   EQU 0x3FFF
 ; ---- Names ------------------------------------------------------------------
 ;
         ORG 0x0000
+;
         GHI R0 ; R0.1:R3.1:R4.1:R5.1
         PHI R3
         PHI R4
@@ -57,7 +58,7 @@ MLOOP:  CALL OUTCR
         LBZ MLOOP
 ERR:    CALL STAR ; anything else: print * and loop
         BR MLOOP
-
+;
 ; ---- SCRT "CALL" ------------------------------------------------------------
 ;
 CALLE:  SEP R3
@@ -77,7 +78,7 @@ SCRTCALL: PHI RF ; D rides through RF.1 across the call
         PLO R3
         GHI RF
         BR CALLE
-
+;
 ; ---- SCRT "RETN" ------------------------------------------------------------
 ;
 RETNE:  SEP R3
@@ -94,8 +95,8 @@ SCRTRET: PHI RF
         PHI R6
         GHI RF
         BR RETNE
-
-
+;
+;
 ; ---- Character output (entry points chain by skipping the next LDI) ---------
 ;
 OUTCR:  LDI #0D
@@ -138,7 +139,7 @@ HEXVAL: SMI #41
 MOL_P0: SMI #06 ; letter: another 6 off
         ANI #0F
         RETN
-
+;
 ; ---- Print D as two hex digits; PNIB prints the high nibble, PLOW the low ---
 ;
 PHEX:   CALL PNIB
@@ -158,6 +159,7 @@ PLOW:   ANI #0F
         LBR PUTC
 ;
 ; ---- Read a 16-bit hex number into RD ---------------------------------------
+;
 RDADDR: CALL RDBYTE
         PHI RD
         CALL RDBYTE
@@ -180,8 +182,9 @@ RDRANGE: CALL RDADDR
         GLO RD
         PLO R9
         RETN
-
+;
 ; ---- Go to MLOOP if R8 == R9 ------------------------------------------------
+;
 CHKEND: GHI R9 ; LIMIT.1:(R2)
         STR R2
         GHI R8 ; ADDR.1^(X):D
@@ -193,7 +196,7 @@ CHKEND: GHI R9 ; LIMIT.1:(R2)
         XOR
         LBZ MLOOP
 CHKEND__done:  RETN
-
+;
 ; ---- Print the address followed by ": " -------------------------------------
 PADDR:  GHI R8
         CALL PHEX
@@ -201,7 +204,7 @@ PADDR:  GHI R8
         CALL PHEX
         CALL COLON
         LBR SPACE
-
+;
 ; ---- Dump -------------------------------------------------------------------
 DUMP:   CALL RDRANGE
         CALL OUTCR
@@ -249,7 +252,7 @@ MOL_BK3_end:
         CALL PUTC
         LBR MOL_BK0_top
 MOL_BK0_end:
-
+;
 ; ---- Enter ------------------------------------------------------------------
 ENTER:  CALL RDADDR
         GHI RD ; NUM:ADDR
@@ -278,7 +281,7 @@ ENTER__byte: CALL RDBYTE
         BNZ ENTER__next
 ENTER__cr: CALL OUTCR
         BR ENTER__next
-
+;
 ; ---- Fill -------------------------------------------------------------------
 FILL:   CALL RDRANGE
         CALL GETCH
@@ -293,7 +296,7 @@ MOL_BK4_top: ; while {
         INC R8
         BR MOL_BK4_top
 MOL_BK4_end:
-
+;
 ; ---- Go ---------------------------------------------------------------------
 ;  RD -> R3 can't be done while R3 is the program counter, so run the transfer
 ;  from R9.  JUMP is a real label and R9 gets its full 16-bit address.

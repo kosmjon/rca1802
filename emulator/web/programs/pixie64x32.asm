@@ -2,7 +2,7 @@
 ; Written for this project; public domain.
 ;
 ; Displays the 256 bytes at 0100-01FF; each 8-byte row is shown on 4 scanlines.
-; Same set-up and 28-cycle interrupt prologue as pixie64x128. After each DMA
+; Same set-up and 29-cycle interrupt prologue as pixie64x128. After each DMA
 ; burst the 6 free machine cycles (3 instructions) either rewind R0 to the start
 ; of the row (DEC R0 / PLO R0, D holding the row's low byte; DEC first so a row
 ; ending on a page boundary rewinds into the right page), or on the 4th line of a
@@ -27,28 +27,29 @@
 0012    30 12     WAIT:  BR   WAIT
 0014    72        RET:   LDXA
 0015    70               RET
-0016    C4        ISR:   NOP                ; 28-cycle prologue as in pixie64x128
-0017    22               DEC  R2
-0018    78               SAV
-0019    22               DEC  R2
-001A    52               STR  R2
-001B    C4               NOP
+0016    E2        ISR:   SEX  R2            ; 29-cycle prologue as in pixie64x128
+0017    E2               SEX  R2
+0018    22               DEC  R2
+0019    78               SAV
+001A    22               DEC  R2
+001B    52               STR  R2
 001C    C4               NOP
 001D    C4               NOP
-001E    F8 01            LDI  01
-0020    B0               PHI  R0
-0021    F8 00            LDI  00
-0023    A0               PLO  R0            ; R0 = 0100, D = 00 = row start
-0024    E2        ROW:   SEX  R2            ; after line 1 of the row
-0025    20               DEC  R0
-0026    A0               PLO  R0            ; rewind
-0027    E2               SEX  R2            ; after line 2
-0028    20               DEC  R0
-0029    A0               PLO  R0
-002A    E2               SEX  R2            ; after line 3
-002B    20               DEC  R0
-002C    A0               PLO  R0
-002D    80               GLO  R0            ; after line 4: D = next row start
-002E    E2               SEX  R2
-002F    3C 24            BN1  ROW
-0031    30 14            BR   RET
+001E    C4               NOP
+001F    F8 01            LDI  01
+0021    B0               PHI  R0
+0022    F8 00            LDI  00
+0024    A0               PLO  R0            ; R0 = 0100, D = 00 = row start
+0025    E2        ROW:   SEX  R2            ; after line 1 of the row
+0026    20               DEC  R0
+0027    A0               PLO  R0            ; rewind
+0028    E2               SEX  R2            ; after line 2
+0029    20               DEC  R0
+002A    A0               PLO  R0
+002B    E2               SEX  R2            ; after line 3
+002C    20               DEC  R0
+002D    A0               PLO  R0
+002E    80               GLO  R0            ; after line 4: D = next row start
+002F    E2               SEX  R2
+0030    3C 25            BN1  ROW
+0032    30 14            BR   RET

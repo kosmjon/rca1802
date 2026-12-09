@@ -25,8 +25,12 @@ pub const FRAME_BYTES: usize = ACTIVE_LINES as usize * BYTES_PER_LINE;
 /// /INT is held for this many machine cycles (requirement 6.2).
 pub const INT_CYCLES: u32 = 28;
 /// The first DMA cycle comes this many cycles after the interrupt-acknowledge cycle
-/// starts: an interrupt routine of exactly 28 cycles is followed by the first burst.
-pub const DMA_AFTER_ACK: u32 = 29;
+/// starts: the acknowledge cycle, then an interrupt routine of exactly 29 cycles,
+/// then the first burst. 29 is the count in RCA's VIP interrupt routine
+/// (DEC R2 / SAV / DEC R2 / STR R2 / NOP x3 / LDI / PHI R0 / LDI / PLO R0 / GLO R0 /
+/// SEX R2, with DMA before the second SEX R2), which displays unshifted on real
+/// hardware. An instruction still running when the burst is due delays it.
+pub const DMA_AFTER_ACK: u32 = 30;
 /// Cycle within the frame at which /INT is asserted (two lines before the display,
 /// allowing for interrupt latency). [verify]
 pub const INT_START: u32 = FIRST_ACTIVE_LINE * CYCLES_PER_LINE - DMA_AFTER_ACK - 1;

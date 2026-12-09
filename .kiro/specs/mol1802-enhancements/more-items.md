@@ -37,6 +37,10 @@ For example:
 
     (R7):D<<DF:D<>? /LOOP  LDA R7 SHLC BNZ LOOP
 
+    D<<DF:D:STK     SHLC STXD  
+    currently this fails with...
+    error: `STK` is only valid in a two-element chain (`list:STK` or `STK:list`), not as one destination among several: `D<<DF:D:STK`
+
 Also I should be able to write below 7 lines as...
 
             (RD):D;     ldn rd                    
@@ -82,4 +86,12 @@ and sometimes we may need to bump R2 before the out.
 and of course we should be able to both pre-incr and post-decr:
     (++R2--):PORT(6)    INC R2  OUT 6  DEC R2
 ;
+
+Miscellaneous
+
+    R2-- and R2++ works to decrement and increment
+    but --R2 and ++R2 do not, but should
+;
 Review these in detail before doing any impl and make sure we are not breaking anything.
+Before making changes we need to build a test fixture of several working .m18 files to make sure
+that nothing breaks (unless we discuss it first.)

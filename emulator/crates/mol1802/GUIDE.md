@@ -997,6 +997,17 @@ mol1802 <source.m18> [options]
   -h, --help           show this help
 ```
 
+Every `.asm` that `mol1802` writes, including the sibling `.asm` for each
+included `.m18`, starts with a two-line comment marking it as generated:
+
+```
+; GENERATED FILE -- DO NOT HAND-EDIT.
+; Transpiled by mol1802 from checkers.m18; edit that file and rebuild instead.
+```
+
+The header is part of the assembled text too, so `asm1802` line numbers in
+error messages and listings match the `.asm` file on disk.
+
 Errors from either stage (transpiling or, with `--assemble`, assembling)
 print in the same `file:line: error: message` shape:
 
