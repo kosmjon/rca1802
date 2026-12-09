@@ -462,14 +462,15 @@ MAIN:       ;
 ;
             INP 1;                  Turn Pixie on
 ;
-WAITKEY:    EF4=0? {@REARM_STRIP, /WAITKEY};      Run until Input pressed
+;;;WAITKEY:    EF4=0? {@REARM_STRIP, /WAITKEY};      Run until Input pressed
+WAITKEY:    EF4=0? /WAITKEY;         Run until Input pressed
             EF4=1? /.;                and released.
 ;
-            R1.0:D;
-            D-LOW(ISR_FULL):D;
-            D=0? {@SET_STRIP_MODE, /WAITKEY};
-            @SET_FULL_MODE;
-            /WAITKEY;
+;;            R1.0:D;
+;;            D-LOW(ISR_FULL):D;
+;;            D=0? {@SET_STRIP_MODE, /WAITKEY};
+;;            @SET_FULL_MODE;
+;;            /WAITKEY;
 ;                       
             OUT 1;                  Pixie and 
             DIS;                     interrupts off.

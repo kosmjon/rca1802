@@ -2,6 +2,13 @@
 *.wav
 *.mp3
 
+# Build output in any build/ folder. The leading **/ matters: a pattern with
+# a slash in it is otherwise anchored to the folder holding this file.
+**/build/*.asm
+**/build/*.obj
+**/build/*.lkb
+**/build/*.sym
+
 # ROM / firmware images and dumps (not ours to publish)
 cassette-loader/reference/*.hex
 cassette-loader/reference/*.bin
