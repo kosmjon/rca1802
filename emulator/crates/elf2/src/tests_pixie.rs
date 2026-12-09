@@ -149,6 +149,34 @@ fn chip_timing_per_frame() {
 }
 
 #[test]
+fn switching_off_mid_frame_keeps_the_lines_already_drawn() {
+    // Show 32 lines, then OUT 1: those lines stay, the rest of the frame is
+    // blank, and the frame is still published at the end of the active area.
+    // The switch-off comes mid-line, after line 31's 8 bytes have arrived (as
+    // an OUT 1 in the CPU's slots after the burst does): line 31 is kept too.
+    let mut p = Cdp1861::new();
+    p.set_on(true);
+    p.frame_ready = false;
+    let off_at = (FIRST_ACTIVE_LINE + 31) * CYCLES_PER_LINE + 10;
+    for _ in 0..2 * FRAME_CYCLES {
+        if p.dma_request() {
+            p.dma_out(0xC3);
+        }
+        p.tick(1);
+        if p.is_on() && p.cycle == off_at {
+            p.set_on(false);
+            assert!(!p.frame_ready, "not published early");
+        }
+        if p.frame_ready {
+            break;
+        }
+    }
+    assert!(p.frame_ready, "the partial frame is published");
+    assert!(p.frame()[..32 * 8].iter().all(|&b| b == 0xC3), "top 32 lines kept");
+    assert!(p.frame()[32 * 8..].iter().all(|&b| b == 0), "rest blank");
+}
+
+#[test]
 fn interrupt_ack_aligns_first_dma_30_cycles_later() {
     let mut bus = Probe { p: Cdp1861::new() };
     bus.p.set_on(true);

@@ -45,7 +45,7 @@
 ;   From reset P=0 X=0 IE=1
 ;
             R0.1:D:R1.1:R3.1:R4.1:R5.1;
-            ISR:R1.0;
+            ISR_FULL:R1.0;
             STACK:R2;
             SEX R2;
             SCALL:R4.0;
@@ -65,11 +65,14 @@
 ; back 8 bytes, and let DMA stream the exact same row a second time.
 ; Decrement a Frame Counter byte (0x00F0) used for cursor blinking, restore registers, and RET.
 ;
-ISRE:       RET;                    Restore old X,P leave R1 ready for next intr.
+ISREXIT:    LDXA;       STK++:D    
+            D>>DF:D;                Restore DF
+            LDXA;       STK++:D;     and D
+            RET;                    Restore old X,P leave R1 ready for next intr.
 ;
 ;           P=1, X=2;
 ;
-ISR:        DEC R2;                 Can't assume stack at a free slot so decr.
+ISR_FULL:   DEC R2;                 Can't assume stack at a free slot so decr.
             SAV;                    Save T (X,P)
             DEC R2;                 SAV does not move R2 so we must
             D:STK;                  Push D
@@ -77,6 +80,7 @@ ISR:        DEC R2;                 Can't assume stack at a free slot so decr.
             D:(R2);
 ;           
             VIDBUF:R0;              8 cycles = 20 up to here
+;            
 ;           The ISR must take exactly 29 machine cycles up to REFRESH (not
 ;           counting the interrupt-acknowledge cycle), as in RCA's VIP
 ;           routine. 20 so far, and NOP is 3 cycles: 3 NOPs make 29. Each
@@ -115,16 +119,43 @@ REFRESH:    DEC R0;                 [first line of the row just sent]
             D-1:D;                   and decr R0 before storing back.
             D:(--R0);
 ;
-            LDXA;       STK++:D    
-            D>>DF:D;                Restore DF
-            LDXA;       STK++:D;     and D
+            /ISREXIT;
 ;
-            /ISRE;
+;
+ISR_STRIP:  DEC R2;                 Can't assume stack at a free slot so decr.
+            SAV;                    Save T (X,P)
+            DEC R2;                 SAV does not move R2 so we must
+            D:STK;                  Push D
+            D<<DF:D;                DF into D, push D
+            D:(R2);
+;           
+            VIDSTRIP:R0;            8 cycles = 20 up to here
+;
+DMA_LOOP:
+            ; Scanline A (first pass of current 8-byte row):
+            ; [DMA steals 8 cycles here -> R0 advances by +8]
+            GLO     R0              ; (2 cycles) Get R0.0 (now start + 8)
+            SMI     8               ; (2 cycles) Subtract 8 to repeat same row
+            PLO     R0              ; (2 cycles) Total = 6 cycles!
+
+            ; Scanline B (second pass of current 8-byte row):
+            ; [DMA steals 8 cycles here -> R0 advances by +8 to next row]
+            GLO     R0              ; (2 cycles) Check if we reached end of 128 bytes
+            XRI     LOW(VIDSTRIP)+128   ; (2 cycles) Compare with end offset
+            BNZ     DMA_LOOP        ; (2 cycles) Total = 6 cycles! Loop if not done
+
+            ; --- Early Exit: Shut off display after 32 scanlines ---
+            ; [DMA steals 8 cycles on final line before OUT 1 takes effect]
+            OUT     1               ; (2 cycles) Turn off CDP1861 display & DMA!
+            DEC     R2              ; (2 cycles) Compensate R2 (OUT increments RX=2)
+;
+            /ISREXIT;    
 ;
 ; ---- Data Areas
 ;
             ALIGN 2;
 FRAMECTR:   DB 0;
+REARM_FLAG: DB 0;
 ;
             ORG 0x0100
 ;
@@ -133,7 +164,7 @@ VIDSIZ:     EQU 512;
 VIDBUF:     DS VIDSIZ;
 VIDBUFE:    EQU $-1;
 ;
-; ORG 0x0300 so low reg is simple 0-63 index.
+; ORG 0x0400 so low reg is simple 0-63 index.
 BOARD:      DS 64;
 ;
 ; ---- 8x8 MONOCHROME SPRITE BITMAPS
@@ -161,7 +192,11 @@ SPR_UNUSED2:    ; Index 6 (Offset +48): Padding
             DB 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
 ;
 SPR_P2_KING:    ; Index 7 (Offset +56): Solid Disc + Hollow Center
-            DB 0x3C, 0x7E, 0xFF, 0xE7, 0xE7, 0xFF, 0x7E, 0x3C            
+            DB 0x3C, 0x7E, 0xFF, 0xE7, 0xE7, 0xFF, 0x7E, 0x3C
+;
+; Alternate video area for "thinking" status line.
+VIDSTRIP:   DB 0x3C, 0x42, 0x81, 0x99, 0x99, 0x81, 0x42, 0x3C;
+            DS 120          
 ;
 ; ---- Sprite Rendering
 ; Since every square is 1 byte wide by 8 bytes tall, blitting a square requires zero bit-shifting:
@@ -215,14 +250,14 @@ REDRAW_LP:
 ; Uses:   R7, R8, R9, RB.0 (line counter)
 ;
 DRAW_SQUARE:
-        PLO     R7              ; Save square index temporarily in R7.0
+            PLO     R7              ; Save square index temporarily in R7.0
 ;
-        ; --- Step 1: Compute VRAM top-left pointer (R8) from Index (R7.0) ---
-        GLO     R7              ; D = 00rr rccc
-        ANI     0x20            ; Isolate Row bit 2 (0x20 = row >= 4)
-        BZ      TOP_HALF        ; If 0, square is in top half (Page 0x01)
-        LDI     1+HIGH(VIDBUF);   Else square is in bottom half (Page 0x02)
-        BR      SET_VHI
+            ; --- Step 1: Compute VRAM top-left pointer (R8) from Index (R7.0) ---
+            GLO     R7              ; D = 00rr rccc
+            ANI     0x20            ; Isolate Row bit 2 (0x20 = row >= 4)
+            BZ      TOP_HALF        ; If 0, square is in top half (Page 0x01)
+            LDI     1+HIGH(VIDBUF);   Else square is in bottom half (Page 0x02)
+            BR      SET_VHI
 TOP_HALF:
         LDI     HIGH VIDBUF;    ; Page 0x01
 SET_VHI:
@@ -306,24 +341,40 @@ CUR_LP:
         BNZ     CUR_LP
         SEP     R5
 ;
-GET_INPUT:      ;
+; Switch to 128-byte Top Status Strip Mode
 ;
-; Rules Engine. Scan all squares belonging to the active player.
-; Check diagonal offsets: -9, -7 (up-left, up-right) and +7, +9 (down-left, down-right), filtered by direction unless Bit 2 (King) is set, and guarded against column wrap-around (Col == 0 or Col == 7).
-; Forced Jump Rule: Check jump offsets (-18, -14, +14, +18) first. If any jump exists in the move list, discard all non-jump slides.
+; My SCRT disables interrupts so we can change R1 with no problem.
+SET_STRIP_MODE:
+            ISR_STRIP:R1;
+            RETN;
 ;
-GEN_MOVES:      ;
+; Switch to Full 512-byte (64x64) Board Mode
+SET_FULL_MODE:
+            ISR_FULL:R1;
+            INP     1               ; Ensure display is ON (if coming from early-exit)
+            RETN;
 ;
-; Move piece byte to destination, clear source byte, clear jumped middle square (if distance = 14 or 18), and promote to King (ORI 0x04) if Row == 0 or Row == 7.
-; If a jump occurred, re-run jump check from the new square to handle multi-jump chains before passing the turn.
+REARM_STRIP:
+            REARM_FLAG:RF;
+            (RF):D;
 ;
-EXEC_MOVE:      ;
+            EF1=1? /WAIT_END        ; If EF1 is still active (B1 branches when EF1=1),
+                                    ; we are still in/near display window -> wait!
 ;
-; Optional 1-Player Mode. Evaluate all legal moves with a lightweight 2-ply search or 
-;   heuristic scorer (+10 per capture, +5 for promotion, +2 for edge safety, 
-;   -8 if landing square can be jumped next turn).
+            ; EF1 is now inactive (0) — we are safely in vertical blanking
+            D<>0? /REARM_DONE      ; If flag != 0, already armed -> skip
 ;
-CPU_TURN:       ;
+            ; Re-arm display for the upcoming frame
+            INP 1;                   Turn CDP1861 display ON for next frame
+;
+            1:D:(RF);                Mark as armed so we don't fire INP 1 repeatedly
+;
+REARM_DONE: RETN;
+;
+WAIT_END:
+            ; Still inside display/sync window; clear flag so we arm once EF1 drops
+            0:D:(RF);
+            RETN;
 ;
 ; ---- Initialize Board
 ;
@@ -411,7 +462,15 @@ MAIN:       ;
 ;
             INP 1;                  Turn Pixie on
 ;
-            EF4=0? /.               Run until Input pressed.
+WAITKEY:    EF4=0? {@REARM_STRIP, /WAITKEY};      Run until Input pressed
+            EF4=1? /.;                and released.
+;
+            R1.0:D;
+            D-LOW(ISR_FULL):D;
+            D=0? {@SET_STRIP_MODE, /WAITKEY};
+            @SET_FULL_MODE;
+            /WAITKEY;
+;                       
             OUT 1;                  Pixie and 
             DIS;                     interrupts off.
 ;

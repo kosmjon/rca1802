@@ -59,6 +59,11 @@ pub struct Cdp1861 {
     pub(crate) frame: [u8; FRAME_BYTES],
     /// Set when a frame has been completed (or the display turned off); cleared by the reader.
     pub frame_ready: bool,
+    /// The display was on for at least one active line of the current frame.
+    /// A program may show only the top lines and then switch the display off
+    /// (`OUT 1`) to stop the DMA cycle-stealing for the rest of the frame; the
+    /// frame is still published, with the lines after the switch-off blank.
+    shown: bool,
 }
 
 impl Default for Cdp1861 {
@@ -77,17 +82,25 @@ impl Cdp1861 {
             line_delay: 0,
             frame: [0; FRAME_BYTES],
             frame_ready: false,
+            shown: false,
         }
     }
 
-    /// Display on/off (INP 1 / OUT 1). Turning it off publishes a blank frame.
+    /// Display on/off (INP 1 / OUT 1). Turning it off between frames publishes a
+    /// blank frame. Turning it off during the active area keeps the lines already
+    /// drawn: the rest of the frame's lines are committed blank, and the frame is
+    /// published at the end of the active area, as a TV would show it.
     pub fn set_on(&mut self, on: bool) {
-        if self.on && !on {
+        if self.on && !on && !self.in_active_area() {
             self.frame = [0; FRAME_BYTES];
             self.frame_ready = true;
         }
+        // Turning on mid-line starts the line afresh. Turning off keeps the
+        // bytes this line already received: they were sent to the screen.
+        if on && !self.on {
+            self.line_bytes = 0;
+        }
         self.on = on;
-        self.line_bytes = 0;
     }
 
     pub fn is_on(&self) -> bool {
@@ -153,9 +166,15 @@ impl Cdp1861 {
         for _ in 0..n {
             let next = self.cycle + 1;
             if self.in_active_area() && next.is_multiple_of(CYCLES_PER_LINE) {
+                if self.on || self.line_bytes > 0 {
+                    self.shown = true;
+                }
                 self.commit_line();
-                if next == END_ACTIVE_CYCLE && self.on {
-                    self.frame_ready = true;
+                if next == END_ACTIVE_CYCLE {
+                    if self.shown {
+                        self.frame_ready = true;
+                    }
+                    self.shown = false;
                 }
             }
             self.cycle = if next == FRAME_CYCLES { 0 } else { next };
@@ -168,12 +187,12 @@ impl Cdp1861 {
         let idx = (self.line() - FIRST_ACTIVE_LINE) as usize * BYTES_PER_LINE;
         let row = &mut self.frame[idx..idx + BYTES_PER_LINE];
         row.fill(0);
-        if self.on {
-            let d = self.line_delay as usize;
-            for k in 0..self.line_bytes as usize {
-                if d + k < BYTES_PER_LINE {
-                    row[d + k] = self.line_buf[k];
-                }
+        // Bytes only arrive while the display is on, so draw whatever this line
+        // received, even if the display was switched off later in the line.
+        let d = self.line_delay as usize;
+        for k in 0..self.line_bytes as usize {
+            if d + k < BYTES_PER_LINE {
+                row[d + k] = self.line_buf[k];
             }
         }
         self.line_bytes = 0;

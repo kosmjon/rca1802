@@ -1,0 +1,24 @@
+;
+                public GET_INPUT
+GET_INPUT:      ;
+;
+; Rules Engine. Scan all squares belonging to the active player.
+; Check diagonal offsets: -9, -7 (up-left, up-right) and +7, +9 (down-left, down-right), filtered by direction unless Bit 2 (King) is set, and guarded against column wrap-around (Col == 0 or Col == 7).
+; Forced Jump Rule: Check jump offsets (-18, -14, +14, +18) first. If any jump exists in the move list, discard all non-jump slides.
+;
+                public GEN_MOVES
+GEN_MOVES:      ;
+;
+; Move piece byte to destination, clear source byte, clear jumped middle square (if distance = 14 or 18), and promote to King (ORI 0x04) if Row == 0 or Row == 7.
+; If a jump occurred, re-run jump check from the new square to handle multi-jump chains before passing the turn.
+;
+                public EXEC_MOVE
+EXEC_MOVE:      ;
+;
+; Optional 1-Player Mode. Evaluate all legal moves with a lightweight 2-ply search or 
+;   heuristic scorer (+10 per capture, +5 for promotion, +2 for edge safety, 
+;   -8 if landing square can be jumped next turn).
+;
+                public CPU_TURN
+CPU_TURN:       ;
+;
