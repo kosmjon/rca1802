@@ -343,14 +343,29 @@ CUR_LP:
 ;
 ; Switch to 128-byte Top Status Strip Mode
 ;
-; My SCRT disables interrupts so we can change R1 with no problem.
+; R1 is changed in two halves, so interrupts are off around it: an interrupt
+; between the halves would jump to a half-old, half-new address. SCRT does
+; not turn them off (it would hold them off too long for the 1861), and this
+; DIS ... RET window is 12 cycles, well under the 28 the 1861 allows.
 SET_STRIP_MODE:
+            SEX R3
+            DIS;                    interrupts off (X=2, P=3)
+            DB 0x23
             ISR_STRIP:R1;
+            SEX R3
+            RET;                    interrupts on (X=2, P=3)
+            DB 0x23
             RETN;
 ;
 ; Switch to Full 512-byte (64x64) Board Mode
 SET_FULL_MODE:
+            SEX R3
+            DIS;                    interrupts off (X=2, P=3)
+            DB 0x23
             ISR_FULL:R1;
+            SEX R3
+            RET;                    interrupts on (X=2, P=3)
+            DB 0x23
             INP     1               ; Ensure display is ON (if coming from early-exit)
             RETN;
 ;

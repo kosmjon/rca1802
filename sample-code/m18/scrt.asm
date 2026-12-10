@@ -6,10 +6,14 @@
 ;       SEP R4
 ;       DW addr
 ;
+; Interrupts stay enabled throughout. An earlier version wrapped each call
+; and return in DIS ... RET, which kept interrupts off for about 32 machine
+; cycles; the CDP1861 (Pixie) holds its interrupt request for only 28, so
+; frames were dropped. Interrupt routines must step R2 down before they use
+; the stack (as the Pixie ones do), so nothing here needs protecting.
+;
 SCALLE: SEP R3;                 R3 POINTS TO SUBROUTINE
-SCALL:  SEX R4;                 PC=R4, INHIBIT INTERRUPTS
-        DIS
-        DB $24;                 2:X,4:P
+SCALL:  SEX R2;                 X = STACK
         PHI RF ; Preserve D
         GHI R6 ; R6:STK
         STXD
@@ -24,17 +28,12 @@ SCALL:  SEX R4;                 PC=R4, INHIBIT INTERRUPTS
         LDA R6 ; (R6++):R3.0
         PLO R3
         GHI RF
-        SEX R4
-        RET;                    PERMIT INTERRUPTS
-        DB $24
         BR SCALLE ; BRANCH TO EXITA
 ;
 ; Standard Call and Return Technique (SCRT) RETURN
 ;
 SRETNE: SEP R3
-SRETN:  SEX R5;                INHIBIT INTERRUPTS
-        DIS
-        DB $25;                see notes on DIS and RET
+SRETN:  SEX R2;                X = STACK
         PHI RF ; SAVE D
         GHI R6 ; R6:R3
         PHI R3
@@ -46,8 +45,5 @@ SRETN:  SEX R5;                INHIBIT INTERRUPTS
         LDX
         PHI R6
         GHI RF
-        SEX R5
-        RET;                    PERMIT INTERRUPTS
-        DB $25;                 see notes on DIS and RET
         BR SRETNE ; BRANCH TO EXITR. THIS WILL CAUSE
 ;                                execution to resume after call.

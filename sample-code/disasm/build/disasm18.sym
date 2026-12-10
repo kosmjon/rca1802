@@ -1,6 +1,6 @@
-INPUT                01b0
-OPCODE_TBL           01d8
-OPCODES              01d8
+INPUT                01a6
+OPCODE_TBL           01ce
+OPCODES              01ce
 PDRIVER              0400
 OUTPT                0400
 PDINIT               048b

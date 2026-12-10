@@ -1,3 +1,5 @@
+; GENERATED FILE -- DO NOT HAND-EDIT.
+; Transpiled by mol1802 from disassembler.m18; edit that file and rebuild instead.
         ORG 0x0000
 ;
 ; TITLE('DISASSEMBLER VER 3.0') 12/20/81
