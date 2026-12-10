@@ -193,7 +193,7 @@ RG_END: LDI     0x70                    ; row 7
         DW      CLR_BOARD
         SEP     R4
         DW      REDRAW_ALL
-        LDI     2
+        LDI     0                       ; show the board (screen 0)
         PLO     RF
         SEP     R4
         DW      PIX_SHOW

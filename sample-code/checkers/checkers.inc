@@ -15,10 +15,11 @@ MAXMOVES    EQU     21                  ; moves kept per position
 ; ---- Search frames ---------------------------------------------------------------
 ; One 128-byte frame per ply (search depth level) at FRAMES + ply*0x80: the
 ; position's move list and the search state. Ply 14 is the deepest the
-; search goes; ply 15 (UIFRAME) is used for the player's moves.
-FRAMES      EQU     0x6800              ; 6800-6FFF
-UIFRAME     EQU     0x6F80              ; ply 15
-LASTPLY_HI  EQU     0x6F                ; page of ply 14: evaluate, don't search
+; search goes; ply 15 (UIFRAME) is used for the player's moves. FRAMES must
+; start on a page (see the memory map in checkers-main.m18).
+FRAMES      EQU     0x2200              ; 2200-29FF
+UIFRAME     EQU     FRAMES+0x780        ; ply 15
+LASTPLY_HI  EQU     HIGH(FRAMES+0x700)  ; page of ply 14: evaluate, don't search
 ;
 F_CNT       EQU     0x00                ; number of moves
 F_JMP       EQU     0x01                ; 1 = they are jumps (compulsory)
