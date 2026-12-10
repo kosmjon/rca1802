@@ -8,7 +8,7 @@
 
 import { FrontPanel } from './panel.js';
 import { PixieScreen } from './pixie.js';
-import { Vid1Terminal } from './terminal.js';
+import { Vid1Terminal, keyToCode } from './terminal.js';
 import { hex4 } from './storage.js';
 import { Debugger } from './debugger.js';
 
@@ -29,6 +29,19 @@ const panel = new FrontPanel(send);
 const pixie = new PixieScreen(document.getElementById('pixie'));
 const term = new Vid1Terminal(document.getElementById('vid1'), send);
 const debug = new Debugger(send);
+
+// Typing on the Pixie screen goes to the parallel keyboard (if fitted). The
+// VID-1 terminal also feeds it, but it is hidden while the Pixie tab shows.
+{
+  const canvas = document.getElementById('pixie');
+  canvas.addEventListener('mousedown', () => canvas.focus());
+  canvas.addEventListener('keydown', (e) => {
+    const code = keyToCode(e, document.getElementById('upper-case').checked);
+    if (code === null) return;
+    e.preventDefault();
+    send({ type: 'pkey', code });
+  });
+}
 
 const $ = (id) => document.getElementById(id);
 const speedLabel = $('speed');

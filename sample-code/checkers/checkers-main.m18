@@ -11,8 +11,9 @@
 ; ---- Memory Map (32K RAM)
 ;
 ;   0000-        start-up, SCRT, main flow, board drawing, display helpers,
-;                message text; then the library and checkers-game (placed
-;                by the linker)
+;                message text; then the library, checkers-play, checkers-ai
+;                and checkers-tables (placed by the linker)
+;   6800-6FFF    the CPU's search frames (checkers.inc)
 ;   7000-75FF    PIX_SCREENS: screens 0, 1, 2 (512 bytes each)
 ;   7680-76FF    PIX_VBUF: the status strip (128 bytes, ends on a page)
 ;   7700-773F    BOARD: 64 bytes, one per square (page-aligned: the low byte
@@ -59,8 +60,10 @@ SPIN_POS:   EQU PIX_VBUF+4*8+6;         spinner, strip rows 4-11, byte 6
 ;
 POLL_RATE:  EQU 12;
 ;
-            PUBLIC DISPLAY_POLL
-            EXTRN GET_INPUT, CPU_TURN
+            PUBLIC DISPLAY_POLL, SPIN_TICK, WAIT_INPUT, WAIT_FRAMES
+            PUBLIC BOARD, BOARD_SCR, DRAW_SQUARE, TOGGLE_CURSOR
+            PUBLIC INIT_BOARD, CLR_BOARD, REDRAW_ALL
+            EXTRN CHOOSE_INPUT, WAIT_GO, RUN_GAME;      checkers-play
 ;
 ; ---- Init and Startup
 ;
@@ -86,7 +89,8 @@ MAIN:       @BUILD_MSGS;            screens 0 and 1, display still off
             LDI POLL_RATE;
             PLO RF;
             @PIX_RATE;
-            @WAIT_INPUT;
+            @CHOOSE_INPUT;          first key: INPUT = hex keypad,
+;                                    a keyboard key = ASCII keyboard
 ;
             LDI 1;                  show the second message screen
             PLO RF;
@@ -94,7 +98,7 @@ MAIN:       @BUILD_MSGS;            screens 0 and 1, display still off
             @INIT_BOARD;            and build the board on screen 2
             @CLR_BOARD;              while it is showing
             @REDRAW_ALL;
-            @WAIT_INPUT;
+            @WAIT_GO;               INPUT or a key, by the chosen mode
             LDI 2;                  show the board
             PLO RF;
             @PIX_SHOW;
@@ -103,12 +107,7 @@ MAIN:       @BUILD_MSGS;            screens 0 and 1, display still off
             @WAIT_FRAMES;            longer showing, so DRAW_STRIP can use
             @DRAW_STRIP;             it as scratch for "THINKING..."
 ;
-GAME_LOOP:  @GET_INPUT;             player's move (TODO in checkers-game)
-            @WAIT_INPUT;            for now: INPUT ends the player's turn
-            @PIX_STRIP;             "THINKING..." while the CPU searches
-            @CPU_TURN;
-            @PIX_FULL;              back to the board
-            /GAME_LOOP;
+            @RUN_GAME;              the games (checkers-play), for ever
 ;
 ; ============================================================================
 ; Board drawing and set-up
@@ -321,6 +320,9 @@ SPR_P2_KING:    ; Index 7 (Offset +56): Solid Disc + Hollow Center
 DISPLAY_POLL:
         SEP     R4
         DW      PIX_POLL
+; SPIN_TICK: just the spinner part (the CPU's search re-arms the strip
+; itself). Changes D, DF, RF only.
+SPIN_TICK:
         LDI     HIGH(PIX_FRAME) ; new frame since the last call?
         PHI     RF
         LDI     LOW(PIX_FRAME)

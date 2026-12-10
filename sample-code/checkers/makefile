@@ -14,7 +14,7 @@ OUT_DIR 	= build
 HEX_OUT		= checkers.hex
 # Modules to build and link: list base names only, separated by single spaces.
 # To add a module, add its name here.
-MODS = checkers-main checkers-game
+MODS = checkers-main checkers-play checkers-ai checkers-tables
 # Expands to build\a.obj build\b.obj ...  NMAKE cannot nest $(OUT_DIR) inside
 # the substitution, so the directory name is repeated literally; keep it in
 # step with OUT_DIR.
@@ -47,6 +47,22 @@ pixielib:
 {.\}.m18{$(OUT_DIR)\}.obj:
 	@if not exist "$(OUT_DIR)" mkdir "$(OUT_DIR)"
 	$(M18) $(M18FLAGS) -o $(@R).asm --assemble-out $@ $<
+# checkers-play is several pages long: branches that cross a page are long
+# (LBZ ...). Assembled without -r, so the linker leaves them long; with -r it
+# shortens some, the code after them moves, and a short branch elsewhere can
+# end up crossing a page.
+$(OUT_DIR)\checkers-play.obj: checkers-play.asm checkers.inc
+	@if not exist "$(OUT_DIR)" mkdir "$(OUT_DIR)"
+	$(AS) --obj --listing=$(@R).lst -o $@ checkers-play.asm
+$(OUT_DIR)\checkers-ai.obj: checkers-ai.asm checkers.inc
+	@if not exist "$(OUT_DIR)" mkdir "$(OUT_DIR)"
+	$(AS) --obj --listing=$(@R).lst -o $@ checkers-ai.asm
+$(OUT_DIR)\checkers-tables.obj: checkers-tables.asm
+	@if not exist "$(OUT_DIR)" mkdir "$(OUT_DIR)"
+	$(AS) --obj --listing=$(@R).lst -o $@ checkers-tables.asm
+# The tables are generated: edit mktables.py, not checkers-tables.asm.
+checkers-tables.asm: mktables.py
+	python mktables.py
 # Included files.
 $(OUT_DIR)\checkers-main.obj: checkers-msgs.asm $(PIXDIR)\pixie.inc ..\m18\scrt.m18
 # Link all objects into the final image; the main module first (it is ORG'd

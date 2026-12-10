@@ -18,5 +18,9 @@
   {
     "file": "enhvidmon.json",
     "label": "ENHVIDMON"
+  },
+  {
+    "file": "pixie-parallelkb.json",
+    "label": "pixie-parallelkb"
   }
 ]

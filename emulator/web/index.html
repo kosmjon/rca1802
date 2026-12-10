@@ -64,8 +64,9 @@
         </div>
       </div>
       <div id="pane-pixie" class="pane" role="tabpanel" hidden>
-        <canvas id="pixie" width="64" height="128" class="pixie"></canvas>
+        <canvas id="pixie" width="64" height="128" class="pixie" tabindex="0"></canvas>
         <div class="toolbar">
+          <span class="hint">click the screen to type on the parallel keyboard (if fitted)</span>
           <label class="opt"><input type="checkbox" id="scanlines" checked> scanlines</label>
           <label class="opt"><input type="checkbox" id="pixie-auto" checked> switch to this tab when the display turns on</label>
         </div>
@@ -212,6 +213,6 @@
 
   <!-- BUILD VERSION: the ?v= below busts caches of the whole module graph on
        each deploy. build-web.cmd / the Pages workflow stamp a fresh value in. -->
-  <script type="module" src="js/main.js?v=20261209162149"></script>
+  <script type="module" src="js/main.js?v=20261210050330"></script>
 </body>
 </html>

@@ -19,11 +19,11 @@ BUILD_MSGS:
         DB      0x0D
         DB      'YOU PLAY THE',0x0D
         DB      'HOLLOW PIECES.',0x0D
-        DB      0x0D
         DB      'THE CPU PLAYS',0x0D
         DB      'THE SOLID ONES.',0x0D
-        DB      0x0D
-        DB      'INPUT: CONTINUE',0
+        DB      'JUMPS ARE FORCED',0x0D
+        DB      'PRESS INPUT',0x0D      ; the first key picks the input:
+        DB      'OR ANY KEY',0          ;  hex keypad or ASCII keyboard
 
         LDI     1                       ; ---- screen 1: how to play
         PLO     RF
@@ -33,16 +33,16 @@ BUILD_MSGS:
         DW      TXT_CLS
         SEP     R4
         DW      TXT_PRINT
-        DB      'HOW TO PLAY',0x0D
-        DB      '----------------',0x0D
-        DB      'KEYPAD:',0x0D
-        DB      ' 2 4 6 8  MOVE',0x0D
-        DB      ' 5  PICK UP/DROP',0x0D
-        DB      0x0D
-        DB      'JUMPS ARE',0x0D
-        DB      'COMPULSORY.',0x0D
-        DB      0x0D
-        DB      'INPUT: START',0
+        DB      'SQUARE= ROW,COL',0x0D  ; rows 0-9, 16 characters each
+        DB      '1-8 FROM TOP LT.',0x0D
+        DB      'KEYPAD: TYPE ROW',0x0D
+        DB      ' COL, THEN INPUT',0x0D
+        DB      'KEYBOARD: WASD,',0x0D
+        DB      ' QEZC DIAGONAL,',0x0D
+        DB      ' SPACE PICK/DROP',0x0D
+        DB      ' ESC CANCELS.',0x0D
+        DB      'PICK PIECE+DEST.',0x0D
+        DB      'INPUT/KEY: START',0
         SEP     R5
 
 ; ---- THINK_TEXT: "THINKING..." on screen 1 (no longer shown), row 0,

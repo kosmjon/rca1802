@@ -12,6 +12,7 @@
 //   {type: 'in', down}                     IN button
 //   {type: 'hex', nibble}                  hex key 0-F
 //   {type: 'key', code} / {type: 'paste', text} / {type: 'term-clear'}   VID-1
+//   {type: 'pkey', code}                    parallel keyboard only (Pixie screen)
 //   {type: 'speed', max}                   max-speed mode
 //   {type: 'load', name, base, bytes, hex} load a program into RAM
 //   {type: 'rom-add', name, base, bytes}   add a ROM (loaded now, stored for later)
@@ -430,6 +431,7 @@ async function handle(m) {
       emu.parallel_key(m.code);
       logSerial('rx', m.code & 0x7F);
       break;
+    case 'pkey': emu.parallel_key(m.code); break;   // parallel keyboard only
     case 'printer-tear-off': emu.printer_tear_off(); printerDirty = true; break;
     case 'paste':
       emu.term_paste(m.text);

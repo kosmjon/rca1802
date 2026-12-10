@@ -10,6 +10,22 @@ const CELL_W = 11;
 const CELL_H = 20;
 const PAD = 8;
 
+// A keydown event -> the ASCII code to send, or null. Ctrl+key gives the
+// control codes; `upper` folds letters to upper case.
+export function keyToCode(e, upper) {
+  const k = e.key;
+  if (e.ctrlKey && !e.altKey && k.length === 1) {
+    const c = k.toUpperCase().charCodeAt(0);
+    if (c >= 0x40 && c <= 0x5F) return c & 0x1F;        // Ctrl-@ .. Ctrl-_
+    return null;                                        // (Ctrl+V: let the paste happen)
+  }
+  if (k.length === 1 && !e.metaKey) {
+    const c = (upper ? k.toUpperCase() : k).charCodeAt(0);
+    return c < 128 ? c : null;
+  }
+  return { Enter: 13, Backspace: 8, Tab: 9, Escape: 27, Delete: 127 }[k] ?? null;
+}
+
 export class Vid1Terminal {
   constructor(canvas, send) {
     this.canvas = canvas;
@@ -52,19 +68,7 @@ export class Vid1Terminal {
   }
 
   onKey(e) {
-    let code = null;
-    const k = e.key;
-    if (e.ctrlKey && !e.altKey && k.length === 1) {
-      const c = k.toUpperCase().charCodeAt(0);
-      if (c >= 0x40 && c <= 0x5F) code = c & 0x1F;          // Ctrl-@ .. Ctrl-_
-      else if (k === 'v') return;                          // let the paste event happen
-    } else if (k.length === 1 && !e.metaKey) {
-      const s = this.upper.checked ? k.toUpperCase() : k;
-      const c = s.charCodeAt(0);
-      if (c < 128) code = c;
-    } else {
-      code = { Enter: 13, Backspace: 8, Tab: 9, Escape: 27, Delete: 127 }[k] ?? null;
-    }
+    const code = keyToCode(e, this.upper.checked);
     if (code === null) return;
     e.preventDefault();
     this.send({ type: 'key', code });
