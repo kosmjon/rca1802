@@ -25,7 +25,7 @@ mod prelex;
 mod tokens;
 mod xtrack;
 
-pub use includes::rewrite_m18_includes;
+pub use includes::{is_m18, rewrite_includes, rewrite_m18_includes};
 
 use ast::Statement;
 use classify::Classification;

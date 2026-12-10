@@ -41,13 +41,12 @@ pixielib:
 {.\}.asm{$(OUT_DIR)\}.obj:
 	@if not exist "$(OUT_DIR)" mkdir "$(OUT_DIR)"
 	$(AS) $(ASFLAGS) --listing=$(@R).lst -o $@ $<
-# mol1802 writes the transpiled .asm beside its .m18 (default -o), not in
-# $(OUT_DIR): INCLUDEd .m18 files are rewritten to paths relative to the
-# source folder, so the .asm must live there for those paths to resolve.
-# Only the object (and its listing, via -l) go to $(OUT_DIR).
+# The transpiled .asm goes to $(OUT_DIR) too. mol1802 then also transpiles
+# each INCLUDEd .m18 into $(OUT_DIR) and rewrites the other relative
+# INCLUDE paths so they still find their files from there.
 {.\}.m18{$(OUT_DIR)\}.obj:
 	@if not exist "$(OUT_DIR)" mkdir "$(OUT_DIR)"
-	$(M18) $(M18FLAGS) --assemble-out $@ $<
+	$(M18) $(M18FLAGS) -o $(@R).asm --assemble-out $@ $<
 # Included files.
 $(OUT_DIR)\checkers-main.obj: checkers-msgs.asm $(PIXDIR)\pixie.inc ..\m18\scrt.m18
 # Link all objects into the final image; the main module first (it is ORG'd

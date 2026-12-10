@@ -139,11 +139,17 @@ fn run(args: &Args) -> Result<bool, String> {
         .clone()
         .unwrap_or_else(|| args.source.with_extension("asm"));
 
-    let generated =
-        match transpile_tree(&args.source, &output_path, &mut Vec::new(), args.max_errors)? {
-            Some(text) => text,
-            None => return Ok(false),
-        };
+    let mut out_dir = out_dir_for(&args.source, &output_path)?;
+    let generated = match transpile_tree(
+        &args.source,
+        &output_path,
+        &mut Vec::new(),
+        args.max_errors,
+        &mut out_dir,
+    )? {
+        Some(text) => text,
+        None => return Ok(false),
+    };
 
     if !args.assemble {
         return Ok(true);
@@ -269,9 +275,100 @@ fn generated_header(source: &Path) -> String {
 /// The deepest `.m18` include nesting allowed, matching `asm1802`'s limit.
 const MAX_INCLUDE_DEPTH: usize = 16;
 
+/// When the `.asm` goes to a different folder from its `.m18` (for example
+/// `-o build\x.asm`), relative `INCLUDE` paths in the source would no longer
+/// resolve from the `.asm`'s folder, which is where `asm1802` looks. Then:
+/// - every included `.m18` is transpiled into the output folder too, and its
+///   `INCLUDE` line names that `.asm` there;
+/// - every other relative `INCLUDE` (`.asm`, `.inc`, ...) is rewritten as a
+///   path from the output folder to the same file.
+///
+/// So the output folder holds all generated `.asm` and each one assembles on
+/// its own. `written` maps each `.asm` written there to its `.m18`, so two
+/// different `.m18` files with the same name are an error, not a silent
+/// overwrite.
+struct OutDir {
+    dir: PathBuf,
+    written: std::collections::HashMap<PathBuf, PathBuf>,
+}
+
+/// `Some` when `output` is in a different folder from `source` (see
+/// [`OutDir`]), creating that folder if needed; `None` when they share one,
+/// which keeps the original behavior (each `.asm` beside its `.m18`).
+fn out_dir_for(source: &Path, output: &Path) -> Result<Option<OutDir>, String> {
+    let parent = |p: &Path| match p.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    let (src_dir, out_dir) = (parent(source), parent(output));
+    std::fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
+    let canon = |d: &Path| canonical(d).map_err(|e| format!("{}: {e}", d.display()));
+    let (src_dir, out_dir) = (canon(&src_dir)?, canon(&out_dir)?);
+    Ok((src_dir != out_dir).then(|| OutDir {
+        dir: out_dir,
+        written: std::collections::HashMap::new(),
+    }))
+}
+
+/// `std::fs::canonicalize`, minus the `\\?\` prefix Windows adds to a plain
+/// drive path (`\\?\C:\x` -> `C:\x`), so messages and any path written into
+/// an `.asm` read normally. Used for every canonical path here, so paths
+/// still compare equal to each other.
+fn canonical(path: &Path) -> std::io::Result<PathBuf> {
+    let p = std::fs::canonicalize(path)?;
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        let b = rest.as_bytes();
+        if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+            return Ok(PathBuf::from(rest));
+        }
+    }
+    Ok(p)
+}
+
+/// `path` with `.` and `..` components resolved without touching the disk.
+fn normalize(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push("..");
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// A path from folder `from` to file `to` (both absolute), with `/`
+/// separators. If they share no root (different drives), `to` itself.
+fn relative_path(from: &Path, to: &Path) -> String {
+    let f: Vec<_> = from.components().collect();
+    let t: Vec<_> = to.components().collect();
+    let common = f.iter().zip(&t).take_while(|(a, b)| a == b).count();
+    if common == 0 {
+        return to.display().to_string();
+    }
+    let mut parts: Vec<String> = vec!["..".to_string(); f.len() - common];
+    parts.extend(t[common..].iter().map(|c| c.as_os_str().to_string_lossy().into_owned()));
+    parts.join("/")
+}
+
+/// The absolute, normalized path of include `name` from a file in folder
+/// `dir` (canonical if the file exists).
+fn include_target(dir: &Path, name: &str) -> PathBuf {
+    let joined = normalize(&dir.join(name));
+    canonical(&joined).unwrap_or(joined)
+}
+
 /// Transpiles `source` to `output`, first doing the same for every
-/// `INCLUDE "x.m18"` it names (each is written to a sibling `x.asm`, and the
-/// include line in `output` is rewritten to name it). Each file is
+/// `INCLUDE "x.m18"` it names (each is written to a sibling `x.asm`, or into
+/// the output folder when `out_dir` is set, and the include line in `output`
+/// is rewritten to name it). Each file is
 /// transpiled on its own: scratch-register (`R6` / `MOL1802_SCRATCH`) and
 /// `SEX` state are not shared or checked across files. Nothing is written
 /// for a file until all of its includes succeeded. Returns the generated
@@ -283,9 +380,9 @@ fn transpile_tree(
     output: &Path,
     stack: &mut Vec<PathBuf>,
     max_errors: usize,
+    out_dir: &mut Option<OutDir>,
 ) -> Result<Option<String>, String> {
-    let canonical =
-        std::fs::canonicalize(source).map_err(|e| format!("{}: {e}", source.display()))?;
+    let canonical = canonical(source).map_err(|e| format!("{}: {e}", source.display()))?;
     if stack.contains(&canonical) {
         return Err(format!(
             "{}: INCLUDE cycle (already being transpiled)",
@@ -310,18 +407,60 @@ fn transpile_tree(
         }
     };
 
-    let (generated, targets) = mol1802::rewrite_m18_includes(&generated);
+    // Rewrite the INCLUDE lines, collecting the .m18 children to transpile:
+    // (child source, child output).
+    let src_dir = canonical.parent().unwrap_or(Path::new("")).to_path_buf();
+    let mut children: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut clash: Option<String> = None;
+    let generated = mol1802::rewrite_includes(&generated, |name| {
+        let target = Path::new(name);
+        if mol1802::is_m18(name) {
+            let child_source = if target.is_absolute() {
+                target.to_path_buf()
+            } else {
+                source.parent().unwrap_or(Path::new("")).join(target)
+            };
+            match out_dir {
+                None => {
+                    children.push((child_source.clone(), child_source.with_extension("asm")));
+                    Some(format!("{}.asm", &name[..name.len() - 4]))
+                }
+                Some(od) => {
+                    let file = Path::new(child_source.file_name()?).with_extension("asm");
+                    let child_output = od.dir.join(&file);
+                    let key = include_target(&src_dir, name);
+                    if let Some(prev) = od.written.get(&child_output) {
+                        if *prev != key && clash.is_none() {
+                            clash = Some(format!(
+                                "{} and {} would both be transpiled to {}; rename one",
+                                prev.display(),
+                                key.display(),
+                                child_output.display()
+                            ));
+                        }
+                    }
+                    od.written.insert(child_output.clone(), key);
+                    children.push((child_source, child_output));
+                    Some(file.to_string_lossy().into_owned())
+                }
+            }
+        } else {
+            // Another file (.asm, .inc, ...): asm1802 resolves it from the
+            // output .asm's folder, so point at the same file from there.
+            let od = out_dir.as_ref()?;
+            if target.is_absolute() {
+                return None;
+            }
+            Some(relative_path(&od.dir, &include_target(&src_dir, name)))
+        }
+    });
+    if let Some(e) = clash {
+        return Err(e);
+    }
     let generated = format!("{}{generated}", generated_header(source));
     stack.push(canonical);
-    for target in &targets {
-        let target_path = Path::new(target);
-        let child_source = if target_path.is_absolute() {
-            target_path.to_path_buf()
-        } else {
-            source.parent().unwrap_or(Path::new("")).join(target_path)
-        };
-        let child_output = child_source.with_extension("asm");
-        if transpile_tree(&child_source, &child_output, stack, max_errors)?.is_none() {
+    for (child_source, child_output) in &children {
+        if transpile_tree(child_source, child_output, stack, max_errors, out_dir)?.is_none() {
             stack.pop();
             return Ok(None);
         }

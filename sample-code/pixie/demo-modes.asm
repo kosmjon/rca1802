@@ -49,7 +49,8 @@ START:  DIS                             ; X=0, P=0, interrupts off
         PLO     R3
         SEP     R3
 
-        INCLUDE "../m18/scrt.asm"       ; the checkers SCRT (SCALL, SRETN)
+        INCLUDE "build/scrt.asm"        ; the checkers SCRT (SCALL, SRETN),
+                                        ;  transpiled by the makefile
 
 MAIN:   SEX     R2
         LDI     HIGH(PIX_FRAME)

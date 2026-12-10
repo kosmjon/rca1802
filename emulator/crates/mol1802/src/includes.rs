@@ -8,26 +8,46 @@
 /// Everything else on the line (label, quotes, comment) and all other lines
 /// are left untouched.
 pub fn rewrite_m18_includes(text: &str) -> (String, Vec<String>) {
-    let mut out = String::with_capacity(text.len());
     let mut targets = Vec::new();
-    for line in text.split_inclusive('\n') {
-        match m18_name_span(line) {
-            Some((start, end)) => {
-                let name = &line[start..end];
-                targets.push(name.to_string());
-                out.push_str(&line[..end - 4]);
-                out.push_str(".asm");
-                out.push_str(&line[end..]);
-            }
-            None => out.push_str(line),
-        }
-    }
+    let out = rewrite_includes(text, |name| {
+        is_m18(name).then(|| {
+            targets.push(name.to_string());
+            format!("{}.asm", &name[..name.len() - 4])
+        })
+    });
     (out, targets)
 }
 
-/// The byte span of the file name on an `INCLUDE` line whose name ends in
-/// `.m18`, or `None` for any other line.
-fn m18_name_span(line: &str) -> Option<(usize, usize)> {
+/// Whether an include name ends in `.m18` (case-insensitively).
+pub fn is_m18(name: &str) -> bool {
+    let b = name.as_bytes();
+    b.len() >= 4 && b[b.len() - 4..].eq_ignore_ascii_case(b".m18")
+}
+
+/// Calls `f` with the file name of every `INCLUDE` line, in order. Where `f`
+/// returns a new name, the line's name is replaced with it; everything else
+/// on the line (label, quotes, comment) and all other lines are unchanged.
+pub fn rewrite_includes(text: &str, mut f: impl FnMut(&str) -> Option<String>) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        match include_name_span(line) {
+            Some((start, end)) => match f(&line[start..end]) {
+                Some(new) => {
+                    out.push_str(&line[..start]);
+                    out.push_str(&new);
+                    out.push_str(&line[end..]);
+                }
+                None => out.push_str(line),
+            },
+            None => out.push_str(line),
+        }
+    }
+    out
+}
+
+/// The byte span of the file name on an `INCLUDE` line, or `None` for any
+/// other line.
+fn include_name_span(line: &str) -> Option<(usize, usize)> {
     let s = line.as_bytes();
     if s.is_empty() || s[0] == b';' || s[0] == b'*' {
         return None;
@@ -57,14 +77,7 @@ fn m18_name_span(line: &str) -> Option<(usize, usize)> {
             arg.find([' ', '\t', ';', '\r', '\n']).unwrap_or(arg.len()),
         ),
     };
-    let end = start + len;
-    let name = &line[start..end];
-    let bytes = name.as_bytes();
-    if bytes.len() >= 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".m18") {
-        Some((start, end))
-    } else {
-        None
-    }
+    (len > 0).then_some((start, start + len))
 }
 
 #[cfg(test)]
@@ -105,6 +118,21 @@ mod tests {
         let (t, n) = rewrite_m18_includes(src);
         assert_eq!(t, src);
         assert!(n.is_empty());
+    }
+
+    #[test]
+    fn rewrite_includes_sees_every_include_and_replaces_only_where_asked() {
+        let src = "  INCLUDE \"a.inc\" ; x\n  NOP\n  include 'b.m18'\n; INCLUDE \"c.asm\"\n";
+        let mut seen = Vec::new();
+        let out = rewrite_includes(src, |n| {
+            seen.push(n.to_string());
+            (n == "a.inc").then(|| "../lib/a.inc".to_string())
+        });
+        assert_eq!(seen, vec!["a.inc", "b.m18"]);
+        assert_eq!(
+            out,
+            "  INCLUDE \"../lib/a.inc\" ; x\n  NOP\n  include 'b.m18'\n; INCLUDE \"c.asm\"\n"
+        );
     }
 
     #[test]

@@ -30,11 +30,13 @@ all: $(OUT_DIR)\demo-text.hex $(OUT_DIR)\demo-modes.hex
 # Included files: rebuild the objects that use them when they change.
 $(OUT_DIR)\pixie_font.obj: font3x5.asm
 $(OUT_DIR)\demo-text.obj $(OUT_DIR)\demo-modes.obj: pixie.inc
-$(OUT_DIR)\demo-modes.obj: ..\m18\scrt.asm
+$(OUT_DIR)\demo-modes.obj: $(OUT_DIR)\scrt.asm
 
-# demo-modes includes the checkers SCRT, transpiled from its .m18.
-..\m18\scrt.asm: ..\m18\scrt.m18
-	$(M18) ..\m18\scrt.m18
+# demo-modes includes the checkers SCRT, transpiled from its .m18 into
+# $(OUT_DIR) (generated files stay out of the source folders).
+$(OUT_DIR)\scrt.asm: ..\m18\scrt.m18
+	@if not exist "$(OUT_DIR)" mkdir "$(OUT_DIR)"
+	$(M18) -o $@ ..\m18\scrt.m18
 
 # The main program first: it is ORG'd at 0000; the library PROCs go after it.
 $(OUT_DIR)\demo-text.hex: $(OUT_DIR)\demo-text.obj $(LIB_CORE) $(LIB_TEXT)

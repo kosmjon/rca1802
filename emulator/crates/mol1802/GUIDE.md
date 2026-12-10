@@ -123,6 +123,20 @@ is limited to 16 levels. Includes of anything else (`.asm`, ...) are left
 alone. Nothing is written for a file until all its includes succeeded, and
 a diagnostic from an included file names that file.
 
+When `-o` puts the `.asm` in a different folder from the `.m18` (for
+example `-o build\x.asm`, to keep generated files out of the source
+folder), the include paths are adjusted so they still work from there:
+
+- every included `.m18` is transpiled into that folder too (`build\x.asm`),
+  and its `INCLUDE` line names that file;
+- every other relative include (`.asm`, `.inc`, ...) is rewritten as a path
+  from that folder to the same file (`INCLUDE "../msgs.asm"`).
+
+So the output folder holds all the generated `.asm`, and each one also
+assembles on its own with `asm1802`. Two different included `.m18` files
+with the same name (`a\x.m18` and `b\x.m18`) would both become
+`build\x.asm`, so that is an error; rename one.
+
 Each file is transpiled **on its own**, with no checks across files.
 Notably, a file that uses register-to-register arithmetic gets its own `R6`
 scratch setup at its start and its own `MOL1802_SCRATCH` byte at its end,
