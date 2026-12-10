@@ -71,49 +71,57 @@ POLL_RATE:  EQU 12;
             PUBLIC INIT_BOARD, CLR_BOARD, REDRAW_ALL
             EXTRN CHOOSE_INPUT, WAIT_GO, RUN_GAME;      checkers-play
 ;
+; PTR reg, addr       reg = addr
+PTR     MACRO   REG, ADDR
+        LDI     HIGH(ADDR)
+        PHI     REG
+        LDI     LOW(ADDR)
+        PLO     REG
+        ENDM
+;        
 ; ---- Init and Startup
 ;
             ORG 0x0000;
 ;
             DIS;                    X=0, P=0, interrupts off
             DB 0x00
-            STACK:R2;
-            SCALL:R4;
-            SRETN:R5;
-            MAIN:R3;
+            PTR R2, STACK;
+            PTR R4, SCALL;
+            PTR R5, SRETN;
+            PTR R3, MAIN;
             SEX R2;
             SEP R3;                 
 ;
-            include "../m18/scrt.m18"
+            include "scrt.asm"
 ;
 ; ---- Main flow
 ;
-MAIN:       @BUILD_MSGS;            screens 0 and 1, display still off
+MAIN:       CALL BUILD_MSGS;        screens 0 and 1, display still off
             LDI 1;                  full mode, screen 0; display and
             PLO RF;                  interrupts on
-            @PIX_INIT;
+            CALL PIX_INIT;
             LDI POLL_RATE;
             PLO RF;
-            @PIX_RATE;
-            @CHOOSE_INPUT;          first key: INPUT = hex keypad,
+            CALL PIX_RATE;
+            CALL CHOOSE_INPUT;      first key: INPUT = hex keypad,
 ;                                    a keyboard key = ASCII keyboard
 ;
             LDI 1;                  show the second message screen
             PLO RF;
-            @PIX_SHOW;
-            @INIT_BOARD;            and build the board on screen 0 (over
-            @CLR_BOARD;              the welcome text) while it is showing
-            @REDRAW_ALL;
-            @WAIT_GO;               INPUT or a key, by the chosen mode
-            LDI 0;                  show the board
+            CALL PIX_SHOW;
+            CALL INIT_BOARD;        and build the board on screen 0 (over
+            CALL CLR_BOARD;          the welcome text) while it is showing
+            CALL REDRAW_ALL;
+            CALL WAIT_GO;           INPUT or a key, by the chosen mode
+            LDI 0;                   show the board
             PLO RF;
-            @PIX_SHOW;
+            CALL PIX_SHOW;
             LDI 2;                  PIX_SHOW takes effect next frame: after
             PLO RE;                  2 frame counts screen 1 is surely no
-            @WAIT_FRAMES;            longer showing, so DRAW_STRIP can use
-            @DRAW_STRIP;             it as scratch for "THINKING..."
+            CALL WAIT_FRAMES;        longer showing, so DRAW_STRIP can use
+            CALL DRAW_STRIP;         it as scratch for "THINKING..."
 ;
-            @RUN_GAME;              the games (checkers-play), for ever
+            CALL RUN_GAME;          Run the game (checkers-play), for ever
 ;
 ; ============================================================================
 ; Board drawing and set-up
@@ -129,7 +137,7 @@ REDRAW_ALL:
 ;
 REDRAW_LP:
             GLO RA              ; D = square index (0..63)
-            @DRAW_SQUARE        ; (SCRT passes D through, in RF.1)
+            CALL DRAW_SQUARE        ; (SCRT passes D through, in RF.1)
             DEC RA              ; Next square down
             GLO RA              ; Check if wrapped past 0 (0xFF)
             XRI 0xFF            ; Z=1 if RA.0 == 0xFF
