@@ -102,13 +102,32 @@ TK_OK\@:
 ;   BL_GET_MOVE      D = the locked square (the only piece that may move,
 ;                    selected for the player and not droppable), or NONE.
 ;                    The player picks a move from UI_MOVES -> BL_FROM,
-;                    BL_TO, BL_EXTRA (the entry's), D = 1.
+;                    BL_TO, BL_EXTRA (the entry's), D = 1; or gives a game
+;                    command (BL_CMDKEYS, BL_CMDPADS) -> BL_CMD, D = 0.
+;   BL_GET_KEY       wait for a key -> D = ASCII (letters upper case).
+;                    Keyboard: the key, INPUT = Enter (0D). Keypad: on
+;                    INPUT, the latch's low digit (30-39, 41-46) if it was
+;                    typed since the call, else Enter.
 ;   BL_INMODE        (byte) 0 hex keypad, 1 ASCII keyboard
 ;   BL_KEYTAB        (word) the keyboard's cursor-key table: key, row step,
 ;                    column step, ..., 0. Default: W A S D / Q E Z C.
 ;   BL_KBSTART       (byte) the keyboard cursor's first square (default 42)
-        EXTRN   BL_CHOOSE_INPUT, BL_WAIT_GO, BL_GET_MOVE
+;   BL_SQNAME        the square-name routine, an LBR to it: a game stores
+;                    its routine's address at BL_SQNAME+1 (a word). Called
+;                    with RC.1 = the first key, RC.0 = the second (keypad:
+;                    the latch's digits as ASCII 0-9, A-F; keyboard: keys,
+;                    letters upper case; RC.0 = 0 asks only whether RC.1
+;                    can start a name) -> D = the UI square, 0 if RC.1 can
+;                    start a name, NONE if not a name. May change only D,
+;                    DF, R7, RF and M(R2). Default: row 1-8, column 1-8.
+;   BL_CMDKEYS       (word) -> the game's command keys (keyboard): a count,
+;                    then the keys (upper case). Default: none.
+;   BL_CMDPADS       (word) -> the game's command latch values (keypad,
+;                    confirmed with INPUT): a count, then the values.
+;   BL_CMD           (byte) the command BL_GET_MOVE returned
+        EXTRN   BL_CHOOSE_INPUT, BL_WAIT_GO, BL_GET_MOVE, BL_GET_KEY
         EXTRN   BL_INMODE, BL_KEYTAB, BL_KBSTART, BL_FROM, BL_TO, BL_EXTRA
+        EXTRN   BL_SQNAME, BL_CMDKEYS, BL_CMDPADS, BL_CMD
 ;
 ; Display timing and the CPU's turn (bl_cpu)
 ;   BL_POLL          call regularly from any loop while the display is on
@@ -118,8 +137,12 @@ TK_OK\@:
 ;                    Changes D, DF, RF only.
 ;   BL_WAIT_FRAMES   RE.0 = n: wait n frames (uses RD, RE)
 ;   BL_WAIT_INPUT    wait for INPUT to be pressed and released, + 4 frames
-;   BL_DRAW_STRIP    draw the strip: a box, "THINKING..." and the spinner's
-;                    place. Uses screen BL_MSGSCR (not showing) as scratch.
+;   BL_DRAW_STRIP    draw the strip: a box, "THINKING..." and the spinner
+;                    (turning). Uses screen BL_MSGSCR (not showing) as
+;                    scratch. Polls as it goes (safe while the strip shows).
+;   BL_STRIP_TEXT    RC -> text (0-terminated, up to 15 characters): the
+;                    strip's box with that text, the spinner still (the
+;                    CPU's move after a search). As BL_DRAW_STRIP.
 ;   BL_THINK_BEGIN   RF.0 = the search's re-arm rate (10-cycle units): set
 ;                    it, converting a count already running (call after
 ;                    PIX_STRIP, at the start of the CPU's turn)
@@ -134,5 +157,6 @@ TK_OK\@:
         EXTRN   BL_POLL, BL_SPIN_TICK, BL_WAIT_FRAMES, BL_WAIT_INPUT
         EXTRN   BL_DRAW_STRIP, BL_THINK_BEGIN, BL_THINK_END, BL_RUNOUT
         EXTRN   BL_CLOCK_START, BL_SEED, BL_RANDBIT, BL_MSGSCR, BL_START
+        EXTRN   BL_STRIP_TEXT
 ;
         ENDIF

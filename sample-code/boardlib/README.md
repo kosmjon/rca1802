@@ -37,10 +37,17 @@ crosses a page (`tools/pagecheck.py`).
    | `GAME_OWN` | D = square -> D = 0 if it holds one of the player's pieces (same rule) |
    | `UI_MOVES` | the player's legal moves: count, flags, then (from, to, extra) entries |
 
-4. Optionally set `BL_KEYTAB` (the keyboard cursor keys, default W A S D /
-   Q E Z C), `BL_KBSTART` (the cursor's first square, default 42) and
-   `BL_MSGSCR` (the message screen used as scratch for the strip, default
-   1).
+4. Optionally set:
+   - `BL_KEYTAB` (the keyboard cursor keys, default W A S D / Q E Z C);
+   - `BL_KBSTART` (the cursor's first square, default 42);
+   - `BL_MSGSCR` (the message screen used as scratch for the strip,
+     default 1);
+   - `BL_SQNAME+1` (a word: the game's square-name routine; default row
+     1-8 then column 1-8; chess: `E2` on the keyboard, `52` on the keypad);
+   - `BL_CMDKEYS` / `BL_CMDPADS` (words: the game's command keys and
+     keypad latch values; chess: T and R, 00 and FF).
+
+   `boardlib.inc` describes each one.
 
 Squares are 0-63, row * 8 + column from the top left of the screen. A
 game's own board may differ; it converts at its calls.
@@ -56,6 +63,10 @@ the list.
 - If `UM_FLAGS` bit 0 is set (the moves are compulsory captures), a wrong
   pick flashes the pieces that must capture.
 - `BL_FLASH_FROMS` shows them at the start of a turn.
+- A command key (`BL_CMDKEYS`, or a `BL_CMDPADS` latch value with INPUT)
+  returns D = 0 with the key in `BL_CMD` instead of a move.
+- `BL_GET_KEY` reads one key in either mode (a promotion piece, a menu
+  choice).
 
 ## The CPU's turn
 

@@ -64,8 +64,11 @@ Settable library variables, with checkers' values as defaults:
 | `BL_MSGSCR` | (byte) the message screen, scratch for the strip, default 1 |
 | `BL_FLRATE` | (byte) frames between a flash's inversions, default 3 |
 
-To come with chess: a square-naming hook for the keyboard and keypad
-(`GAME_SQKEY`: chess names squares `E2` / `52`), and `BL_GET_KEY`.
+| `BL_SQNAME` | the square-name routine: an `LBR`, the game stores its routine's address at `BL_SQNAME+1`. RC.1, RC.0 = the two keys (keypad: the latch's digits as ASCII; RC.0 = 0 asks whether RC.1 can start a name) -> D = the UI square, 0, or `NONE`. Default: row 1-8, column 1-8 |
+| `BL_CMDKEYS`, `BL_CMDPADS` | (words) -> the game's command keys (keyboard) and latch values (keypad, with INPUT): a count, then the values. `BL_GET_MOVE` returns one with D = 0, in `BL_CMD`. Default: none |
+
+The square-naming hook is a patched `LBR` rather than an extern symbol, so
+that checkers needs no routine of its own.
 
 ### UI move list
 
@@ -99,23 +102,21 @@ As built (`boardlib.inc` has the full descriptions):
 | `BL_PATH_CLEAR`, `BL_PATH_ADD` | empty the path / D = square: add it (up to 31) |
 | `BL_DRAW_PATH`, `BL_REPLAY` | draw every square in the path / flash each in turn, 6 frames apart |
 | `BL_CHOOSE_INPUT`, `BL_WAIT_GO` | first-key input choice; "press to continue" |
-| `BL_GET_MOVE` | D = locked square or `NONE` -> `BL_FROM`, `BL_TO`, `BL_EXTRA` of the chosen `UI_MOVES` entry |
+| `BL_GET_MOVE` | D = locked square or `NONE` -> `BL_FROM`, `BL_TO`, `BL_EXTRA` of the chosen `UI_MOVES` entry, D = 1; or a game command -> `BL_CMD`, D = 0 |
+| `BL_GET_KEY` | wait for a key in either mode -> D = ASCII, letters upper case (keypad: the latch's low digit if typed since the call, else Enter; keyboard: INPUT = Enter) |
 | `BL_POLL`, `BL_SPIN_TICK` | poll the display (re-arm, spinner) / the spinner only |
 | `BL_WAIT_FRAMES`, `BL_WAIT_INPUT` | RE.0 = n: wait n frames / wait for INPUT pressed and released |
-| `BL_DRAW_STRIP` | the strip: box, "THINKING...", the spinner's place |
+| `BL_DRAW_STRIP` | the strip: box, "THINKING...", the spinner turning |
+| `BL_STRIP_TEXT` | RC -> text (up to 15 characters): the strip's box with that text, the spinner still (the CPU's move). Both poll as they go, so they work while the strip shows |
 | `BL_THINK_BEGIN` / `BL_THINK_END` | RF.0 = the search's re-arm rate: set it, converting a running count / the reverse |
 | `BL_RUNOUT` | run a running count out at the search's pace (before work that doesn't tick) |
 | `BL_CLOCK_START` | `BL_START` = `PIX_FRAME` (the search tests elapsed frames inline) |
 | `BL_RANDBIT`, `BL_SEED` | tie-break bit; seed from the frame counter |
 
-To come with chess (task 3.1):
-
-| Routine | In / out |
-|---|---|
-| `BL_GET_KEY` | wait for a key in either mode -> D = ASCII (keypad: the digit, INPUT = Enter) |
-| square naming hook | chess's `E2` (keyboard) and `52` (keypad) square names, through the orientation |
-| `BL_STRIP_TEXT` | RF -> text: print a line on the strip (the CPU's move, CHECK) |
-| `BL_MSG` | clear the message screen and print text at a row |
+Keypad: INPUT takes the latch as typed even when it hasn't changed since
+the turn began (the latch gives no key-press signal, so typing the same two
+digits again is invisible). Planned but not needed: `BL_MSG` (chess prints
+its prompts with the Pixie text calls directly).
 
 The path (`BL_PATH`) generalizes checkers' former `CPATH` / `CCAP`: a list
 of squares to draw and flash in order, which a game writes while its CPU
@@ -332,7 +333,7 @@ area's end.
 ### Input specifics
 
 - Both inputs, chosen by the first key as in checkers (DC9).
-- ASCII keyboard square naming (`GAME_SQKEY`): file letter A-H, then rank
+- ASCII keyboard square naming (`BL_SQNAME`): file letter A-H, then rank
   digit 1-8, mapped through the board orientation. Typing a square moves
   the cursor there, so a move is `E2`, space, `E4`, Enter. Letters are
   folded to upper case, so `e2` works too.

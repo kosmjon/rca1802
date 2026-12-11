@@ -162,7 +162,7 @@ task. Requirement numbers refer to `requirements.md`; sections to
 
 ## Phase 3: chess play
 
-- [ ] 3.1 `chess-play.asm`:
+- [x] 3.1 `chess-play.asm`:
   - side and level choice;
   - the player's turn through `BL_GET_MOVE`, with both inputs: keyboard
     squares `E2` and cursor keys I J K L / U O N M, keypad squares `52`;
@@ -171,6 +171,26 @@ task. Requirement numbers refer to `requirements.md`; sections to
   - the CPU move replay and its text on the strip;
   - check shown at the turn start;
   - game end and a new game.
+
+  As built: `chess-main.asm` (start-up, a provisional 32K map: program
+  0000-4FFF, now ending at 3CFF), `chess-msgs.asm`, `chess-play.asm`, and
+  `chess-ai.asm` with a stand-in `CPU_MOVE` (a random legal move) until task
+  3.2. Take-back replays the game record (`GREC`, 3 bytes a ply) from the
+  start position (`GSTART`) without its last two plies. The CPU's move
+  shows on the strip (`E2-E4`, `E4XD5`, `E7-E8=Q`, `O-O`, `+`, `#`) for 50
+  frames, then the board returns and the move is replayed. The library
+  gained `BL_SQNAME`, `BL_CMDKEYS` / `BL_CMDPADS` / `BL_CMD`, `BL_GET_KEY`
+  and `BL_STRIP_TEXT`. Its keypad input now takes INPUT on an unchanged
+  latch as typed.
+
+  Harness (`boardgame -- chess [--kb]`, `chess_game.rs`, with independent
+  rules in `chess_ref.rs`): whole games through the keys. It checks the UI
+  move list against the reference at every turn, every player and CPU
+  move, take-backs, promotions, the CPU's move text, the frames during the
+  CPU's turn, each game's end, the free areas and the stack. 24 games (3
+  seeds x 2 inputs x 4 games): 0 errors. They ended by mate, stalemate,
+  material, repetition and resignation; the CPU mating the player and the
+  fifty-move rule haven't come up yet (task 3.3).
   - _Requirements: 6.1, 6.3-6.7_
 - [ ] 3.2 `chess-ai.asm`:
   - iterative-deepening negamax with alpha-beta and 16-bit scores;

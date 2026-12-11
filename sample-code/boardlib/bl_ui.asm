@@ -11,11 +11,17 @@
 ;      key-press signal, only the latched byte, so a steered cursor isn't
 ;      possible with it. The latch still holds the last square typed at the
 ;      start of a turn, so it shows nothing until the player types again.
+;      INPUT takes the latch as typed even if it hasn't changed (the
+;      player may have typed the same digits again). The two digits name
+;      the square through BL_SQNAME (default: row 1-8, column 1-8). INPUT
+;      on a latch in BL_CMDPADS is a game command: BL_GET_MOVE returns it.
 ;   1  ASCII keyboard (INP 5, strobe on EF2): a blinking cursor.
 ;        cursor keys   BL_KEYTAB (default W A S D, Q E Z C diagonals)
 ;        space, Enter  pick up the piece under the cursor / drop it
 ;        Esc, Backspace, Delete   cancel the selection
-;        1-8 1-8       jump the cursor to a row and column
+;        a square name jump the cursor there (BL_SQNAME: default 1-8
+;                      1-8, the row and column)
+;        BL_CMDKEYS    the game's command keys: BL_GET_MOVE returns them
 ;      At the start of a turn the cursor goes to the nearest piece that can
 ;      move.
 ;
@@ -44,6 +50,7 @@
         PUBLIC  BL_FLRATE, BL_PATH
         PUBLIC  BL_CHOOSE_INPUT, BL_WAIT_GO, BL_GET_MOVE
         PUBLIC  BL_INMODE, BL_KEYTAB, BL_KBSTART, BL_FROM, BL_TO, BL_EXTRA
+        PUBLIC  BL_GET_KEY, BL_SQNAME, BL_CMDKEYS, BL_CMDPADS, BL_CMD
 
 ; ============================================================================
 ; The board on the screen. A square is 8x8 pixels, one byte wide on 8
@@ -331,7 +338,8 @@ WG_IN:  CALL    KP_RELEASE
 
 ; ============================================================================
 ; BL_GET_MOVE: D = the locked square, or NONE. The player picks one of the
-; moves in UI_MOVES. -> BL_FROM, BL_TO, BL_EXTRA (the entry's), D = 1.
+; moves in UI_MOVES -> BL_FROM, BL_TO, BL_EXTRA (the entry's), D = 1; or
+; gives a game command (BL_CMDKEYS / BL_CMDPADS) -> BL_CMD, D = 0.
 ; ============================================================================
 BL_GET_MOVE:
         STORE   LOCK
@@ -380,13 +388,27 @@ KP_SHOW:
         CALL    MOVE_CURSOR
         BN4     KP_LOOP
         CALL    KP_RELEASE
+        LOAD    STALE                   ; INPUT on the turn's first latch: the
+        LBZ     KP_GO                   ;  player may have typed the same
+        LDI     0                       ;  digits again (the latch can't
+        STORE   STALE                   ;  tell), so it counts as typed
+        INPD    4
+        CALL    LATCH_SQ
+        CALL    MOVE_CURSOR
+KP_GO:
         LOAD    CUR
         XRI     NONE
-        BZ      KP_LOOP                 ; the latch names no square
+        LBZ     KP_CMD                  ; the latch names no square
         LOAD    CUR
         CALL    ACTION                  ; D = 1: a move was chosen
-        BZ      KP_LOOP
+        LBZ     KP_LOOP
         LBR     GM_DONE
+KP_CMD: INPD    4                       ; a command?
+        PLO     RC
+        PTR     R7, BL_CMDPADS
+        CALL    IN_CMDS
+        LBNZ    KP_LOOP
+        LBR     GM_CMD
 ;
 ; ---- Keyboard: a blinking cursor
 KB_TURN:
@@ -414,74 +436,176 @@ KB_LOOP:
         CALL    FRAME_TICK
         BN2     KB_LOOP
         INPD    5                       ; read the key
-        CALL    KB_KEY                  ; D = 1: a move was chosen
-        LBZ     KB_LOOP
+        CALL    KB_KEY                  ; D = 1: a move was chosen, 2: a
+        LBZ     KB_LOOP                 ;  command
+        SMI     1
+        LBNZ    GM_CMD
 GM_DONE:
         CALL    CUR_OFF                 ; leave the cursor square drawn plain
         LDI     1
         RETN
+GM_CMD: GLO     RC                      ; ---- a command (RC.0): the squares
+        STORE   BL_CMD                  ;  drawn plain, D = 0
+        CALL    CUR_OFF
+        LOAD    SEL
+        XRI     NONE
+        LBZ     GC_X
+        LOAD    SEL
+        CALL    BL_DRAW
+GC_X:   LDI     0
+        RETN
 
-; ---- LATCH_SQ: D = keypad latch (row digit, column digit) -> D = square,
-;      or FF if either digit is not 1-8
+; ---- IN_CMDS: R7 -> a command list's pointer (word: -> count, then the
+;      values); RC.0 = a value -> D = 0 if it is in the list. Uses R9, RA.
+IN_CMDS:
+        LDA     R7
+        PHI     R9
+        LDN     R7
+        PLO     R9
+        LDA     R9
+        PLO     RA
+        LBZ     IC_NO
+IC_LP:  LDA     R9
+        STR     R2
+        GLO     RC
+        XOR
+        LBZ     IC_X
+        DEC     RA
+        GLO     RA
+        LBNZ    IC_LP
+IC_NO:  LDI     1
+IC_X:   RETN
+
+; ============================================================================
+; BL_GET_KEY: wait for a key in either mode -> D = its ASCII code. Keyboard:
+; the key (letters upper case), INPUT = Enter (0D). Keypad: on INPUT, the
+; latch's low digit as ASCII (0-9, A-F) if the latch changed since the
+; call, else Enter.
+; ============================================================================
+BL_GET_KEY:
+        LOAD    BL_INMODE
+        LBNZ    GK_KB
+        INPD    4
+        STORE   GKLATCH
+GK_KP:  CALL    BL_POLL
+        BN4     GK_KP
+        CALL    KP_RELEASE
+        INPD    4
+        STR     R2
+        LOAD    GKLATCH
+        XOR
+        LBZ     GK_ENTER
+        INPD    4
+        ANI     0x0F
+        CALL    HEXCH
+        RETN
+GK_KB:  CALL    BL_POLL
+        B4      GK_IN
+        BN2     GK_KB
+        INPD    5
+        CALL    UPCASE
+        RETN
+GK_IN:  CALL    KP_RELEASE
+GK_ENTER:
+        LDI     0x0D
+        RETN
+
+; ---- HEXCH: D = 0-15 -> its hex digit in ASCII
+HEXCH:  SMI     10
+        LBDF    HX_A
+        ADI     10+0x30
+        RETN
+HX_A:   ADI     0x41
+        RETN
+; ---- UPCASE: D = a character -> a-z folded to A-Z
+UPCASE: STR     R2
+        SMI     0x61
+        LBNF    UC_X
+        SMI     26
+        LBDF    UC_X
+        LDN     R2
+        ANI     0xDF
+        RETN
+UC_X:   LDN     R2
+        RETN
+
+; ---- SQNAME_DEF: the default square names (BL_SQNAME): RC.1 = the first
+;      key, RC.0 = the second (0: only asking whether RC.1 can start a
+;      name) -> D = the square (row digit 1-8, column digit 1-8), or 0 if
+;      RC.1 can start a name; NONE if not a name. A game's own BL_SQNAME
+;      gets the same arguments (keypad digits as ASCII 0-9, A-F) and may
+;      change D, DF, R7, RF and M(R2) only.
+SQNAME_DEF:
+        GHI     RC
+        SMI     0x31
+        LBNF    SN_NO
+        SMI     8
+        LBDF    SN_NO
+        GLO     RC
+        LBZ     SN_X                    ; (D = 0)
+        SMI     0x31
+        LBNF    SN_NO
+        SMI     8
+        LBDF    SN_NO
+        ADI     8                       ; column - 1
+        STR     R2
+        GHI     RC
+        SMI     0x31                    ; row - 1
+        SHL
+        SHL
+        SHL
+        OR
+SN_X:   RETN
+SN_NO:  LDI     NONE
+        RETN
+
+; ---- LATCH_SQ: D = keypad latch (two digits) -> D = the square they name
+;      (BL_SQNAME, with the digits as ASCII), or NONE. Uses RC.
 LATCH_SQ:
         PLO     RC
         SHR
         SHR
         SHR
-        SHR                             ; row digit
-        SMI     1
-        LBNF    LS_NONE                 ; 0
-        SMI     8
-        LBDF    LS_NONE                 ; 9-F
-        ADI     8                       ; row - 1
-        SHL
-        SHL
-        SHL
-        PHI     RC                      ; (row - 1) * 8
+        SHR
+        CALL    HEXCH
+        PHI     RC
         GLO     RC
-        ANI     0x0F                    ; column digit
-        SMI     1
-        LBNF    LS_NONE
-        SMI     8
-        LBDF    LS_NONE
-        ADI     8                       ; column - 1
-        STR     R2
-        GHI     RC
-        OR
-        RETN
-LS_NONE:
-        LDI     NONE
+        ANI     0x0F
+        CALL    HEXCH
+        PLO     RC
+        CALL    BL_SQNAME
         RETN
 
-; ---- KB_KEY: D = key from the ASCII keyboard -> D = 1 if a move was chosen
-KB_KEY:
+; ---- KB_KEY: D = key from the ASCII keyboard -> D = 1 if a move was
+;      chosen, 2 if a game command (RC.0 = the key), else 0
+KB_KEY: CALL    UPCASE
         PLO     RC                      ; RC.0 = the key
-        SMI     0x31                    ; ---- 1-8: half of a row,column pair
-        BNF     KK_OTHER
-        SMI     8
-        BDF     KK_OTHER
-        ADI     8                       ; digit - 1
+        LOAD    PEND                    ; ---- the second key of a name?
+        LBZ     KK_FIRST
         PHI     RC
-        LOAD    PEND                    ; 0, or 80 + (row - 1)
-        BNZ     KK_COLUMN
-        GHI     RC                      ; first digit: the row
-        ORI     0x80
+        LDI     0
         STORE   PEND
+        CALL    BL_SQNAME
+        XRI     NONE
+        LBZ     KK_FIRST                ; no: this key on its own
+        XRI     NONE
+        CALL    MOVE_CURSOR
         LDI     0
         RETN
-KK_COLUMN:
-        ANI     0x07
-        SHL
-        SHL
-        SHL                             ; (row - 1) * 8
-        STR     R2
-        GHI     RC
-        OR                              ; + (column - 1)
+KK_FIRST:
+        GLO     RC                      ; ---- can it start a name?
         PHI     RC
         LDI     0
-        STORE   PEND
+        PLO     RC
+        CALL    BL_SQNAME
+        STR     R2
         GHI     RC
-        CALL    MOVE_CURSOR
+        PLO     RC                      ; (RC.0 = the key again)
+        LDN     R2
+        XRI     NONE
+        LBZ     KK_OTHER
+        GLO     RC                      ; yes: wait for the second key
+        STORE   PEND
         LDI     0
         RETN
 KK_OTHER:
@@ -498,9 +622,6 @@ KK_OTHER:
         LBZ     KK_CANCEL               ; Backspace
         XRI     0x77                    ; (08 XOR 7F)
         LBZ     KK_CANCEL               ; Delete
-        GLO     RC                      ; letters: fold to upper case
-        ANI     0xDF
-        PLO     RC
         PTR     R7, BL_KEYTAB           ; R9 -> the cursor-key table
         LDA     R7
         PHI     R9
@@ -508,7 +629,7 @@ KK_OTHER:
         PLO     R9
 KK_SCAN:
         LDA     R9                      ; the key in this entry, 0 = end
-        LBZ     KK_NONE
+        LBZ     KK_CMDS
         STR     R2
         GLO     RC
         XOR
@@ -518,6 +639,12 @@ KK_SCAN:
         LBR     KK_SCAN
 KK_NONE:
         LDI     0
+        RETN
+KK_CMDS:
+        PTR     R7, BL_CMDKEYS          ; a game command?
+        CALL    IN_CMDS
+        LBNZ    KK_NONE
+        LDI     2
         RETN
 KK_ACT: LOAD    CUR
         CALL    ACTION
@@ -841,6 +968,13 @@ FT_X:   RETN
 
 ; ---- Variables ---------------------------------------------------------------
 PATH_MAX    EQU     31
+BL_SQNAME:  LBR     SQNAME_DEF          ; the square-name routine (a game sets
+                                        ;  BL_SQNAME+1, a word, to its own)
+BL_CMDKEYS: DW  NOCMDS                  ; the game's command keys (keyboard)
+BL_CMDPADS: DW  NOCMDS                  ;  and latch values (keypad): -> count,
+NOCMDS:     DB  0                       ;  then the values
+BL_CMD:     DB  0                       ; BL_GET_MOVE's command
+GKLATCH:    DB  0                       ; BL_GET_KEY: the latch at its start
 BL_INMODE:  DB  0                       ; 0 = hex keypad, 1 = ASCII keyboard
 BL_KEYTAB:  DW  CURSORKEYS              ; the keyboard's cursor keys
 BL_KBSTART: DB  42                      ; the keyboard cursor's first square
@@ -852,7 +986,7 @@ LOCK:       DB  NONE                    ; the locked square, or FF
 SEL:        DB  NONE                    ; selected piece's square
 CUR:        DB  NONE                    ; cursor (keyboard) / preview (keypad)
 BLINK:      DB  0                       ; cursor square shown inverted
-PEND:       DB  0                       ; keyboard: 80 + (row - 1) typed
+PEND:       DB  0                       ; keyboard: a name's first key, or 0
 TARGET:     DB  0                       ; ACTION's square
 NEWCUR:     DB  0                       ; MOVE_CURSOR's square
 LASTF:      DB  0                       ; FRAME_TICK's last frame

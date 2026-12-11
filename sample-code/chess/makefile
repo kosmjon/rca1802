@@ -1,8 +1,11 @@
-# NMAKE makefile: chess (in progress). For now: the rules engine, the game's
-# board routines and their test program (build\chess-test.hex), run by the
-# board-game harness:
-#   cargo run --release -p elf2 --example boardgame -- chess-perft
-#   cargo run --release -p elf2 --example boardgame -- chess-rules
+# NMAKE makefile: chess. Builds
+#   build\chess.hex        the game (chess-main and the modules, the
+#                          board-game library and the Pixie library)
+#   build\chess-test.hex   the rules' test program, run by the board-game
+#                          harness:
+#     cargo run --release -p elf2 --example boardgame -- chess-perft
+#     cargo run --release -p elf2 --example boardgame -- chess-rules
+#     cargo run --release -p elf2 --example boardgame -- chess
 # Build with:  nmake   (or: nmake clean)
 #
 # Modules are assembled without -r (no link-time relaxation), each starting
@@ -17,16 +20,36 @@ OUT_DIR 	= build
 
 INC		= chess.inc ..\boardlib\boardlib.inc ..\include\macros.inc
 
+# The Pixie library and the board-game library, built by their makefiles.
+PIXDIR		= ..\pixie
+PIXLIB		= $(PIXDIR)\build\pixie_isr.obj $(PIXDIR)\build\pixie_ctl.obj \
+		  $(PIXDIR)\build\pixie_text.obj $(PIXDIR)\build\pixie_txtx.obj \
+		  $(PIXDIR)\build\pixie_font.obj
+BLDIR		= ..\boardlib
+BLLIB		= $(BLDIR)\build\bl_ui.obj $(BLDIR)\build\bl_cpu.obj
+
+# The game's modules, the main one first (it is ORG'd at 0000).
+GAME		= $(OUT_DIR)\chess-main.obj $(OUT_DIR)\chess-play.obj \
+		  $(OUT_DIR)\chess-ai.obj $(OUT_DIR)\chess-board.obj \
+		  $(OUT_DIR)\chess-moves.obj $(OUT_DIR)\chess-tables.obj \
+		  $(OUT_DIR)\chess-sprites.obj
+
 .SUFFIXES:
 .SUFFIXES: .asm .obj
 
-all: $(OUT_DIR)\chess-test.hex
+all: pixielib boardlib $(OUT_DIR)\chess.hex $(OUT_DIR)\chess-test.hex
+pixielib:
+	cd $(PIXDIR) && $(MAKE) /nologo
+boardlib:
+	cd $(BLDIR) && $(MAKE) /nologo
 
 {.\}.asm{$(OUT_DIR)\}.obj:
 	@if not exist "$(OUT_DIR)" mkdir "$(OUT_DIR)"
 	$(AS) $(ASFLAGS) --listing=$(@R).lst -o $@ $<
 
-$(OUT_DIR)\chess-moves.obj $(OUT_DIR)\chess-board.obj $(OUT_DIR)\chess-test.obj: $(INC)
+$(GAME) $(OUT_DIR)\chess-test.obj: $(INC)
+$(OUT_DIR)\chess-main.obj: chess-msgs.asm ..\checkers\scrt.asm $(PIXDIR)\pixie.inc
+$(OUT_DIR)\chess-play.obj: $(PIXDIR)\pixie.inc
 $(OUT_DIR)\chess-test.obj: ..\checkers\scrt.asm
 
 # Generated: edit the scripts, not their output.
@@ -35,7 +58,12 @@ chess-tables.asm: mktables.py
 chess-sprites.asm: mksprites.py
 	python mksprites.py
 
-# The test program first: it is ORG'd at 0000.
+# The game. The program must end by 4FFF (chess-main.asm's map).
+$(OUT_DIR)\chess.hex: $(GAME) $(BLLIB) $(PIXLIB)
+	$(LNK) $(LDFLAGS) -o $@ $**
+	python ..\..\tools\pagecheck.py $(OUT_DIR)\chess-play.lst $(OUT_DIR)\chess-ai.lst $(OUT_DIR)\chess-board.lst $(OUT_DIR)\chess-moves.lst
+
+# The test program: ORG'd at 0000 too.
 $(OUT_DIR)\chess-test.hex: $(OUT_DIR)\chess-test.obj $(OUT_DIR)\chess-moves.obj $(OUT_DIR)\chess-board.obj $(OUT_DIR)\chess-tables.obj
 	$(LNK) $(LDFLAGS) -o $@ $**
 	python ..\..\tools\pagecheck.py $(OUT_DIR)\chess-moves.lst $(OUT_DIR)\chess-board.lst

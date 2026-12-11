@@ -6,6 +6,7 @@
 //! cargo run --release -p elf2 --example boardgame -- checkers [options]
 //! cargo run --release -p elf2 --example boardgame -- chess-perft [depth] [--fast] [--profile]
 //! cargo run --release -p elf2 --example boardgame -- chess-rules
+//! cargo run --release -p elf2 --example boardgame -- chess [--kb] [--games N] [--seed N] [-v]
 //!   --kb            play with the ASCII keyboard (default: the hex keypad)
 //!   --games N       games to play (default 4: the start, then the game's
 //!                   scenario positions)
@@ -31,7 +32,9 @@
 //! one. Run from the `emulator` folder.
 
 mod checkers;
+mod chess_game;
 mod chess_perft;
+mod chess_ref;
 mod chess_rules;
 mod game;
 mod harness;
@@ -108,6 +111,10 @@ fn main() {
         std::process::exit(if errors == 0 { 0 } else { 1 });
     }
     let o = opts();
+    if o.game == "chess" {
+        let errors = chess_game::run(&harness::emulator_dir(), o.kb, o.seed, o.games, o.verbose);
+        std::process::exit(if errors == 0 { 0 } else { 1 });
+    }
     let g: Box<dyn Game> = match o.game.as_str() {
         "checkers" => Box::new(checkers::Checkers),
         x => panic!("unknown game {x}"),

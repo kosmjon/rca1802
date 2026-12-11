@@ -10,8 +10,10 @@
 ; LEGAL        the side to move's legal moves at MSP -> LSTART (where they
 ;              begin), LCOUNT; MSP is left after them
 ; GAME_MOVE    GM_FROM, GM_TO (0x88), GM_PROMO (a type, or 0 for a queen):
-;              make it if it is legal (D = 1), recording the new key; else
-;              D = 0
+;              make it if it is legal (D = 1, GM_FLAGS = its flags),
+;              recording the new key; else D = 0
+; MAKE_GAME    RA -> a legal move: make it as a game move (as GAME_MOVE,
+;              without the legality check)
 ; GAME_STATUS  D = GS_... (chess.inc); INCHECK = 1 if the side to move is in
 ;              check
 ; UI_TO_88, SQ88_TO_UI   D = a square -> D = the other kind (FLIPR, FLIPC:
@@ -27,7 +29,7 @@
         PUBLIC  SETUP_START, INIT_STATE, LEGAL, LSTART, LCOUNT
         PUBLIC  GAME_MOVE, GM_FROM, GM_TO, GM_PROMO, GAME_STATUS, INCHECK
         PUBLIC  UI_TO_88, SQ88_TO_UI, FLIPR, FLIPC, PLAYER
-        PUBLIC  GAME_SPRITE, GAME_OWN, LS_RESET
+        PUBLIC  GAME_SPRITE, GAME_OWN, LS_RESET, MAKE_GAME, GM_FLAGS
 
 ; ============================================================================
 ; SETUP_START: the start position, White to move, all castling rights
@@ -340,10 +342,23 @@ GV_NO:  CALL    LS_RESET
         LDI     0
         RETN
 GV_FOUND:
+        LDN     RA                      ; its flags, for the game record
+        STORE   GM_FLAGS
         DEC     RA                      ; RA -> the move
         DEC     RA
+        CALL    MAKE_GAME
+        CALL    LS_RESET
+        LDI     1
+        RETN
+
+; ============================================================================
+; MAKE_GAME: RA -> a move (legal: not checked): make it as a game move: no
+; undo record kept (PLY back to 0), its key recorded in the history.
+; (GAME_MOVE, and a take-back replaying the game record.)
+; ============================================================================
+MAKE_GAME:
         CALL    MAKE
-        PTR     R7, UNDOP               ; a game move: keep no undo record
+        PTR     R7, UNDOP
         LDI     HIGH(UNDO)
         STR     R7
         INC     R7
@@ -351,9 +366,7 @@ GV_FOUND:
         STR     R7
         LDI     0
         STORE   PLY
-        CALL    LS_RESET
         CALL    HIST_PUSH
-        LDI     1
         RETN
 ; LS_RESET: MSP = LSTART (drop the list)
 LS_RESET:
@@ -633,6 +646,7 @@ LILL:       DB  0                       ;  the move tried was illegal
 GM_FROM:    DB  0                       ; GAME_MOVE's move (0x88 squares)
 GM_TO:      DB  0
 GM_PROMO:   DB  0                       ;  a promotion's type (0 = queen)
+GM_FLAGS:   DB  0                       ;  the move made: its flags
 INCHECK:    DB  0                       ; GAME_STATUS: the side to move is in check
 PLAYER:     DB  0                       ; the player's colour (0 / 8)
 FLIPR:      DB  7                       ; the orientation (White at the bottom)

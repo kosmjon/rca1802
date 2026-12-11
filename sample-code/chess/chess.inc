@@ -57,6 +57,16 @@ CHKS        EQU     STATE+0x20          ;  GEN: 1 if the side to move at ply n
 ; BOARD88, STATE and CHKS share one page: MAKE, UNMAKE and MOVER_IN_CHECK
 ; set R7.1 once and reach them all through R7.0.
 
+; ---- The game's areas (chess-main.asm has the whole map) ----------------------
+GSTART      EQU     0x6100              ; the game's start position: the board
+                                        ;  (128 bytes), then SIDE, CASTLE, EPSQ,
+                                        ;  HALF (6100-6183), for take-backs
+GREC        EQU     0x6400              ; the game record: from, to, flags (3
+                                        ;  bytes) a ply, HIST_MAX plies
+                                        ;  (6400-67FB)
+UI_LIST     EQU     0x6800              ; UI_MOVES: count, flags, then UI_MAX
+UI_MAX      EQU     212                 ;  entries of 3 bytes (6800-6A7D)
+
 ; GAME_STATUS results
 GS_PLAY     EQU     0                   ; the game goes on
 GS_MATE     EQU     1                   ; the side to move is checkmated

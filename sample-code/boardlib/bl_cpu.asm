@@ -14,6 +14,7 @@
         PUBLIC  BL_POLL, BL_SPIN_TICK, BL_WAIT_FRAMES, BL_WAIT_INPUT
         PUBLIC  BL_DRAW_STRIP, BL_THINK_BEGIN, BL_THINK_END, BL_RUNOUT
         PUBLIC  BL_CLOCK_START, BL_SEED, BL_RANDBIT, BL_MSGSCR, BL_START
+        PUBLIC  BL_STRIP_TEXT
 
 ; ============================================================================
 ; BL_POLL: call regularly (every 150-250 cycles of work) from any loop that
@@ -36,6 +37,9 @@ BL_SPIN_TICK:
         STR     RF                      ; LASTFRAME = this frame
         ANI     0x07
         BNZ     DPX                     ; turn the spinner every 8 frames
+        PTR     RF, SPIN                ;  (if it is on)
+        LDN     RF
+        BZ      DPX
         LDN     R2                      ; frame bits 3-4 pick the glyph: frame
         ANI     0x18                    ;  AND 18 is glyph number x 8
         PLO     RF
@@ -110,11 +114,26 @@ WF_LOOP:
         RETN
 
 ; ============================================================================
-; BL_DRAW_STRIP: the status strip: a box with "THINKING..." in it (printed
-; on the message screen BL_MSGSCR, which must not be showing, and ORed in
-; from there). The spinner goes in byte 6 (BL_SPIN_TICK).
+; BL_DRAW_STRIP: the status strip: a box with "THINKING..." in it, and the
+; spinner (byte 6, BL_SPIN_TICK) turning.
+; BL_STRIP_TEXT: RC -> text (0-terminated, up to 15 characters): the box
+; with that text, the spinner still.
+; Both print on the message screen BL_MSGSCR (row 0; it must not be
+; showing) and OR it in from there. They call BL_POLL as they go, so they
+; work while the strip is showing too (after a search: the CPU's move).
 ; ============================================================================
 BL_DRAW_STRIP:
+        PTR     RC, THINKTXT
+        CALL    BL_STRIP_TEXT
+        LDI     1
+        STORE   SPIN
+        RETN
+THINKTXT:
+        DB      'THINKING...',0
+
+BL_STRIP_TEXT:
+        LDI     0
+        STORE   SPIN
         PTR     R9, PIX_VBUF
         LDI     8
         PLO     RB
@@ -124,7 +143,8 @@ TOPROW: LDI     0xFF                    ; row 0: solid line
         DJNZ    RB, TOPROW
         LDI     14                      ; rows 1-14: sides only
         PHI     RB
-SIDES:  LDI     0x80                    ; left edge
+SIDES:  CALL    BL_POLL
+        LDI     0x80                    ; left edge
         STR     R9
         INC     R9
         LDI     6
@@ -145,16 +165,26 @@ INSIDE: LDI     0
 BOTROW: LDI     0xFF                    ; row 15: solid line
         STR     R9
         INC     R9
-        DJNZ    RB, BOTROW
-        LOAD    BL_MSGSCR               ; "THINKING..." on the message screen,
-        PLO     RF                      ;  row 0, column 1
-        CALL    TXT_SCREEN
-        CALL    TXT_CLS
-        LDI     0x01
+        LDJNZ   RB, BOTROW
+        LOAD    BL_MSGSCR               ; the text on the message screen,
+        PLO     RF                      ;  row 0: a space, then the text
+        CALL    TXT_SCREEN              ;  padded with spaces to column 15
+        LDI     0x20                    ;  (the whole row overwritten)
         PLO     RF
-        CALL    TXT_AT
-        CALL    TXT_PRINT
-        DB      'THINKING...',0
+        CALL    TXT_PUTC
+        LDI     15
+        PLO     RE
+ST_CH:  CALL    BL_POLL
+        LDN     RC
+        LBZ     ST_SP
+        INC     RC
+        LBR     ST_PUT
+ST_SP:  LDI     0x20
+ST_PUT: PLO     RF
+        CALL    TXT_PUTC
+        DEC     RE
+        GLO     RE
+        LBNZ    ST_CH
         LOAD    BL_MSGSCR               ; R9 -> its pixel rows 2-7: the
         SHL                             ;  screen's page + 2 * 8
         ADI     HIGH(PIX_SCREENS)
@@ -165,7 +195,11 @@ BOTROW: LDI     0xFF                    ; row 15: solid line
         LDI     6*8
         PLO     RB
 STRIP_OR:
-        LDA     R9
+        GLO     RB                      ; (a poll every 8 bytes)
+        ANI     0x07
+        LBNZ    SO_1
+        CALL    BL_POLL
+SO_1:   LDA     R9
         STR     R2
         LDN     RA
         OR
@@ -314,6 +348,7 @@ BL_START:   DB  0                       ; PIX_FRAME at BL_CLOCK_START
 OLDRATE:    DB  0                       ; PIX_RATEV before BL_THINK_BEGIN
 NEWRATE:    DB  0                       ; the search's rate
 RAND:       DB  0x5A                    ; LFSR state
+SPIN:       DB  0                       ; 1: the spinner turns
 
 ; ---- Spinner glyphs, 8 rows each (in turning order: | / - \)
         ALIGN   32
