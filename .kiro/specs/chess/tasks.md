@@ -51,34 +51,36 @@ task. Requirement numbers refer to `requirements.md`; sections to
 
 ## Phase 1: the board library, and checkers on it
 
-- [ ] 1.1 Create `sample-code/boardlib` with a makefile, `boardlib.inc`
+- [x] 1.1 Create `sample-code/boardlib` with a makefile, `boardlib.inc`
   (macros, TICK, symbols, UI move list layout) and a README with the
   interface of design §"Board library interface".
   - _Requirements: 1.4, 3.2, 8.4_
-- [ ] 1.2 `bl_board`: draw, redraw, invert, flash, flash the movable pieces,
+- [x] 1.2 `bl_ui` (display part): draw, redraw, invert, flash, flash the movable pieces,
   replay a path; squares drawn through `GAME_SPRITE`.
   - _Requirements: 1.1-1.3_
-- [ ] 1.3 `bl_input`:
+- [x] 1.3 `bl_ui` (input part):
   - input choice and wait-to-continue;
   - keypad latch with the stale-latch rule;
-  - keyboard cursor and keys, with the `GAME_CURSORKEYS` table (default
+  - keyboard cursor and keys, with the `BL_KEYTAB` table (default
     W A S D / Q E Z C);
   - selection with a locked square, and the nearest movable piece;
-  - `BL_GET_MOVE`, `BL_GET_KEY`, the `GAME_SQKEY` hook.
+  - `BL_GET_MOVE`.
+  - Still to come, with chess (task 3.1): `BL_GET_KEY` and the square
+    naming hook (`GAME_SQKEY`); checkers needs neither.
   - _Requirements: 2.1-2.7_
-- [ ] 1.4 `bl_think` and `bl_util`:
-  - the strip, spinner and strip text;
+- [x] 1.4 `bl_cpu`:
+  - the strip and the spinner (the strip's move text: with chess);
   - think begin / end with the count conversion;
   - clock start / out / late;
   - the LFSR;
   - `DISPLAY_POLL`, `WAIT_FRAMES`, `WAIT_INPUT`;
   - the message screen.
   - _Requirements: 3.1, 3.3, 3.4_
-- [ ] 1.5 Port checkers: remove the moved code, supply `GAME_SPRITE`,
+- [x] 1.5 Port checkers: remove the moved code, supply `GAME_SPRITE`,
   `SPRITES`, `UI_MOVES` (= `UIFRAME`), the replay path; link with the
   library.
   - _Requirements: 4.1, 4.3_
-- [ ] 1.6 Verify the port with the full-game harness in both input modes:
+- [x] 1.6 Verify the port with the full-game harness in both input modes:
   - 0 rule errors;
   - cursor and locked-piece checks pass;
   - replay order as before;
@@ -86,6 +88,10 @@ task. Requirement numbers refer to `requirements.md`; sections to
   - think times and depths as before (TICK weights re-checked by
     profiling);
   - still fits in 12K.
+
+  Result: 0 errors and 0 bad frames over 4 seeds x 2 modes (about 143,000
+  strip frames); re-arm intervals 1730-2760 cycles; the program still ends
+  at 20FF.
   - _Requirements: 4.2, 4.3_
 
 ## Phase 2: chess rules

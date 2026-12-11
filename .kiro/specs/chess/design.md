@@ -22,11 +22,17 @@ current listings.
 
 | Today | Routines | Library module |
 |---|---|---|
-| `checkers-main.m18` page 0x100 | `REDRAW_ALL`, `DRAW_SQUARE`, `TOGGLE_CURSOR` | `bl_board` |
-| `checkers-main.m18` page 0x200 | `DISPLAY_POLL`, `SPIN_TICK`, `WAIT_INPUT`, `WAIT_FRAMES`, `CLR_BOARD`, `DRAW_STRIP`, spinner glyphs | `bl_util`, `bl_think` |
-| `checkers-play.asm` | `CHOOSE_INPUT`, `WAIT_GO`, `KP_RELEASE`, keypad latch / stale latch, keyboard keys and cursor, `ACTION`, `CANCEL_SEL`, `LOCKSQ`, `HAS_FROM`, `CHECK_MOVE`, `NEAREST`, `SQ_ADDR`, `TOGGLE_SQ`, `HILITE`, `FLASH`, `HINT`, `REPLAY`, cursor blink | `bl_input`, `bl_board` |
-| `checkers-ai.asm` | `CPU_TURN`'s rate switch and count conversion, the CT_EXEC run-out, time control (`START_F`, `ABORT`, `STOP_FRAMES`, `ROOTDONE`), `RANDBIT` / `AI_SEED` | `bl_think` |
-| `checkers.inc` | `PTR`, `LOAD`, `STORE`, `TICK`, `NONE` | `boardlib.inc` |
+| `checkers-main` page 0x100 | `REDRAW_ALL`, `DRAW_SQUARE`, `TOGGLE_CURSOR` | `bl_ui` |
+| `checkers-main` page 0x200 | `DISPLAY_POLL`, `SPIN_TICK`, `WAIT_INPUT`, `WAIT_FRAMES`, `CLR_BOARD`, `DRAW_STRIP`, spinner glyphs | `bl_cpu` (`BL_CLEAR`: `bl_ui`) |
+| `checkers-play.asm` | `CHOOSE_INPUT`, `WAIT_GO`, `KP_RELEASE`, keypad latch / stale latch, keyboard keys and cursor, `ACTION`, `CANCEL_SEL`, the lock, `HAS_FROM`, `CHECK_MOVE`, `NEAREST`, `SQ_ADDR`, `TOGGLE_SQ`, `HILITE`, `FLASH`, `HINT`, `REPLAY`, cursor blink | `bl_ui` |
+| `checkers-ai.asm` | `CPU_TURN`'s rate switch and count conversions, the CT_EXEC run-out, the start time, `RANDBIT` / `AI_SEED`, the replay path | `bl_cpu` (path: `bl_ui`) |
+| `checkers.inc` | `TICK`, `NONE` | `boardlib.inc` (`PTR`, `LOAD`, `STORE`: `macros.inc`) |
+
+As built, the library is two page-aligned modules, `bl_ui` (about 1.9K) and
+`bl_cpu` (about 0.5K), to keep the page padding small. Two modules instead
+of four kept checkers inside its 12K map. The rest of the time control
+(`ABORT`, `STOP_FRAMES`, `ROOTDONE`) stayed in the search, where it is
+tested inline at each node.
 
 What stays in checkers: the rules (`GEN_MOVES`, `EXEC_MOVE`, `PLAYER_TURN`'s
 multi-jump loop), the search and evaluation, the tables, the messages, and
@@ -45,10 +51,21 @@ otherwise. R0-R6 are never touched.
 |---|---|
 | `BOARD_SCR` | the Pixie screen the board is drawn on (page-aligned) |
 | `SPRITES` | sprite table, 8 bytes per sprite, within one page |
-| `GAME_SPRITE` | routine: D = UI square -> D = sprite number for it now |
+| `GAME_SPRITE` | routine: D = UI square -> D = sprite number for it now (may change only D, DF, R7, RF) |
+| `GAME_OWN` | routine: D = UI square -> D = 0 if it holds one of the player's pieces (same rule) |
 | `UI_MOVES` | the UI move list (layout below) |
-| `GAME_SQKEY` | routine for keyboard square naming (or the library's default `BL_SQKEY_RC`: digits row, column 1-8 from the top left) |
-| `GAME_CURSORKEYS` | keyboard cursor keys: key, row step, column step, 0 = end (or the library's default `BL_CURSORKEYS`: W A S D / Q E Z C) |
+
+Settable library variables, with checkers' values as defaults:
+
+| Variable | What |
+|---|---|
+| `BL_KEYTAB` | (word) the keyboard cursor keys: key, row step, column step, ..., 0. Default: W A S D / Q E Z C |
+| `BL_KBSTART` | (byte) the keyboard cursor's first square, default 42 |
+| `BL_MSGSCR` | (byte) the message screen, scratch for the strip, default 1 |
+| `BL_FLRATE` | (byte) frames between a flash's inversions, default 3 |
+
+To come with chess: a square-naming hook for the keyboard and keypad
+(`GAME_SQKEY`: chess names squares `E2` / `52`), and `BL_GET_KEY`.
 
 ### UI move list
 
@@ -69,6 +86,8 @@ overflow, which the perft tests check never happens in their positions).
 
 ### Routines
 
+As built (`boardlib.inc` has the full descriptions):
+
 | Routine | In / out |
 |---|---|
 | `BL_REDRAW` | draw all 64 squares |
@@ -76,22 +95,34 @@ overflow, which the perft tests check never happens in their positions).
 | `BL_INVERT` | D = square: invert it on the screen |
 | `BL_FLASH` | D = square: flash (rate in `BL_FLRATE`, frames) |
 | `BL_FLASH_FROMS` | flash all distinct "from" squares in `UI_MOVES` together, 3 times (checkers' HINT) |
-| `BL_REPLAY` | RF -> path record: n, squares... ; flash each in turn at the replay rate |
+| `BL_CLEAR` | clear the board screen |
+| `BL_PATH_CLEAR`, `BL_PATH_ADD` | empty the path / D = square: add it (up to 31) |
+| `BL_DRAW_PATH`, `BL_REPLAY` | draw every square in the path / flash each in turn, 6 frames apart |
 | `BL_CHOOSE_INPUT`, `BL_WAIT_GO` | first-key input choice; "press to continue" |
-| `BL_GET_MOVE` | D = locked square or FF -> D = index of the chosen `UI_MOVES` entry |
-| `BL_GET_KEY` | wait for a key in either mode -> D = ASCII (keypad: the digit, INPUT = Enter) |
-| `BL_THINK_BEGIN` / `BL_THINK_END` | strip on, search re-arm rate on (count converted) / the reverse |
-| `BL_CLOCK_START`, `BL_CLOCK_OUT` (D = 1 out of time), `BL_CLOCK_LATE` | iterative-deepening time control in frames |
+| `BL_GET_MOVE` | D = locked square or `NONE` -> `BL_FROM`, `BL_TO`, `BL_EXTRA` of the chosen `UI_MOVES` entry |
+| `BL_POLL`, `BL_SPIN_TICK` | poll the display (re-arm, spinner) / the spinner only |
+| `BL_WAIT_FRAMES`, `BL_WAIT_INPUT` | RE.0 = n: wait n frames / wait for INPUT pressed and released |
+| `BL_DRAW_STRIP` | the strip: box, "THINKING...", the spinner's place |
+| `BL_THINK_BEGIN` / `BL_THINK_END` | RF.0 = the search's re-arm rate: set it, converting a running count / the reverse |
+| `BL_RUNOUT` | run a running count out at the search's pace (before work that doesn't tick) |
+| `BL_CLOCK_START` | `BL_START` = `PIX_FRAME` (the search tests elapsed frames inline) |
 | `BL_RANDBIT`, `BL_SEED` | tie-break bit; seed from the frame counter |
+
+To come with chess (task 3.1):
+
+| Routine | In / out |
+|---|---|
+| `BL_GET_KEY` | wait for a key in either mode -> D = ASCII (keypad: the digit, INPUT = Enter) |
+| square naming hook | chess's `E2` (keyboard) and `52` (keypad) square names, through the orientation |
 | `BL_STRIP_TEXT` | RF -> text: print a line on the strip (the CPU's move, CHECK) |
 | `BL_MSG` | clear the message screen and print text at a row |
-| `DISPLAY_POLL`, `WAIT_FRAMES`, `WAIT_INPUT` | as today |
 
-`BL_REPLAY`'s path record is the generalization of checkers' `CPATH` /
-`CCAP`: a list of squares to flash in order. Each game writes it while its
-CPU move is made. Checkers writes from, captured, landing, captured,
-landing. Chess writes from, the captured square if any (it differs from
-"to" for en passant), to, and the rook's from and to for castling.
+The path (`BL_PATH`) generalizes checkers' former `CPATH` / `CCAP`: a list
+of squares to draw and flash in order, which a game writes while its CPU
+move is made. Checkers writes from, then for each jump the captured square
+and the landing square. Chess will write from, the captured square if it
+differs from "to" (en passant), to, and the rook's from and to for
+castling.
 
 ### TICK and the CPU turn
 

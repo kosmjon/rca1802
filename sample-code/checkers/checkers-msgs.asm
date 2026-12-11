@@ -1,5 +1,5 @@
 ; ============================================================================
-; checkers-msgs.asm - start-up message screens and the strip's "THINKING..."
+; checkers-msgs.asm - start-up message screens
 ; Plain asm1802 (INCLUDEd by checkers-main.m18): the DB strings would trip
 ; mol1802, which reads characters such as : / ? as code outside comments.
 ; ============================================================================
@@ -43,22 +43,4 @@ BUILD_MSGS:
         DB      ' ESC CANCELS.',0x0D
         DB      'PICK PIECE+DEST.',0x0D
         DB      'INPUT/KEY: START',0
-        SEP     R5
-
-; ---- THINK_TEXT: "THINKING..." on screen 1 (no longer shown), row 0,
-;      starting at column 1. DRAW_STRIP copies it into the strip.
-THINK_TEXT:
-        LDI     1
-        PLO     RF
-        SEP     R4
-        DW      TXT_SCREEN
-        SEP     R4
-        DW      TXT_CLS
-        LDI     0x01                    ; row 0, column 1
-        PLO     RF
-        SEP     R4
-        DW      TXT_AT
-        SEP     R4
-        DW      TXT_PRINT
-        DB      'THINKING...',0
         SEP     R5

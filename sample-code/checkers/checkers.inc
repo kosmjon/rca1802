@@ -9,7 +9,6 @@
 ;   01 player man, 05 player king, 03 CPU man, 07 CPU king.
 ; The player starts at the bottom (rows 5-7) and moves up; the CPU moves down.
 ;
-NONE        EQU     0xFF                ; no square
 MAXMOVES    EQU     21                  ; moves kept per position
 
 ; ---- Search frames ---------------------------------------------------------------
@@ -39,8 +38,9 @@ F_CNEG      EQU     0x53                ; the child's result is negated
 
 ; ---- Macros --------------------------------------------------------------------
 ; The general ones (PTR, LOAD, STORE, INPD, DJNZ, ...) are in the shared
-; macro library; these are the search's own.
-        INCLUDE "../include/macros.inc"
+; macro library, and TICK and NONE in the board-game library's include (which
+; includes the macros); these are the search's own.
+        INCLUDE "../boardlib/boardlib.inc"
 ;
 ; FLD reg, field      reg = this frame (RC) + field
 FLD     MACRO   REG, OFF
@@ -58,27 +58,6 @@ CHLD    MACRO   REG, OFF
         GHI     RC
         ADCI    0
         PHI     REG
-        ENDM
-; TICK units          count the strip's re-arm down (RD -> PIX_REARM) by the
-;                     work, in 10-cycle units, since the last TICK; at 0
-;                     switch the display back on. 14 cycles while counting,
-;                     4 when the display is already on. Uses D, DF, M(R2).
-;                     0 is stored before the INP: the interrupt that follows
-;                     may set a new count, which must not be overwritten.
-TICK    MACRO   UNITS
-TK_AT\@:                                ; (for the profiler: where it starts)
-        LDN     RD
-        BZ      TK_OK\@
-        SMI     UNITS
-        BZ      TK_ON\@
-        BDF     TK_ST\@
-TK_ON\@: LDI    0
-TK_ST\@: STR    RD
-        BNZ     TK_OK\@
-        DEC     R2
-        INP     1
-        INC     R2
-TK_OK\@:
         ENDM
 ; MOVEADDR            RA = this frame's move F_IDX (uses R9, M(R2))
 MOVEADDR MACRO

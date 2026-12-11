@@ -20,6 +20,12 @@
 ;   DJNZ is a short branch (target in the same page as its operand byte),
 ;   LDJNZ a long one.
 ;
+; Including it twice (say, directly and through a library's include file)
+; is fine: the second time it is skipped.
+;
+        IFNDEF  MACROS_INC
+        DEFINE  MACROS_INC
+;
 ; ---- Registers and memory --------------------------------------------------
 ;
 ; PTR reg, value      reg = 16-bit value (an address or a constant)
@@ -176,3 +182,5 @@ LDJNZ   MACRO   REG, LABEL
         GLO     REG
         LBNZ    LABEL
         ENDM
+;
+        ENDIF

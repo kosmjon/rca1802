@@ -363,7 +363,7 @@ fn profile(h: &mut H, g: &dyn Game, cpu_ret: u16) {
     // every TICK expansion (TK_OK_n labels) and the named sites, for the "late" trail
     let mut sites_all: Vec<(String, u16)> = sites.iter().map(|(n, a)| (n.to_string(), *a)).collect();
     for i in 0..400 {
-        for key in ["ai", "play"] {
+        for key in g.listings().iter().map(|l| l.0) {
             if let Some(a) = h.syms.try_get(&format!("{key}.TK_AT_{i}")) {
                 sites_all.push((format!("{key}.TK{i}"), a));
             }

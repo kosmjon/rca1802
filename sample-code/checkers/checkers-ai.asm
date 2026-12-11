@@ -21,7 +21,7 @@
 ; switched back on in vertical blanking (see PIX_RATE in pixie.inc), about
 ; 2250 cycles after the strip. A call to PIX_POLL costs too much this often,
 ; so the search counts PIX_REARM down itself (TICK, RD -> PIX_REARM) by the
-; cycles each path through it takes; the spinner (SPIN_TICK) is updated once
+; cycles each path through it takes; the spinner (BL_SPIN_TICK) is updated once
 ; a position.
 ;
         INCLUDE "checkers.inc"
@@ -47,15 +47,14 @@ ITER_UNITS  EQU     40                  ; since the last TICK: the iteration's
                                         ;  end (400-430)
 LOSS_SCORE  EQU     0x04                ; no moves: -124 (+128 biased)
 
-        EXTRN   BOARD, SPIN_TICK
-        EXTRN   PIX_REARM, PIX_RATEV, PIX_FRAME, PIX_RATE
+        EXTRN   BOARD
+        EXTRN   PIX_REARM, PIX_FRAME
         EXTRN   NEIGH, PST, DARK
         EXTRN   EXEC_MOVE, MOVE_FROM, MOVE_TO, MOVE_MID, CROWNED, NODRAW
 
         PROCALIGN PAGE
         PROC    CHECKERS_AI
-        PUBLIC  GEN_MOVES, CPU_TURN, AI_SEED
-        PUBLIC  CPLEN, CPATH, CCLEN, CCAP
+        PUBLIC  GEN_MOVES, CPU_TURN
 
 ; ============================================================================
 ; GEN_MOVES: RC = frame with F_SIDE and F_FORCED set -> its move list (F_CNT,
@@ -295,7 +294,7 @@ NEGAMAX:
         PTR     R7, PIX_FRAME
         LDN     R7
         STR     R2
-        LOAD    START_F
+        LOAD    BL_START
         SD                              ; frames since the search started
         STR     R2
         LDI     THINK_FRAMES
@@ -305,7 +304,7 @@ NEGAMAX:
         STORE   ABORT
         LBR     NM_ZERO
 NM_GO:  TICK    NODE_UNITS
-        CALL    SPIN_TICK
+        CALL    BL_SPIN_TICK
 NM_GEN: CALL    GEN_MOVES
         LBNZ    NM_HAVE
         FLD     R9, F_FORCED            ; ---- no moves
@@ -542,7 +541,7 @@ NM_UNDONE:
         BNZ     NM_WORSE
         GLO     RC
         BNZ     NM_WORSE
-        CALL    RANDBIT
+        CALL    BL_RANDBIT
         BZ      NM_WORSE
         BR      NM_RECORD
 NM_BETTER:
@@ -656,50 +655,15 @@ PV_SKIP:
         DJNZ    RB, PV_LOOP
 PV_X:   RETN
 
-; ---- RANDBIT: D = a pseudo-random bit (8-bit Galois LFSR)
-RANDBIT:
-        LOAD    RAND
-        SHL
-        BNF     RB_NOTAP
-        XRI     0x1D
-RB_NOTAP:
-        STORE   RAND
-        ANI     0x01
-        RETN
-
-; ---- AI_SEED: seed the generator from the frame counter (call at a moment
-;      set by the player, such as the first move)
-AI_SEED:
-        PTR     R7, PIX_FRAME
-        LDN     R7
-        ORI     0x01                    ; never 0
-        STORE   RAND
-        RETN
-
 ; ============================================================================
 ; CPU_TURN: choose and make the CPU's move (and continue a multi-jump).
 ; D = 1 if it moved, 0 if it had no move (the player wins).
 ; ============================================================================
 CPU_TURN:
-        LDI     0                       ; no move recorded yet
-        STORE   CPLEN
-        STORE   CCLEN
-        PTR     R7, PIX_RATEV           ; keep the caller's re-arm count
-        LDN     R7
-        STORE   OLDRATE
-; The re-arm rate changes from DISPLAY_POLL calls (about 190 cycles each) to
-; the search's 10-cycle units. A count already running must be converted.
-; The strip interrupt may start a count at any moment while the display is
-; on, with whichever rate is set then; a count only changes while the
-; display is off, when no interrupt can come. So: convert a running count,
-; set the rate, then convert again a count the interrupt started at the old
-; rate in between (at most OLDRATE; one at the new rate is SEARCH_RATE).
-        PTR     RD, PIX_REARM
-        CALL    TO_SEARCH_ALL
-        LDI     SEARCH_RATE             ; re-arm count for the search's TICKs
-        PLO     RF
-        CALL    PIX_RATE
-        CALL    TO_SEARCH_SMALL
+        CALL    BL_PATH_CLEAR           ; no move recorded yet
+        LDI     SEARCH_RATE             ; the strip's re-arm count, for the
+        PLO     RF                      ;  search's TICKs (a running count is
+        CALL    BL_THINK_BEGIN          ;  converted)
         LDI     NONE
         STORE   CFORCED
 CT_MOVE:
@@ -732,9 +696,7 @@ CT_HAVE:
         STR     R9
         LBR     CT_EXEC
 CT_SEARCH:
-        PTR     R7, PIX_FRAME
-        LDN     R7
-        STORE   START_F
+        CALL    BL_CLOCK_START          ; BL_START = now
         LDI     0
         STORE   ABORT
         STORE   PVOK
@@ -789,7 +751,7 @@ CT_DONE:                                ;  now is at least as good as it
         PTR     R7, PIX_FRAME
         LDN     R7
         STR     R2
-        LOAD    START_F
+        LOAD    BL_START
         SD
         STR     R2
         LDI     STOP_FRAMES
@@ -798,35 +760,20 @@ CT_DONE:                                ;  now is at least as good as it
         INCM    ROOT_DEPTH
         LBR     CT_ITER
 CT_EXEC:
-        LDN     RD                      ; EXEC_MOVE doesn't count down: run
-        BZ      CT_ARMED                ;  the count out first, at the
-        SMI     1                       ;  search's pace (10 cycles a unit)
-        STR     RD
-        BNZ     CT_EXEC
-        INPD    1
-CT_ARMED:
-        LOAD    CPLEN                   ; ---- record the move, for the replay:
-        LBNZ    CT_REC                  ;  CPATH = from, then each landing;
-        PTR     R8, CH_FROM             ;  CCAP = the pieces taken
-        LDN     R8
-        STORE   CPATH
-        LDI     1
-        STORE   CPLEN
-CT_REC: LOAD    CPLEN
-        IDXPTR  R9, CPATH
-        PTR     R8, CH_TO
-        LDA     R8
-        STR     R9                      ; CPATH[CPLEN] = to
-        INCM    CPLEN
-        LDN     R8                      ; CH_MID: a capture?
+        CALL    BL_RUNOUT               ; what follows doesn't count down: run
+                                        ;  the strip's count out first
+        LOAD    BL_PATH                 ; ---- record the move, for the replay
+        LBNZ    CT_REC                  ;  (BL_PATH): the from square first,
+        LOAD    CH_FROM                 ;  then for each step the piece taken
+        CALL    BL_PATH_ADD             ;  and where it landed
+CT_REC: LOAD    CH_MID
         XRI     NONE
-        LBZ     CT_RECD
-        LOAD    CCLEN
-        IDXPTR  R9, CCAP
-        LDN     R8
-        STR     R9                      ; CCAP[CCLEN] = the piece taken
-        INCM    CCLEN
-CT_RECD:
+        LBZ     CT_RLAND
+        LOAD    CH_MID
+        CALL    BL_PATH_ADD
+CT_RLAND:
+        LOAD    CH_TO
+        CALL    BL_PATH_ADD
         PTR     R8, CH_FROM             ; make the move
         PTR     R9, MOVE_FROM
         LDA     R8
@@ -853,80 +800,14 @@ CT_RECD:
 CT_MOVED:
         LDI     1
 CT_RET: STORE   RESULT
-; Back to the caller's rate, the reverse of the start: convert a running
-; count (search units), set the rate, then convert a count the interrupt
-; started at the search rate in between (more than OLDRATE).
-        PTR     RD, PIX_REARM
-        CALL    TO_POLLS_ALL
-        LOAD    OLDRATE
-        PLO     RF
-        CALL    PIX_RATE
-        CALL    TO_POLLS_BIG
+        CALL    BL_THINK_END            ; back to the caller's re-arm rate
         LOAD    RESULT
         RETN
-
-; ---- Re-arm count conversions (RD -> PIX_REARM). A non-zero count means the
-;      display is off, so no interrupt can change it while it is converted.
-; TO_SEARCH_ALL: a running count, in DISPLAY_POLL calls, to 10-cycle units
-; TO_SEARCH_SMALL: the same, only if it is at most OLDRATE (in calls)
-TO_SEARCH_SMALL:
-        LDN     RD
-        BZ      TS_X
-        STR     R2
-        LOAD    OLDRATE
-        SM                              ; OLDRATE - count
-        BNF     TS_X                    ; more: already in search units
-TO_SEARCH_ALL:
-        LDN     RD
-        BZ      TS_X
-        SHL                             ; x 19 (n is at most 12)
-        SHL
-        SHL
-        SHL
-        STR     R2                      ; 16 n
-        LDN     RD
-        SHL
-        ADD
-        STR     R2                      ; 18 n
-        LDN     RD
-        ADD                             ; 19 n
-        STR     RD
-TS_X:   RETN
-; TO_POLLS_ALL: a running count, in 10-cycle units, to DISPLAY_POLL calls
-; TO_POLLS_BIG: the same, only if it is more than OLDRATE
-TO_POLLS_BIG:
-        LDN     RD
-        BZ      TP_X
-        STR     R2
-        LOAD    OLDRATE
-        SM                              ; OLDRATE - count
-        BDF     TP_X                    ; at most OLDRATE: already in calls
-TO_POLLS_ALL:
-        LDN     RD
-        BZ      TP_X
-        SHR                             ; / 19, about n/16 - n/64
-        SHR
-        SHR
-        SHR
-        STR     R2
-        LDN     RD
-        SHR
-        SHR
-        SHR
-        SHR
-        SHR
-        SHR
-        SD
-        BNZ     TP_SET
-        LDI     1                       ; (at least 1: it must still fire)
-TP_SET: STR     RD
-TP_X:   RETN
 
 ; ---- Variables ---------------------------------------------------------------
 FLIST:      DB  0, NONE                 ; a forced square, as a square list
 ABORT:      DB  0                       ; out of time
 ROOT_DEPTH: DB  0                       ; this iteration's depth
-START_F:    DB  0                       ; PIX_FRAME when the search started
 PVOK:       DB  0                       ; CH_ holds a completed depth's move
 ROOTBEST:   DB  0, 0, 0                 ; best root move this iteration
 ROOTDONE:   DB  0                       ; ROOTBEST holds a finished move
@@ -934,14 +815,7 @@ CH_FROM:    DB  0                       ; the move chosen (last full depth)
 CH_TO:      DB  0
 CH_MID:     DB  0
 CFORCED:    DB  0                       ; continuing a multi-jump from here
-RAND:       DB  0x5A                    ; LFSR state
 RESULT:     DB  0
-OLDRATE:    DB  0                       ; PIX_RATEV when CPU_TURN was called
-; The CPU's last move, for the replay (RUN_GAME): at most 12 jumps
-CPLEN:      DB  0                       ; squares in CPATH
-CPATH:      DS  13                      ; from, then each landing square
-CCLEN:      DB  0                       ; squares in CCAP
-CCAP:       DS  12                      ; the player's pieces taken, in order
 
         ENDP
         END

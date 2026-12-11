@@ -1,5 +1,6 @@
 # NMAKE makefile: assemble the checkers modules to Link/02 objects and link
-# them with the Pixie library into an Intel HEX image.
+# them with the board-game library and the Pixie library into an Intel HEX
+# image.
 # Build with:  nmake   (or: nmake clean)
 # Tools and flags.
 TLDIR1  	= $(USERPROFILE)\git\rca1802\emulator\target\debug
@@ -28,15 +29,22 @@ PIXLIB		= $(PIXDIR)\build\pixie_isr.obj $(PIXDIR)\build\pixie_ctl.obj \
 		  $(PIXDIR)\build\pixie_text.obj $(PIXDIR)\build\pixie_txtx.obj \
 		  $(PIXDIR)\build\pixie_font.obj
 
+# The board-game library (sample-code/boardlib), built by its own makefile.
+BLDIR		= ..\boardlib
+BLLIB		= $(BLDIR)\build\bl_ui.obj $(BLDIR)\build\bl_cpu.obj
+BLINC		= $(BLDIR)\boardlib.inc ..\include\macros.inc
+
 # Clear default suffixes and register ours.
 .SUFFIXES:
 .SUFFIXES: .asm .obj
 
 # Default target (the first one NMAKE sees). pixielib runs the library's
 # makefile first, so its objects are up to date before the link.
-all: pixielib $(OUT_DIR)\$(HEX_OUT)
+all: pixielib boardlib $(OUT_DIR)\$(HEX_OUT)
 pixielib:
 	cd $(PIXDIR) && $(MAKE) /nologo
+boardlib:
+	cd $(BLDIR) && $(MAKE) /nologo
 
 # Inference rule: build build\*.obj from *.asm in this directory.
 # The {from}.ext{to}.ext form lets the object land in $(OUT_DIR).
@@ -48,10 +56,10 @@ pixielib:
 # (LBZ ...). Assembled without -r, so the linker leaves them long; with -r it
 # shortens some, the code after them moves, and a short branch elsewhere can
 # end up crossing a page.
-$(OUT_DIR)\checkers-play.obj: checkers-play.asm checkers.inc
+$(OUT_DIR)\checkers-play.obj: checkers-play.asm checkers.inc $(BLINC)
 	@if not exist "$(OUT_DIR)" mkdir "$(OUT_DIR)"
 	$(AS) --obj --listing=$(@R).lst -o $@ checkers-play.asm
-$(OUT_DIR)\checkers-ai.obj: checkers-ai.asm checkers.inc
+$(OUT_DIR)\checkers-ai.obj: checkers-ai.asm checkers.inc $(BLINC)
 	@if not exist "$(OUT_DIR)" mkdir "$(OUT_DIR)"
 	$(AS) --obj --listing=$(@R).lst -o $@ checkers-ai.asm
 $(OUT_DIR)\checkers-tables.obj: checkers-tables.asm
@@ -61,12 +69,12 @@ $(OUT_DIR)\checkers-tables.obj: checkers-tables.asm
 checkers-tables.asm: mktables.py
 	python mktables.py
 # Included files.
-$(OUT_DIR)\checkers-main.obj: checkers-msgs.asm $(PIXDIR)\pixie.inc ..\m18\scrt.m18
+$(OUT_DIR)\checkers-main.obj: checkers-msgs.asm scrt.asm $(PIXDIR)\pixie.inc $(BLINC)
 # Link all objects into the final image; the main module first (it is ORG'd
 # at 0000). $** is every dependent. Then check that no short branch crosses
 # a page in the page-aligned modules (tools/pagecheck.py; the build fails if
 # one does: make that branch long).
-$(OUT_DIR)\$(HEX_OUT): $(OBJS) $(PIXLIB)
+$(OUT_DIR)\$(HEX_OUT): $(OBJS) $(BLLIB) $(PIXLIB)
 	$(LNK) $(LDFLAGS) -o $@ $**
 	python ..\..\tools\pagecheck.py $(OUT_DIR)\checkers-play.lst $(OUT_DIR)\checkers-ai.lst $(OUT_DIR)\checkers-tables.lst
 clean:

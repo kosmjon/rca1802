@@ -93,7 +93,13 @@ impl Game for Checkers {
         "checkers.sym"
     }
     fn listings(&self) -> Vec<(&'static str, &'static str, &'static str)> {
-        vec![("play", "checkers-play.lst", "CHECKERS_PLAY"), ("ai", "checkers-ai.lst", "CHECKERS_AI")]
+        vec![
+            ("play", "checkers-play.lst", "CHECKERS_PLAY"),
+            ("ai", "checkers-ai.lst", "CHECKERS_AI"),
+            // the board-game library (sample-code/boardlib), from its own build
+            ("ui", "../../boardlib/build/bl_ui.lst", "BL_UI"),
+            ("cpu", "../../boardlib/build/bl_cpu.lst", "BL_CPU"),
+        ]
     }
     fn mem(&self) -> MemMap {
         // 12K map (checkers-main.m18)
@@ -101,8 +107,8 @@ impl Game for Checkers {
     }
     fn turn_syms(&self) -> TurnSyms {
         TurnSyms {
-            wait_keypad: "play.KP_LOOP",
-            wait_keyboard: "play.KB_LOOP",
+            wait_keypad: "ui.KP_LOOP",
+            wait_keyboard: "ui.KB_LOOP",
             player_turn: "play.PLAYER_TURN",
             cpu_turn: "CPU_TURN",
             cpu_return: "ai.CT_RET",
@@ -111,13 +117,14 @@ impl Game for Checkers {
     }
     fn regions(&self) -> Vec<(&'static str, &'static str)> {
         vec![
-            ("main", "DISPLAY_POLL"),
             ("play", "CHECKERS_PLAY"),
             ("GEN", "GEN_MOVES"),
             ("EVAL", "ai.EVAL"),
             ("NEGAMAX", "ai.NEGAMAX"),
             ("ai other", "ai.PV_FIRST"),
             ("tables", "CHECKERS_TABLES"),
+            ("boardlib ui", "BL_UI"),
+            ("boardlib cpu", "BL_CPU"),
             ("pixie isr", "PIX_ISR"),
             ("pixie ctl", "PIX_CTL"),
             ("text", "PIX_TEXT"),
@@ -134,8 +141,9 @@ impl Game for Checkers {
         h.sym("BOARD")
     }
     fn ui_moves(&self, h: &H) -> Vec<Mv> {
-        // UIFRAME (checkers.inc): count, jump flag, then (from, to, jumped)
-        let ui = h.m.peek(0x2980, 2 + 3 * 21);
+        // UI_MOVES (= UIFRAME, checkers.inc): count, jump flag, then
+        // (from, to, jumped)
+        let ui = h.m.peek(h.sym("UI_MOVES"), 2 + 3 * 21);
         (0..ui[0] as usize).map(|i| (ui[2 + 3 * i], ui[3 + 3 * i], ui[4 + 3 * i])).collect()
     }
     fn forced(&self, h: &H) -> Option<u8> {
@@ -145,7 +153,7 @@ impl Game for Checkers {
         Some(h.byte("play.LOCKSQ")).filter(|&s| s != 0xFF)
     }
     fn cursor(&self, h: &H) -> u8 {
-        h.byte("play.CUR")
+        h.byte("ui.CUR")
     }
 
     fn player_moves(&self, board: &[u8], forced: Option<u8>) -> Vec<Mv> {
