@@ -38,25 +38,10 @@ F_NEG       EQU     0x52                ; negate the result (turn passed)
 F_CNEG      EQU     0x53                ; the child's result is negated
 
 ; ---- Macros --------------------------------------------------------------------
-; PTR reg, addr       reg = addr
-PTR     MACRO   REG, ADDR
-        LDI     HIGH(ADDR)
-        PHI     REG
-        LDI     LOW(ADDR)
-        PLO     REG
-        ENDM
-; LOAD var            D = M(var)                     (uses R7)
-LOAD    MACRO   VAR
-        PTR     R7, VAR
-        LDN     R7
-        ENDM
-; STORE var           M(var) = D, D unchanged        (uses R7 and M(R2))
-STORE   MACRO   VAR
-        STR     R2
-        PTR     R7, VAR
-        LDN     R2
-        STR     R7
-        ENDM
+; The general ones (PTR, LOAD, STORE, INPD, DJNZ, ...) are in the shared
+; macro library; these are the search's own.
+        INCLUDE "../include/macros.inc"
+;
 ; FLD reg, field      reg = this frame (RC) + field
 FLD     MACRO   REG, OFF
         GLO     RC
@@ -81,6 +66,7 @@ CHLD    MACRO   REG, OFF
 ;                     0 is stored before the INP: the interrupt that follows
 ;                     may set a new count, which must not be overwritten.
 TICK    MACRO   UNITS
+TK_AT\@:                                ; (for the profiler: where it starts)
         LDN     RD
         BZ      TK_OK\@
         SMI     UNITS

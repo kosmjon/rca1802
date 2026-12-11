@@ -1,0 +1,190 @@
+# Tasks: Chess for the Elf II, and a board-game library
+
+Each task ends with a clean build (`nmake` in the folder), no page-crossing
+short branches (the listing check), and the emulator checks named in the
+task. Requirement numbers refer to `requirements.md`; sections to
+`design.md`.
+
+## Phase 0: test tooling
+
+- [x] 0.1 Keep the board-game emulator harness as a test tool instead of
+  temporary examples, in `emulator/crates/elf2/examples/boardgame/` (DC10),
+  run with `cargo run --release -p elf2 --example ...`:
+  - symbol lookup from the `.sym` file and the listings;
+  - keypad and keyboard player (digits a few frames apart, wrong picks);
+  - breakpoint-driven turn handling;
+  - strip-frame classification;
+  - stack-depth fill check;
+  - a selectable RAM size.
+  - _Requirements: 4.2, 7.6, 8.1_
+- [x] 0.2 A rules plug-in interface in the harness (generate the player's
+  moves, check a CPU turn), with the checkers rules as the first plug-in.
+  - _Requirements: 4.2_
+- [x] 0.3 Make checkers pass the harness's strict checks before it is
+  ported: 0 rule errors and 0 bad strip frames over 4 seeds in both input
+  modes. Fixes found:
+  - TICK weights measured per path (cycles since the previous TICK, with a
+    `TK_AT` label at the start of each TICK for the profiler);
+  - a TICK at each new deepening iteration;
+  - the race between the strip interrupt and the re-arm rate switch at the
+    start and end of a CPU turn (convert, set the rate, convert again by
+    size);
+  - no drawing during the CPU's turn: EXEC_MOVE updates the board array
+    only, and RUN_GAME draws the changed squares once the board shows.
+  - _Requirements: 4.2, 7.6_
+
+## Phase 0b: macro library and build checks
+
+- [x] 0b.1 `sample-code/include/macros.inc`: `PTR`, `PAGEPTR`, `IDXPTR`,
+  `MOV16`, `ADD16I`, `SUB16I`, `LOAD`, `STORE`, `INCM`, `DECM`, `PUSH`,
+  `POP`, `INPD`, `OUTD`, `DJNZ`, `LDJNZ`, each documented with its exact
+  expansion.
+  - _Requirements: 9.1, 9.2_
+- [x] 0b.2 `tools/use_macros.py`. Checkers converted: 201 sequences in
+  `checkers-play.asm` and `checkers-ai.asm`, and the hex is byte-for-byte
+  the same. `checkers.inc` includes the library instead of defining its
+  own `PTR` / `LOAD` / `STORE`.
+  - _Requirements: 9.3, 9.4_
+- [x] 0b.3 `tools/pagecheck.py`, run by the checkers makefile after
+  linking.
+  - _Requirements: 8.5_
+
+## Phase 1: the board library, and checkers on it
+
+- [ ] 1.1 Create `sample-code/boardlib` with a makefile, `boardlib.inc`
+  (macros, TICK, symbols, UI move list layout) and a README with the
+  interface of design ยง"Board library interface".
+  - _Requirements: 1.4, 3.2, 8.4_
+- [ ] 1.2 `bl_board`: draw, redraw, invert, flash, flash the movable pieces,
+  replay a path; squares drawn through `GAME_SPRITE`.
+  - _Requirements: 1.1-1.3_
+- [ ] 1.3 `bl_input`:
+  - input choice and wait-to-continue;
+  - keypad latch with the stale-latch rule;
+  - keyboard cursor and keys, with the `GAME_CURSORKEYS` table (default
+    W A S D / Q E Z C);
+  - selection with a locked square, and the nearest movable piece;
+  - `BL_GET_MOVE`, `BL_GET_KEY`, the `GAME_SQKEY` hook.
+  - _Requirements: 2.1-2.7_
+- [ ] 1.4 `bl_think` and `bl_util`:
+  - the strip, spinner and strip text;
+  - think begin / end with the count conversion;
+  - clock start / out / late;
+  - the LFSR;
+  - `DISPLAY_POLL`, `WAIT_FRAMES`, `WAIT_INPUT`;
+  - the message screen.
+  - _Requirements: 3.1, 3.3, 3.4_
+- [ ] 1.5 Port checkers: remove the moved code, supply `GAME_SPRITE`,
+  `SPRITES`, `UI_MOVES` (= `UIFRAME`), the replay path; link with the
+  library.
+  - _Requirements: 4.1, 4.3_
+- [ ] 1.6 Verify the port with the full-game harness in both input modes:
+  - 0 rule errors;
+  - cursor and locked-piece checks pass;
+  - replay order as before;
+  - 0 bad strip frames;
+  - think times and depths as before (TICK weights re-checked by
+    profiling);
+  - still fits in 12K.
+  - _Requirements: 4.2, 4.3_
+
+## Phase 2: chess rules
+
+- [ ] 2.1 `mksprites.py`: piece sprites from ASCII art, generated into
+  `chess-sprites.asm`, and a preview PNG of a full board. Review the
+  preview before going on.
+  - _Requirements: 6.2, 8.3_
+- [ ] 2.2 `mktables.py`: piece-square tables in 0x88 layout (with the
+  direction and MVV-LVA tables in the gaps), 24-bit Zobrist keys, written
+  to `chess-tables.asm`. The Zobrist keys also go to a data file that
+  `mkbook.py` reads.
+  - _Requirements: 7.2, 7.5, 7.7, 8.3_
+- [ ] 2.3 `chess-board.asm`:
+  - the 0x88 board, piece lists and state;
+  - set-up from the start position and from a test position;
+  - UI square conversion with orientation;
+  - `GAME_SPRITE`.
+  - _Requirements: 6.1_
+- [ ] 2.4 `chess-moves.asm`:
+  - pseudo-legal generation into the move stack (all piece moves, double
+    steps, en passant, promotions, castling);
+  - `ATTACKED`;
+  - make / unmake with undo records, the Zobrist key and the incremental
+    score;
+  - the legality filter.
+  - _Requirements: 5.1, 5.2_
+- [ ] 2.5 A `PERFT` test entry point, and harness checks for the start
+  position (depth 1-3), Kiwipete (depth 1-2) and the special-case
+  positions. Record the generation speed from perft(3).
+  - _Requirements: 5.4_
+- [ ] 2.6 Game-end detection: mate, stalemate, the fifty-move rule,
+  threefold repetition (game record keys), insufficient material.
+  - _Requirements: 5.3_
+
+## Phase 3: chess play
+
+- [ ] 3.1 `chess-play.asm`:
+  - side and level choice;
+  - the player's turn through `BL_GET_MOVE`, with both inputs: keyboard
+    squares `E2` and cursor keys I J K L / U O N M, keypad squares `52`;
+  - promotion choice;
+  - take back and resign;
+  - the CPU move replay and its text on the strip;
+  - check shown at the turn start;
+  - game end and a new game.
+  - _Requirements: 6.1, 6.3-6.7_
+- [ ] 3.2 `chess-ai.asm`:
+  - iterative-deepening negamax with alpha-beta and 16-bit scores;
+  - quiescence with MVV-LVA;
+  - the previous best move first;
+  - the time levels;
+  - TICKs.
+  - _Requirements: 7.1, 7.3, 7.6_
+- [ ] 3.3 Rust reference rules in the harness. Random and greedy full games
+  in both modes checking:
+  - legality of every move;
+  - take-back;
+  - each game end (forced test positions);
+  - strip frames;
+  - think times.
+  - _Requirements: 5.1-5.3, 6.3-6.7, 7.3, 7.6_
+- [ ] 3.4 Mate-in-one and hanging-piece test positions: the CPU finds the
+  mate, and doesn't leave a piece where quiescence sees it lost.
+  - _Requirements: 7.4_
+- [ ] 3.5 Transposition table:
+  - 512 ื 8-byte entries; probe, cutoffs and the best move first;
+  - replacement by depth and age;
+  - mate scores adjusted by ply;
+  - the stored move checked against the generated moves;
+  - cleared each game.
+
+  Harness checks: the same move in fixed test positions as without the
+  table, at the same depth, and no illegal move when collisions are forced.
+  Record the node savings.
+  - _Requirements: 7.7_
+- [ ] 3.6 Opening book:
+  - `book.txt` with at least 40 lines of 8-10 plies;
+  - `mkbook.py` generates `chess-book.asm` (key-sorted entries);
+  - lookup by binary search, a random choice among the position's moves,
+    and the legality check;
+  - no more lookups after the first miss.
+
+  Harness check: every book line played on the 1802, with every book move
+  legal and found (this also proves the Python and 1802 keys agree).
+  - _Requirements: 7.5_
+- [ ] 3.7 Calibrate the TICK weights by profiling, and measure the
+  nodes / s and depth per level with the transposition table on. Tune the
+  time levels.
+  - _Requirements: 7.3, 7.6_
+
+## Phase 4: memory and tuning
+
+- [ ] 4.1 Fix the memory map (target 28K, with the book and the table):
+  - document it in the main module;
+  - the build checks the program's end against its area;
+  - test at the chosen RAM size in the harness.
+  - _Requirements: 8.1, 8.2_
+- [ ] 4.2 Optional: killer moves (2 per ply), and a larger transposition
+  table if the map leaves room under 32K, if the phase 3 measurements show
+  the depth is too low.
+  - _Requirements: 7.1, 7.7_

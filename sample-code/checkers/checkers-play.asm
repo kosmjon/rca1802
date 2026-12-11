@@ -51,7 +51,7 @@ END_PAUSE EQU   120                     ; frames to look at the final board
         PROCALIGN PAGE
         PROC    CHECKERS_PLAY
         PUBLIC  CHOOSE_INPUT, WAIT_GO, RUN_GAME, EXEC_MOVE
-        PUBLIC  MOVE_FROM, MOVE_TO, MOVE_MID, CROWNED
+        PUBLIC  MOVE_FROM, MOVE_TO, MOVE_MID, CROWNED, NODRAW
 
 ; ============================================================================
 ; CHOOSE_INPUT: wait for the first key and set the input mode from it:
@@ -61,13 +61,10 @@ END_PAUSE EQU   120                     ; frames to look at the final board
 ; ============================================================================
 CHOOSE_INPUT:
 CI_LOOP:
-        SEP     R4
-        DW      DISPLAY_POLL
+        CALL    DISPLAY_POLL
         B4      CI_KEYPAD
         BN2     CI_LOOP
-        DEC     R2                      ; INP also stores the byte at M(R2)
-        INP     5
-        INC     R2
+        INPD    5                       ; INP also stores the byte at M(R2)
         XRI     0x0D
         BZ      CI_KB                   ; Enter
         XRI     0x0D
@@ -78,22 +75,19 @@ CI_LOOP:
 CI_KB:  LDI     1
         BR      CI_SET
 CI_KEYPAD:
-        SEP     R4
-        DW      KP_RELEASE
+        CALL    KP_RELEASE
         LDI     0
 CI_SET: STORE   INMODE
-        SEP     R5
+        RETN
 
 ; ---- KP_RELEASE: wait for INPUT to be released, then 4 frames (debounce)
 KP_RELEASE:
-        SEP     R4
-        DW      DISPLAY_POLL
+        CALL    DISPLAY_POLL
         B4      KP_RELEASE
         LDI     4
         PLO     RE
-        SEP     R4
-        DW      WAIT_FRAMES
-        SEP     R5
+        CALL    WAIT_FRAMES
+        RETN
 
 ; ============================================================================
 ; WAIT_GO: "press to continue" in the chosen mode (keypad: INPUT; keyboard:
@@ -102,20 +96,15 @@ KP_RELEASE:
 WAIT_GO:
         LOAD    INMODE
         BNZ     WG_KB
-        SEP     R4
-        DW      WAIT_INPUT
-        SEP     R5
-WG_KB:  SEP     R4
-        DW      DISPLAY_POLL
+        CALL    WAIT_INPUT
+        RETN
+WG_KB:  CALL    DISPLAY_POLL
         B4      WG_IN
         BN2     WG_KB
-        DEC     R2                      ; read (and so clear) the key
-        INP     5
-        INC     R2
-        SEP     R5
-WG_IN:  SEP     R4
-        DW      KP_RELEASE
-        SEP     R5
+        INPD    5                       ; read (and so clear) the key
+        RETN
+WG_IN:  CALL    KP_RELEASE
+        RETN
 
 ; ============================================================================
 ; RUN_GAME: play games for ever. Called with the board set up and showing.
@@ -126,92 +115,74 @@ RUN_GAME:
         LDI     0
         STORE   NOCAP
 RG_LOOP:
-        SEP     R4                      ; ---- the player
-        DW      PLAYER_TURN
+        CALL    PLAYER_TURN             ; ---- the player
         LBZ     RG_IWIN                 ; no move: the CPU wins
         LOAD    NOCAP
         SMI     DRAW_HALF
         LBDF    RG_DRAW
-        SEP     R4                      ; ---- the CPU, with the strip showing
-        DW      PIX_STRIP
-        SEP     R4
-        DW      CPU_TURN
+        CALL    PIX_STRIP               ; ---- the CPU, with the strip showing
+        CALL    CPU_TURN
         STORE   CPU_MOVED
-        SEP     R4
-        DW      PIX_FULL
+        CALL    PIX_FULL
         LOAD    CPU_MOVED
         LBZ     RG_YOUWIN               ; no move: the player wins
-        SEP     R4                      ; show what the CPU did
-        DW      REPLAY
+        LDI     1                       ; once the board is showing (full
+        PLO     RE                      ;  mode, no strip timing), draw the
+        SEP     R4                      ;  squares the CPU's move changed:
+        DW      WAIT_FRAMES             ;  CPU_TURN only updated BOARD
+        CALL    DRAW_CPU
+        CALL    REPLAY                  ; show what the CPU did
         LOAD    NOCAP
         SMI     DRAW_HALF
         LBDF    RG_DRAW
         LBR     RG_LOOP
 ;
 RG_IWIN:
-        SEP     R4
-        DW      END_SCREEN
-        SEP     R4
-        DW      TXT_PRINT
+        CALL    END_SCREEN
+        CALL    TXT_PRINT
         DB      'I WIN!',0
         LBR     RG_END
 RG_YOUWIN:
-        SEP     R4
-        DW      END_SCREEN
-        SEP     R4
-        DW      TXT_PRINT
+        CALL    END_SCREEN
+        CALL    TXT_PRINT
         DB      'YOU WIN!',0
         LBR     RG_END
 RG_DRAW:
-        SEP     R4
-        DW      END_SCREEN
-        SEP     R4
-        DW      TXT_PRINT
+        CALL    END_SCREEN
+        CALL    TXT_PRINT
         DB      'DRAW: 40 MOVES',0x0D
         DB      'WITH NO CAPTURE',0x0D
         DB      'OR MAN MOVED.',0
 RG_END: LDI     0x70                    ; row 7
         PLO     RF
-        SEP     R4
-        DW      TXT_AT
-        SEP     R4
-        DW      TXT_PRINT
+        CALL    TXT_AT
+        CALL    TXT_PRINT
         DB      'INPUT/KEY: AGAIN',0
         LDI     END_PAUSE               ; a look at the final board
         PLO     RE
-        SEP     R4
-        DW      WAIT_FRAMES
+        CALL    WAIT_FRAMES
         LDI     1                       ; the result
         PLO     RF
-        SEP     R4
-        DW      PIX_SHOW
-        SEP     R4
-        DW      WAIT_GO
-        SEP     R4                      ; a new game
-        DW      INIT_BOARD
-        SEP     R4
-        DW      CLR_BOARD
-        SEP     R4
-        DW      REDRAW_ALL
+        CALL    PIX_SHOW
+        CALL    WAIT_GO
+        CALL    INIT_BOARD              ; a new game
+        CALL    CLR_BOARD
+        CALL    REDRAW_ALL
         LDI     0                       ; show the board (screen 0)
         PLO     RF
-        SEP     R4
-        DW      PIX_SHOW
+        CALL    PIX_SHOW
         LBR     RUN_GAME
 
 ; ---- END_SCREEN: clear screen 1 (not showing) and put the text at row 3
 END_SCREEN:
         LDI     1
         PLO     RF
-        SEP     R4
-        DW      TXT_SCREEN
-        SEP     R4
-        DW      TXT_CLS
+        CALL    TXT_SCREEN
+        CALL    TXT_CLS
         LDI     0x30
         PLO     RF
-        SEP     R4
-        DW      TXT_AT
-        SEP     R5
+        CALL    TXT_AT
+        RETN
 
 ; ============================================================================
 ; PLAYER_TURN: the player's whole turn, a multi-jump included.
@@ -228,14 +199,13 @@ PT_STEP:
         INC     R9                      ; F_FORCED
         LOAD    PFORCED
         STR     R9
-        SEP     R4
-        DW      GEN_MOVES
+        CALL    GEN_MOVES
         LBNZ    PT_HAVE
         LOAD    PFORCED                 ; none: the multi-jump is over, or
         XRI     NONE                    ;  the player has lost
         LBNZ    PT_DONE
         LDI     0
-        SEP     R5
+        RETN
 PT_HAVE:
         LOAD    PFORCED                 ; LOCKSQ: the piece that has to move,
         STORE   LOCKSQ                  ;  selected for the player: the one
@@ -257,20 +227,15 @@ PT_ONE: LDA     R9
         LBNZ    PT_HINT                 ; two pieces can jump: the player picks
         INC     R9
         INC     R9
-        DEC     RA
-        GLO     RA
-        LBNZ    PT_ONE
+        LDJNZ   RA, PT_ONE
         GHI     RA
         STORE   LOCKSQ
         LBR     PT_INPUT
 PT_HINT:
-        SEP     R4                      ; show them: a jump is compulsory
-        DW      HINT
+        CALL    HINT                    ; show them: a jump is compulsory
 PT_INPUT:
-        SEP     R4
-        DW      GET_INPUT
-        SEP     R4
-        DW      EXEC_MOVE
+        CALL    GET_INPUT
+        CALL    EXEC_MOVE
         LOAD    MOVE_MID                ; a jump that didn't crown: the same
         XRI     NONE                    ;  piece jumps on if it can
         LBZ     PT_DONE
@@ -284,7 +249,7 @@ PT_DONE:
         STORE   PFORCED
         STORE   LOCKSQ
         LDI     1
-        SEP     R5
+        RETN
 
 ; ============================================================================
 ; GET_INPUT: one step of the player's turn. Returns with MOVE_FROM, MOVE_TO
@@ -301,8 +266,7 @@ GET_INPUT:
         XRI     NONE
         LBZ     GI_MODE
         LOAD    SEL                     ; locked: show the piece selected
-        SEP     R4
-        DW      HILITE
+        CALL    HILITE
 GI_MODE:
         LOAD    INMODE
         LBNZ    KB_TURN
@@ -312,18 +276,13 @@ GI_MODE:
 ;      player types again (STALE).
         LDI     NONE
         STORE   CUR
-        DEC     R2
-        INP     4
-        INC     R2
+        INPD    4
         STORE   OLDLATCH
         LDI     1
         STORE   STALE
 KP_LOOP:
-        SEP     R4
-        DW      FRAME_TICK
-        DEC     R2                      ; the keypad latch (last two digits)
-        INP     4
-        INC     R2
+        CALL    FRAME_TICK
+        INPD    4                       ; the keypad latch (last two digits)
         PLO     RB
         LOAD    STALE
         LBZ     KP_FRESH
@@ -336,23 +295,19 @@ KP_LOOP:
         STORE   STALE
 KP_FRESH:
         GLO     RB
-        SEP     R4
-        DW      LATCH_SQ                ; D = the square it names, or FF
+        CALL    LATCH_SQ                ; D = the square it names, or FF
         LBR     KP_SHOW
 KP_NOSQ:
         LDI     NONE
 KP_SHOW:
-        SEP     R4
-        DW      MOVE_CURSOR
+        CALL    MOVE_CURSOR
         BN4     KP_LOOP
-        SEP     R4
-        DW      KP_RELEASE
+        CALL    KP_RELEASE
         LOAD    CUR
         XRI     NONE
         BZ      KP_LOOP                 ; the latch names no square
         LOAD    CUR
-        SEP     R4
-        DW      ACTION                  ; D = 1: a move was chosen
+        CALL    ACTION                  ; D = 1: a move was chosen
         BZ      KP_LOOP
         LBR     GI_DONE
 ;
@@ -371,30 +326,22 @@ KB_CUR: LOAD    CUR                     ; else on the nearest piece that can
         STORE   CUR
 KB_HAVE:
         LOAD    CUR
-        SEP     R4
-        DW      HAS_FROM
+        CALL    HAS_FROM
         LBZ     KB_SHOW
         LOAD    CUR
-        SEP     R4
-        DW      NEAREST
+        CALL    NEAREST
         STORE   CUR
 KB_SHOW:
-        SEP     R4
-        DW      CUR_ON
+        CALL    CUR_ON
 KB_LOOP:
-        SEP     R4
-        DW      FRAME_TICK
+        CALL    FRAME_TICK
         BN2     KB_LOOP
-        DEC     R2                      ; read the key
-        INP     5
-        INC     R2
-        SEP     R4
-        DW      KB_KEY                  ; D = 1: a move was chosen
+        INPD    5                       ; read the key
+        CALL    KB_KEY                  ; D = 1: a move was chosen
         LBZ     KB_LOOP
 GI_DONE:
-        SEP     R4                      ; leave the cursor square drawn plain
-        DW      CUR_OFF
-        SEP     R5
+        CALL    CUR_OFF                 ; leave the cursor square drawn plain
+        RETN
 
 ; ============================================================================
 ; LATCH_SQ: D = keypad latch (row digit, column digit) -> D = square, or FF
@@ -425,10 +372,10 @@ LATCH_SQ:
         STR     R2
         GHI     RC
         OR
-        SEP     R5
+        RETN
 LS_NONE:
         LDI     NONE
-        SEP     R5
+        RETN
 
 ; ============================================================================
 ; KB_KEY: D = key from the ASCII keyboard -> D = 1 if a move was chosen.
@@ -447,7 +394,7 @@ KB_KEY:
         ORI     0x80
         STORE   PEND
         LDI     0
-        SEP     R5
+        RETN
 KK_COLUMN:
         ANI     0x07
         SHL
@@ -460,10 +407,9 @@ KK_COLUMN:
         LDI     0
         STORE   PEND
         GHI     RC
-        SEP     R4
-        DW      MOVE_CURSOR
+        CALL    MOVE_CURSOR
         LDI     0
-        SEP     R5
+        RETN
 KK_OTHER:
         LDI     0                       ; any other key drops a half-typed pair
         STORE   PEND
@@ -494,16 +440,14 @@ KK_SCAN:
         BR      KK_SCAN
 KK_NONE:
         LDI     0
-        SEP     R5
+        RETN
 KK_ACT: LOAD    CUR
-        SEP     R4
-        DW      ACTION
-        SEP     R5                      ; (D from ACTION)
+        CALL    ACTION
+        RETN                            ; (D from ACTION)
 KK_CANCEL:
-        SEP     R4
-        DW      CANCEL_SEL
+        CALL    CANCEL_SEL
         LDI     0
-        SEP     R5
+        RETN
 KK_DIR: LOAD    CUR                     ; R9 -> row step, column step
         PLO     RA
         SHR
@@ -514,7 +458,7 @@ KK_DIR: LOAD    CUR                     ; R9 -> row step, column step
         SEX     R2
         PHI     RA
         ANI     0xF8
-        BNZ     KK_NONE                 ; off the board: stay
+        LBNZ    KK_NONE                 ; off the board: stay
         INC     R9
         GLO     RA
         ANI     0x07                    ; column
@@ -523,7 +467,7 @@ KK_DIR: LOAD    CUR                     ; R9 -> row step, column step
         SEX     R2
         PLO     RA
         ANI     0xF8
-        BNZ     KK_NONE
+        LBNZ    KK_NONE
         GHI     RA
         SHL
         SHL
@@ -531,10 +475,9 @@ KK_DIR: LOAD    CUR                     ; R9 -> row step, column step
         STR     R2
         GLO     RA
         OR
-        SEP     R4
-        DW      MOVE_CURSOR
+        CALL    MOVE_CURSOR
         LDI     0
-        SEP     R5
+        RETN
 
 ; Direction keys: key, row step, column step
 DIRS:   DB      'W',0xFF,0x00,'S',0x01,0x00,'A',0x00,0xFF,'D',0x00,0x01
@@ -551,21 +494,18 @@ ACTION:
         XRI     NONE
         LBNZ    AC_HAVE
         LOAD    TARGET                  ; ---- nothing selected yet
-        SEP     R4
-        DW      OWN_PIECE
+        CALL    OWN_PIECE
         LBNZ    AC_BAD                  ; not one of yours
         LOAD    TARGET
-        SEP     R4
-        DW      HAS_FROM
+        CALL    HAS_FROM
         LBNZ    AC_NOMOVE               ; it has no legal move
 AC_SELECT:
         LOAD    TARGET
         STORE   SEL
-        SEP     R4
-        DW      HILITE                  ; selected: solid highlight
+        CALL    HILITE                  ; selected: solid highlight
         LDI     0
         STORE   BLINK                   ; (the cursor is on it: no blinking)
-        SEP     R5
+        RETN
 AC_HAVE:
         LOAD    TARGET                  ; ---- a piece is selected
         STR     R2
@@ -573,30 +513,25 @@ AC_HAVE:
         XOR
         LBZ     AC_SAME                 ; the same piece: cancel
         LOAD    TARGET
-        SEP     R4
-        DW      OWN_PIECE
+        CALL    OWN_PIECE
         LBNZ    AC_TRY
         LOAD    LOCKSQ                  ; another of yours: switch to it
         XRI     NONE                    ;  (unless the piece is locked)
         LBNZ    AC_LOCKED
         LOAD    TARGET
-        SEP     R4
-        DW      HAS_FROM
+        CALL    HAS_FROM
         LBNZ    AC_NOMOVE               ; it has no legal move
         LOAD    SEL
-        SEP     R4
-        DW      DRAW_SQUARE
+        CALL    DRAW_SQUARE
         LBR     AC_SELECT
 AC_SAME:
         LOAD    LOCKSQ                  ; a locked piece can't be cancelled
         XRI     NONE
         LBNZ    AC_LOCKED
-        SEP     R4
-        DW      CANCEL_SEL
+        CALL    CANCEL_SEL
         LDI     0
-        SEP     R5
-AC_TRY: SEP     R4
-        DW      CHECK_MOVE              ; D = 0: allowed
+        RETN
+AC_TRY: CALL    CHECK_MOVE              ; D = 0: allowed
         LBNZ    AC_BAD
         LOAD    SEL
         STORE   MOVE_FROM
@@ -605,26 +540,23 @@ AC_TRY: SEP     R4
         LDI     NONE
         STORE   SEL
         LDI     1
-        SEP     R5
+        RETN
 AC_LOCKED:                              ; the selected piece is locked: flash
         LOAD    LOCKSQ                  ;  it, to show it is the one to move
-        SEP     R4
-        DW      FLASH
+        CALL    FLASH
         LDI     0
-        SEP     R5
+        RETN
 AC_NOMOVE:                              ; a piece with no move: if a jump is
         PTR     R9, UIFRAME+F_JMP       ;  compulsory, flash the pieces that
         LDN     R9                      ;  can jump instead
         LBZ     AC_BAD
-        SEP     R4
-        DW      HINT
+        CALL    HINT
         LDI     0
-        SEP     R5
+        RETN
 AC_BAD: LOAD    TARGET
-        SEP     R4
-        DW      FLASH
+        CALL    FLASH
         LDI     0
-        SEP     R5
+        RETN
 
 ; ---- HINT: flash every piece that has a move in UIFRAME, all together,
 ;      3 times, 8 frames on and 8 off (used when a jump is compulsory: the
@@ -657,24 +589,62 @@ HN_EARLIER:
         INC     R8
         LBR     HN_EARLIER
 HN_NEW: GHI     RA
-        SEP     R4
-        DW      TOGGLE_SQ
+        CALL    TOGGLE_SQ
 HN_SKIP:
         INC     R9
         INC     R9
         INC     R9
-        DEC     RA
-        GLO     RA
-        LBNZ    HN_MOVE
+        LDJNZ   RA, HN_MOVE
         LDI     8
         PLO     RE
-        SEP     R4
-        DW      WAIT_FRAMES
+        CALL    WAIT_FRAMES
         GHI     RC
         SMI     1
         PHI     RC
         LBNZ    HN_ROUND
-        SEP     R5
+        RETN
+
+; ---- DRAW_CPU: draw the squares in CPATH and CCAP (the CPU's last move)
+DRAW_CPU:
+        LDI     0
+        STORE   RPI
+DC_PATH:
+        LOAD    RPI
+        STR     R2
+        LOAD    CPLEN
+        SM
+        LBZ     DC_CAPS
+        LOAD    RPI
+        CALL    AT_CPATH
+        CALL    DRAW_SQUARE
+        INCM    RPI
+        LBR     DC_PATH
+DC_CAPS:
+        LDI     0
+        STORE   RPI
+DC_CAP: LOAD    RPI
+        STR     R2
+        LOAD    CCLEN
+        SM
+        LBZ     DC_X
+        LOAD    RPI
+        IDXPTR  R9, CCAP
+        LDN     R9
+        CALL    DRAW_SQUARE
+        INCM    RPI
+        LBR     DC_CAP
+DC_X:   RETN
+
+; ---- EM_DRAW: D = square: DRAW_SQUARE, unless NODRAW (the CPU's turn: the
+;      board screen isn't showing, and drawing doesn't count down the strip's
+;      re-arm, so it could make the display come back on too late)
+EM_DRAW:
+        PLO     RC
+        LOAD    NODRAW
+        BNZ     EMD_X
+        GLO     RC
+        CALL    DRAW_SQUARE
+EMD_X:  RETN
 
 ; ---- REPLAY: show the CPU's last move (CPATH, CCAP from CPU_TURN): flash
 ;      the square it moved from, then for each step the piece it took and
@@ -683,10 +653,8 @@ REPLAY: LDI     6
         STORE   FLRATE
         LDI     0
         STORE   RPI
-        SEP     R4                      ; CPATH[0]: from
-        DW      AT_CPATH
-        SEP     R4
-        DW      FLASH
+        CALL    AT_CPATH                ; CPATH[0]: from
+        CALL    FLASH
 RP_LOOP:
         LOAD    RPI                     ; done when RPI + 1 = CPLEN
         ADI     1
@@ -702,38 +670,25 @@ RP_LOOP:
         LBZ     RP_LAND
         LBNF    RP_LAND
         LOAD    RPI
-        ADI     LOW(CCAP)
-        PLO     R9
-        LDI     HIGH(CCAP)
-        ADCI    0
-        PHI     R9
+        IDXPTR  R9, CCAP
         LDN     R9
-        SEP     R4
-        DW      FLASH
+        CALL    FLASH
 RP_LAND:
         LOAD    RPI                     ; CPATH[RPI + 1]: where it landed
         ADI     1
-        SEP     R4
-        DW      AT_CPATH
-        SEP     R4
-        DW      FLASH
-        LOAD    RPI
-        ADI     1
-        STORE   RPI
+        CALL    AT_CPATH
+        CALL    FLASH
+        INCM    RPI
         LBR     RP_LOOP
 RP_DONE:
         LDI     3
         STORE   FLRATE
-        SEP     R5
+        RETN
 ; AT_CPATH: D = index -> D = CPATH[index] (uses R9)
 AT_CPATH:
-        ADI     LOW(CPATH)
-        PLO     R9
-        LDI     HIGH(CPATH)
-        ADCI    0
-        PHI     R9
+        IDXPTR  R9, CPATH
         LDN     R9
-        SEP     R5
+        RETN
 
 ; ---- NEAREST: D = square -> D = the square nearest to it (rows + columns
 ;      apart) that a move in UIFRAME starts from. Uses R9, RA, RB, RC.
@@ -786,12 +741,10 @@ NR_NEXT:
         INC     R9
         INC     R9
         INC     R9
-        DEC     RA
-        GLO     RA
-        LBNZ    NR_LOOP
+        LDJNZ   RA, NR_LOOP
 NR_DONE:
         LOAD    NEARSQ
-        SEP     R5
+        RETN
 
 ; ---- CANCEL_SEL: drop the selection (if any); the cursor blinks again
 CANCEL_SEL:
@@ -799,21 +752,18 @@ CANCEL_SEL:
         XRI     NONE                    ;  move, the only one that can jump)
         LBZ     CS_FREE
         LOAD    LOCKSQ
-        SEP     R4
-        DW      FLASH
-        SEP     R5
+        CALL    FLASH
+        RETN
 CS_FREE:
         LOAD    SEL
         XRI     NONE
         LBZ     CS_X
         LOAD    SEL
-        SEP     R4
-        DW      DRAW_SQUARE
+        CALL    DRAW_SQUARE
         LDI     NONE
         STORE   SEL
-        SEP     R4
-        DW      CUR_ON
-CS_X:   SEP     R5
+        CALL    CUR_ON
+CS_X:   RETN
 
 ; ============================================================================
 ; CHECK_MOVE: from SEL to TARGET for the player -> D = 0 if it is one of the
@@ -845,15 +795,13 @@ CM_LOOP:
         LDN     R9
         STORE   MOVE_MID
         LDI     0
-        SEP     R5
+        RETN
 CM_SKIP:
         INC     R9
         INC     R9
-        DEC     RA
-        GLO     RA
-        LBNZ    CM_LOOP
+        LDJNZ   RA, CM_LOOP
 CM_BAD: LDI     1
-        SEP     R5
+        RETN
 
 HAS_FROM:
         PLO     RB
@@ -871,13 +819,11 @@ HF_LOOP:
         INC     R9
         INC     R9
         INC     R9
-        DEC     RA
-        GLO     RA
-        LBNZ    HF_LOOP
+        LDJNZ   RA, HF_LOOP
 HF_NO:  LDI     1
-        SEP     R5
+        RETN
 HF_YES: LDI     0
-        SEP     R5
+        RETN
 
 ; ============================================================================
 ; EXEC_MOVE: make the move in MOVE_FROM, MOVE_TO, MOVE_MID (jumped square or
@@ -886,8 +832,7 @@ HF_YES: LDI     0
 ; ============================================================================
 EXEC_MOVE:
         LOAD    MOVE_FROM
-        SEP     R4
-        DW      PIECE
+        CALL    PIECE
         PLO     RA                      ; RA.0 = the piece
         STORE   MOVED_PC
         LOAD    MOVE_TO
@@ -919,48 +864,37 @@ EM_PUT: LOAD    MOVED_PC                ; CROWNED = 1 if it just became a king
         LDI     1
 EM_CR:  STORE   CROWNED
         LOAD    MOVE_TO                 ; BOARD[to] = the piece
-        PLO     R7
-        LDI     HIGH(BOARD)
-        PHI     R7
+        PAGEPTR R7, BOARD
         GLO     RA
         STR     R7
         LOAD    MOVE_FROM               ; BOARD[from] = empty
-        PLO     R7
-        LDI     HIGH(BOARD)
-        PHI     R7
+        PAGEPTR R7, BOARD
         LDI     0
         STR     R7
         LOAD    MOVE_FROM
-        SEP     R4
-        DW      DRAW_SQUARE
+        CALL    EM_DRAW
         LOAD    MOVE_TO
-        SEP     R4
-        DW      DRAW_SQUARE
+        CALL    EM_DRAW
         LOAD    MOVE_MID
         XRI     NONE
         BZ      EM_QUIET
         LOAD    MOVE_MID                ; a jump: remove the jumped piece
-        PLO     R7
-        LDI     HIGH(BOARD)
-        PHI     R7
+        PAGEPTR R7, BOARD
         LDI     0
         STR     R7
         LOAD    MOVE_MID
-        SEP     R4
-        DW      DRAW_SQUARE
+        CALL    EM_DRAW
         BR      EM_RESET
 EM_QUIET:
         LOAD    MOVED_PC                ; no capture: a man moved?
         ANI     0x04
         BZ      EM_RESET
-        LOAD    NOCAP                   ; a king: one more half-move towards
-        ADI     1                       ;  a draw
-        STORE   NOCAP
-        SEP     R5
+        INCM    NOCAP                   ; a king: one more half-move towards a draw
+        RETN
 EM_RESET:
         LDI     0
         STORE   NOCAP
-        SEP     R5
+        RETN
 
 ; ============================================================================
 ; Board and display helpers
@@ -968,19 +902,15 @@ EM_RESET:
 ; ---- PIECE: D = square -> D = its board byte. OWN_PIECE: D = 0 if it's
 ;      one of the player's pieces (01 man, 05 king), else non-zero.
 ;      BOARD is page-aligned, so its low byte is the square.
-PIECE:  PLO     R7
-        LDI     HIGH(BOARD)
-        PHI     R7
+PIECE:  PAGEPTR R7, BOARD
         LDN     R7
-        SEP     R5
+        RETN
 OWN_PIECE:
-        PLO     R7
-        LDI     HIGH(BOARD)
-        PHI     R7
+        PAGEPTR R7, BOARD
         LDN     R7
         ANI     0x03
         XRI     0x01
-        SEP     R5
+        RETN
 
 ; ---- SQ_ADDR: D = square -> R8 = its top-left screen byte (as DRAW_SQUARE)
 SQ_ADDR:
@@ -1003,24 +933,20 @@ SQA_HI: PHI     R8
         ANI     0x07                    ; + column
         OR
         PLO     R8
-        SEP     R5
+        RETN
 
 ; ---- TOGGLE_SQ: D = square: invert it on the screen
 TOGGLE_SQ:
-        SEP     R4
-        DW      SQ_ADDR
-        SEP     R4
-        DW      TOGGLE_CURSOR
-        SEP     R5
+        CALL    SQ_ADDR
+        CALL    TOGGLE_CURSOR
+        RETN
 
 ; ---- HILITE: D = square: draw it inverted
 HILITE: PLO     RC
-        SEP     R4
-        DW      DRAW_SQUARE
+        CALL    DRAW_SQUARE
         GLO     RC
-        SEP     R4
-        DW      TOGGLE_SQ
-        SEP     R5
+        CALL    TOGGLE_SQ
+        RETN
 
 ; ---- FLASH: D = square: invert it 4 times, FLRATE frames apart (ends as it
 ;      was)
@@ -1029,17 +955,15 @@ FLASH:  STORE   FLASHSQ
         PHI     RA
 FL_LOOP:
         LOAD    FLASHSQ
-        SEP     R4
-        DW      TOGGLE_SQ
+        CALL    TOGGLE_SQ
         LOAD    FLRATE
         PLO     RE
-        SEP     R4
-        DW      WAIT_FRAMES
+        CALL    WAIT_FRAMES
         GHI     RA
         SMI     1
         PHI     RA
         BNZ     FL_LOOP
-        SEP     R5
+        RETN
 
 ; ---- The cursor. BLINK = 1 while the cursor square is shown inverted. On
 ;      the selected square the cursor doesn't blink (it is shown solid).
@@ -1053,11 +977,10 @@ CUR_ON: LOAD    CUR
         XOR
         LBZ     CO_X
         LOAD    CUR
-        SEP     R4
-        DW      HILITE
+        CALL    HILITE
         LDI     1
         STORE   BLINK
-CO_X:   SEP     R5
+CO_X:   RETN
 ; CUR_OFF: if the cursor square is shown inverted, draw it plain
 CUR_OFF:
         LOAD    BLINK
@@ -1065,27 +988,23 @@ CUR_OFF:
         LDI     0
         STORE   BLINK
         LOAD    CUR
-        SEP     R4
-        DW      DRAW_SQUARE
-CF_X:   SEP     R5
+        CALL    DRAW_SQUARE
+CF_X:   RETN
 ; MOVE_CURSOR: D = new cursor square (or FF)
 MOVE_CURSOR:
         STORE   NEWCUR
         LOAD    CUR
         XOR                             ; (M(R2) = the new square, from STORE)
         BZ      MC_X
-        SEP     R4
-        DW      CUR_OFF
+        CALL    CUR_OFF
         LOAD    NEWCUR
         STORE   CUR
-        SEP     R4
-        DW      CUR_ON
-MC_X:   SEP     R5
+        CALL    CUR_ON
+MC_X:   RETN
 
 ; ---- FRAME_TICK: DISPLAY_POLL, and every 8 frames blink the cursor
 FRAME_TICK:
-        SEP     R4
-        DW      DISPLAY_POLL
+        CALL    DISPLAY_POLL
         PTR     R7, PIX_FRAME
         LDN     R7
         STR     R2
@@ -1105,12 +1024,11 @@ FRAME_TICK:
         XOR
         LBZ     FT_X                    ; on the selected piece: solid
         LOAD    CUR
-        SEP     R4
-        DW      TOGGLE_SQ
+        CALL    TOGGLE_SQ
         LOAD    BLINK
         XRI     1
         STORE   BLINK
-FT_X:   SEP     R5
+FT_X:   RETN
 
 ; ---- Variables ---------------------------------------------------------------
 INMODE:     DB  0                       ; 0 = hex keypad, 1 = ASCII keyboard
@@ -1136,6 +1054,7 @@ FLRATE:     DB  3                       ; FLASH: frames between inversions
 RPI:        DB  0                       ; REPLAY: the step
 NEARSQ:     DB  0                       ; NEAREST: the best square so far
 CPU_MOVED:  DB  0                       ; CPU_TURN's result
+NODRAW:     DB  0                       ; 1: EXEC_MOVE leaves the screen alone
 
         ENDP
         END

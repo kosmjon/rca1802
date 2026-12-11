@@ -1,0 +1,65 @@
+# boardgame: test harness for the board games
+
+Plays a sample board game on the emulated Elf II like a person at the hex
+keypad or the ASCII keyboard, and checks it against an independent
+implementation of the game's rules. Run from the `emulator` folder after
+building the game (`nmake` in its folder):
+
+```
+cargo run --release -p elf2 --example boardgame -- checkers
+cargo run --release -p elf2 --example boardgame -- checkers --kb --seed 7
+cargo run --release -p elf2 --example boardgame -- checkers --profile 1:2
+```
+
+| Option | |
+|---|---|
+| `--kb` | play with the ASCII keyboard (default: the hex keypad) |
+| `--games N` | games to play (default 4: the start position, then the game's scenario positions) |
+| `--seed N` | the harness player's random seed |
+| `--profile G:T` | profile CPU turn T of game G (below) |
+| `-v` | print every CPU turn |
+
+The exit status is 0 with no errors, 1 otherwise.
+
+## What it checks
+
+- Every CPU turn ends in a position the reference rules allow, and "no
+  move" only when there is none.
+- The UI's list of the player's legal moves equals the reference rules'.
+- Every move the harness player enters is made. The player types like a
+  person: digits a few frames apart, sometimes a wrong piece first, or a
+  locked piece again.
+- A locked piece is the only one that can move. The keyboard cursor starts
+  on a piece that can move. On the keypad, no cursor shows until the player
+  types.
+- Every frame shown during the CPU's turns is the strip, or the board while
+  the mode switches. A frame with anything else means the strip re-arm came
+  too early or too late.
+- Nothing writes the memory map's free areas, and the stack stays in its
+  area. The stack depth reached is reported.
+- After each game the result screen shows, and a new game starts.
+
+## Profiling (`--profile G:T`)
+
+Steps through one CPU turn instruction by instruction and prints:
+
+- cycles by code region (from the game's region list);
+- for each `TICK` in the search, the mean and largest cycles since the
+  previous `TICK`, and the weight that gives in 10-cycle units. This is
+  how the TICK weights are calibrated: set each weight to the value shown;
+- the strip re-arm intervals (display off to on) with their spread, and,
+  for any interval outside 1400-3100 cycles, the ticks in it ("early") or
+  the long untracked gaps before it ("late").
+
+## Files
+
+| File | |
+|---|---|
+| `main.rs` | the driver: options, the turn loop, the checks, the profiler |
+| `harness.rs` | the machine, the symbols (`.sym` and listings), the player's keys |
+| `game.rs` | the `Game` trait: what a game plug-in supplies |
+| `checkers.rs` | checkers: reference rules, symbols, memory map, scenario positions |
+
+A game plug-in names the symbols of its turn loop (`play.KP_LOOP` is the
+local label `KP_LOOP` of the listing keyed `play`), its memory map, its
+square naming for each input, and the reference rules.

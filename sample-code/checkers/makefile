@@ -63,8 +63,11 @@ checkers-tables.asm: mktables.py
 # Included files.
 $(OUT_DIR)\checkers-main.obj: checkers-msgs.asm $(PIXDIR)\pixie.inc ..\m18\scrt.m18
 # Link all objects into the final image; the main module first (it is ORG'd
-# at 0000). $** is every dependent.
+# at 0000). $** is every dependent. Then check that no short branch crosses
+# a page in the page-aligned modules (tools/pagecheck.py; the build fails if
+# one does: make that branch long).
 $(OUT_DIR)\$(HEX_OUT): $(OBJS) $(PIXLIB)
 	$(LNK) $(LDFLAGS) -o $@ $**
+	python ..\..\tools\pagecheck.py $(OUT_DIR)\checkers-play.lst $(OUT_DIR)\checkers-ai.lst $(OUT_DIR)\checkers-tables.lst
 clean:
 	@if exist "$(OUT_DIR)" rmdir /s /q "$(OUT_DIR)"

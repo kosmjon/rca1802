@@ -33,19 +33,24 @@ MAXDEPTH    EQU     8
 ; The strip's re-arm count while searching, in units of 10 cycles. The
 ; display must be switched back on about 2250 cycles after the strip
 ; (pixie.inc). Each path through the search ends in a TICK (checkers.inc)
-; of the cycles since the last one, measured in the emulator; the units
-; in GEN_MOVES and EVAL are written there.
-SEARCH_RATE EQU     195                 ; 1950 cycles: the search overruns its
-                                        ;  units a little, so aim early
-NODE_UNITS  EQU     24                  ; a position: set-up and calls (239)
-MOVE_UNITS  EQU     22                  ; a move made, the child set up (224)
-UNDO_UNITS  EQU     28                  ; a move undone and compared (280)
+; of the cycles since the previous TICK, measured in the emulator with the
+; board-game harness's --profile (the "each TICK" table); the units in
+; GEN_MOVES and EVAL are written there, with the measured cycles.
+SEARCH_RATE EQU     190                 ; 1900 cycles (the window is about
+                                        ;  1400-3100; the start of each
+                                        ;  interval isn't counted)
+NODE_UNITS  EQU     33                  ; since the last TICK: the call, the
+                                        ;  return of the last one (330-340)
+MOVE_UNITS  EQU     19                  ; since the last TICK (185-190)
+UNDO_UNITS  EQU     21                  ; since the last TICK (198-207)
+ITER_UNITS  EQU     40                  ; since the last TICK: the iteration's
+                                        ;  end (400-430)
 LOSS_SCORE  EQU     0x04                ; no moves: -124 (+128 biased)
 
         EXTRN   BOARD, SPIN_TICK
         EXTRN   PIX_REARM, PIX_RATEV, PIX_FRAME, PIX_RATE
         EXTRN   NEIGH, PST, DARK
-        EXTRN   EXEC_MOVE, MOVE_FROM, MOVE_TO, MOVE_MID, CROWNED
+        EXTRN   EXEC_MOVE, MOVE_FROM, MOVE_TO, MOVE_MID, CROWNED, NODRAW
 
         PROCALIGN PAGE
         PROC    CHECKERS_AI
@@ -94,7 +99,7 @@ G_SQ:   LDA     RF                      ; the next square
         LBZ     G_END
         LDN     R8                      ; its piece
         LBNZ    G_PC
-        TICK    3                       ; empty (31 cycles)
+        TICK    3                       ; empty (30-35 cycles)
         LBR     G_SQ
 G_PC:   SHR
         ANI     0x01
@@ -102,9 +107,9 @@ G_PC:   SHR
         GHI     RA
         XOR
         LBZ     G_OWN
-        TICK    4                       ; the other side's (44)
+        TICK    5                       ; the other side's (40-57)
         LBR     G_SQ
-G_OWN:  TICK    7                       ; ours, with the set-up below (71)
+G_OWN:  TICK    7                       ; ours, with the set-up below (43-71)
         GLO     R8
         PHI     RE                      ; RE.1 = s
         SHL
@@ -144,12 +149,12 @@ G_DIR:  LDN     R7                      ; m = NEIGH[s*4+d]
         STR     R9
         INC     R9
         INC     RA
-        TICK    7                       ; a step listed (73)
+        TICK    8                       ; a step listed (74-81)
         LBR     G_DNEXT
 G_NOSTEP:
-        TICK    5                       ; a step not wanted (48)
+        TICK    5                       ; a step not wanted (47-53)
         LBR     G_DNEXT
-G_OFF:  TICK    3                       ; off the board (32)
+G_OFF:  TICK    4                       ; off the board (34-38)
         LBR     G_DNEXT
 G_OCC:  SHR                             ; ---- occupied: an enemy to jump?
         ANI     0x01
@@ -157,7 +162,7 @@ G_OCC:  SHR                             ; ---- occupied: an enemy to jump?
         GHI     RA
         XOR
         LBNZ    G_ENEMY
-        TICK    5                       ; blocked by our own (54)
+        TICK    6                       ; blocked by our own (60)
         LBR     G_DNEXT
 G_ENEMY:
         GLO     R7                      ; t = NEIGH[m*4+d], d = R7 AND 3
@@ -167,13 +172,9 @@ G_ENEMY:
         SHL
         SHL
         OR
-        PLO     R8
-        LDI     HIGH(NEIGH)
-        PHI     R8
+        PAGEPTR R8, NEIGH
         LDN     R8
-        PLO     R8                      ; R8 -> BOARD[t]
-        LDI     HIGH(BOARD)
-        PHI     R8
+        PAGEPTR R8, BOARD               ; R8 -> BOARD[t]
         GLO     R8
         XRI     NONE
         LBZ     G_NOJUMP                ; off the board
@@ -199,25 +200,23 @@ G_JUMP: GLO     RA
         STR     R9
         INC     R9
         INC     RA
-        TICK    13                      ; a jump listed (130)
+        TICK    14                      ; a jump listed (140-146)
         LBR     G_DNEXT
 G_NOJUMP:
-        TICK    9                       ; an enemy that can't be jumped (90)
+        TICK    10                      ; an enemy that can't be jumped (98)
 G_DNEXT:
         INC     R7                      ; next direction
-        DEC     RE
-        GLO     RE
-        LBNZ    G_DIR
+        LDJNZ   RE, G_DIR
         LBR     G_SQ
-G_END:  TICK    15                      ; the end, the return and what the
-        FLD     RF, F_CNT               ;  caller does next (150)
+G_END:  TICK    3                       ; the last square's end (23-30)
+        FLD     RF, F_CNT
         GLO     RA
         STR     RF
         INC     RF
         GHI     RB
         STR     RF                      ; F_JMP
         GLO     RA
-        SEP     R5
+        RETN
 
 ; ============================================================================
 ; EVAL: RC = frame -> D = the position's score for F_SIDE (+128 biased):
@@ -239,7 +238,7 @@ EV_SQ:  LDA     RF                      ; the next square
         LBNZ    EV_PC
         TICK    3                       ; empty (31 cycles)
         LBR     EV_SQ
-EV_PC:  TICK    7                       ; a piece, below (73)
+EV_PC:  TICK    5                       ; a piece, below (27-63)
         LDN     R8
         ANI     0x04
         BNZ     EV_KING
@@ -272,15 +271,15 @@ EV_SUB: GLO     RA                      ; player piece: subtract
         SEX     R2
         PLO     RA
         LBR     EV_SQ
-EV_END: TICK    15                      ; the end, the return and what the
-        FLD     RF, F_SIDE              ;  caller does next (150)
+EV_END: TICK    3                       ; the last square's end (20-61)
+        FLD     RF, F_SIDE
         LDN     RF
         BNZ     EV_CPU
         GLO     RA                      ; the player's view: negate
         SDI     0
-        SEP     R5
+        RETN
 EV_CPU: GLO     RA
-        SEP     R5
+        RETN
 
 ; ============================================================================
 ; NEGAMAX: RC = frame with F_DEPTH, F_ALPHA, F_BETA, F_SIDE, F_FORCED and
@@ -306,10 +305,8 @@ NEGAMAX:
         STORE   ABORT
         LBR     NM_ZERO
 NM_GO:  TICK    NODE_UNITS
-        SEP     R4
-        DW      SPIN_TICK
-NM_GEN: SEP     R4
-        DW      GEN_MOVES
+        CALL    SPIN_TICK
+NM_GEN: CALL    GEN_MOVES
         LBNZ    NM_HAVE
         FLD     R9, F_FORCED            ; ---- no moves
         LDN     R9
@@ -360,8 +357,7 @@ NM_HAVE:
         LDN     R9
         LBNZ    NM_SEARCH
 NM_EVAL:
-        SEP     R4
-        DW      EVAL
+        CALL    EVAL
         LBR     NM_RET
 NM_SEARCH:
         GHI     RC                      ; the root: last iteration's best first
@@ -369,8 +365,7 @@ NM_SEARCH:
         BNZ     NM_INIT
         GLO     RC
         BNZ     NM_INIT
-        SEP     R4
-        DW      PV_FIRST
+        CALL    PV_FIRST
 NM_INIT:
         FLD     R9, F_BEST
         LDI     0x01
@@ -501,21 +496,10 @@ NM_CD:  STR     R9
         LDI     1
         STR     R9
 NM_CALL:
-        GLO     RC                      ; ---- search it
-        ADI     0x80
-        PLO     RC
-        GHI     RC
-        ADCI    0
-        PHI     RC
-        SEP     R4
-        DW      NEGAMAX
+        ADD16I  RC, 0x80                ; ---- search it
+        CALL    NEGAMAX
         PLO     RF                      ; RF.0 = its score
-        GLO     RC
-        SMI     0x80
-        PLO     RC
-        GHI     RC
-        SMBI    0
-        PHI     RC
+        SUB16I  RC, 0x80
         FLD     R9, F_CNEG
         LDN     R9
         BZ      NM_UNDO
@@ -558,8 +542,7 @@ NM_UNDONE:
         BNZ     NM_WORSE
         GLO     RC
         BNZ     NM_WORSE
-        SEP     R4
-        DW      RANDBIT
+        CALL    RANDBIT
         BZ      NM_WORSE
         BR      NM_RECORD
 NM_BETTER:
@@ -627,10 +610,10 @@ NM_RET: PLO     RF                      ; F_NEG: the turn passed, negate
         BZ      NM_RET2
         GLO     RF
         SDI     0
-        SEP     R5
+        RETN
 NM_RET2:
         GLO     RF
-        SEP     R5
+        RETN
 
 ; ---- PV_FIRST: in the root frame, move the last iteration's best move to
 ;      the front, so alpha-beta cuts off more.
@@ -665,17 +648,13 @@ PV_SWAP:
         STR     R9
         INC     R8
         INC     R9
-        DEC     RE
-        GLO     RE
-        BNZ     PV_SWAP
-        SEP     R5
+        DJNZ    RE, PV_SWAP
+        RETN
 PV_SKIP:
         INC     R9
         INC     R9
-        DEC     RB
-        GLO     RB
-        BNZ     PV_LOOP
-PV_X:   SEP     R5
+        DJNZ    RB, PV_LOOP
+PV_X:   RETN
 
 ; ---- RANDBIT: D = a pseudo-random bit (8-bit Galois LFSR)
 RANDBIT:
@@ -686,7 +665,7 @@ RANDBIT:
 RB_NOTAP:
         STORE   RAND
         ANI     0x01
-        SEP     R5
+        RETN
 
 ; ---- AI_SEED: seed the generator from the frame counter (call at a moment
 ;      set by the player, such as the first move)
@@ -695,7 +674,7 @@ AI_SEED:
         LDN     R7
         ORI     0x01                    ; never 0
         STORE   RAND
-        SEP     R5
+        RETN
 
 ; ============================================================================
 ; CPU_TURN: choose and make the CPU's move (and continue a multi-jump).
@@ -708,26 +687,19 @@ CPU_TURN:
         PTR     R7, PIX_RATEV           ; keep the caller's re-arm count
         LDN     R7
         STORE   OLDRATE
+; The re-arm rate changes from DISPLAY_POLL calls (about 190 cycles each) to
+; the search's 10-cycle units. A count already running must be converted.
+; The strip interrupt may start a count at any moment while the display is
+; on, with whichever rate is set then; a count only changes while the
+; display is off, when no interrupt can come. So: convert a running count,
+; set the rate, then convert again a count the interrupt started at the old
+; rate in between (at most OLDRATE; one at the new rate is SEARCH_RATE).
+        PTR     RD, PIX_REARM
+        CALL    TO_SEARCH_ALL
         LDI     SEARCH_RATE             ; re-arm count for the search's TICKs
         PLO     RF
-        SEP     R4
-        DW      PIX_RATE
-        PTR     RD, PIX_REARM           ; a count already running (the strip
-        LDN     RD                      ;  came first) is in DISPLAY_POLL
-        BZ      CT_SYNCED               ;  calls, about 190 cycles each: in
-        SHL                             ;  10-cycle units that is x 19
-        SHL
-        SHL
-        SHL
-        STR     R2                      ; 16 n
-        LDN     RD
-        SHL
-        ADD
-        STR     R2                      ; 18 n
-        LDN     RD
-        ADD                             ; 19 n (n is at most 12)
-        STR     RD
-CT_SYNCED:
+        CALL    PIX_RATE
+        CALL    TO_SEARCH_SMALL
         LDI     NONE
         STORE   CFORCED
 CT_MOVE:
@@ -738,8 +710,7 @@ CT_MOVE:
         INC     R9
         LOAD    CFORCED
         STR     R9
-        SEP     R4
-        DW      GEN_MOVES
+        CALL    GEN_MOVES
         LBNZ    CT_HAVE
         LOAD    CFORCED                 ; no move: the multi-jump is over,
         XRI     NONE                    ;  or the CPU has lost
@@ -770,7 +741,8 @@ CT_SEARCH:
         LDI     1
         STORE   ROOT_DEPTH
 CT_ITER:
-        LDI     0
+        TICK    ITER_UNITS              ; the last iteration's end, this one's
+        LDI     0                       ;  start
         STORE   ROOTDONE
         PTR     RC, FRAMES              ; root: depth, full window
         FLD     R9, F_DEPTH
@@ -791,8 +763,7 @@ CT_ITER:
         FLD     R9, F_NEG
         LDI     0
         STR     R9
-        SEP     R4
-        DW      NEGAMAX
+        CALL    NEGAMAX
         LOAD    ABORT                   ; out of time: the last depth's move,
         LBZ     CT_DONE                 ;  unless a root move was finished at
         LOAD    ROOTDONE                ;  this depth. The last depth's move
@@ -824,9 +795,7 @@ CT_DONE:                                ;  now is at least as good as it
         LDI     STOP_FRAMES
         SD
         LBDF    CT_EXEC
-        LOAD    ROOT_DEPTH
-        ADI     1
-        STORE   ROOT_DEPTH
+        INCM    ROOT_DEPTH
         LBR     CT_ITER
 CT_EXEC:
         LDN     RD                      ; EXEC_MOVE doesn't count down: run
@@ -834,9 +803,7 @@ CT_EXEC:
         SMI     1                       ;  search's pace (10 cycles a unit)
         STR     RD
         BNZ     CT_EXEC
-        DEC     R2
-        INP     1
-        INC     R2
+        INPD    1
 CT_ARMED:
         LOAD    CPLEN                   ; ---- record the move, for the replay:
         LBNZ    CT_REC                  ;  CPATH = from, then each landing;
@@ -846,31 +813,19 @@ CT_ARMED:
         LDI     1
         STORE   CPLEN
 CT_REC: LOAD    CPLEN
-        ADI     LOW(CPATH)
-        PLO     R9
-        LDI     HIGH(CPATH)
-        ADCI    0
-        PHI     R9
+        IDXPTR  R9, CPATH
         PTR     R8, CH_TO
         LDA     R8
         STR     R9                      ; CPATH[CPLEN] = to
-        LOAD    CPLEN
-        ADI     1
-        STORE   CPLEN
+        INCM    CPLEN
         LDN     R8                      ; CH_MID: a capture?
         XRI     NONE
         LBZ     CT_RECD
         LOAD    CCLEN
-        ADI     LOW(CCAP)
-        PLO     R9
-        LDI     HIGH(CCAP)
-        ADCI    0
-        PHI     R9
+        IDXPTR  R9, CCAP
         LDN     R8
         STR     R9                      ; CCAP[CCLEN] = the piece taken
-        LOAD    CCLEN
-        ADI     1
-        STORE   CCLEN
+        INCM    CCLEN
 CT_RECD:
         PTR     R8, CH_FROM             ; make the move
         PTR     R9, MOVE_FROM
@@ -882,8 +837,11 @@ CT_RECD:
         PTR     R9, MOVE_MID
         LDN     R8
         STR     R9
-        SEP     R4
-        DW      EXEC_MOVE
+        LDI     1                       ; BOARD only: RUN_GAME draws the
+        STORE   NODRAW                  ;  squares after the turn
+        CALL    EXEC_MOVE
+        LDI     0
+        STORE   NODRAW
         LOAD    MOVE_MID                ; a jump that didn't crown: jump on
         XRI     NONE                    ;  if the piece can
         LBZ     CT_MOVED
@@ -895,14 +853,58 @@ CT_RECD:
 CT_MOVED:
         LDI     1
 CT_RET: STORE   RESULT
-        LOAD    OLDRATE                 ; back to the caller's re-arm count
+; Back to the caller's rate, the reverse of the start: convert a running
+; count (search units), set the rate, then convert a count the interrupt
+; started at the search rate in between (more than OLDRATE).
+        PTR     RD, PIX_REARM
+        CALL    TO_POLLS_ALL
+        LOAD    OLDRATE
         PLO     RF
-        SEP     R4
-        DW      PIX_RATE
-        PTR     RD, PIX_REARM           ; a count running is in 10-cycle
-        LDN     RD                      ;  units: in DISPLAY_POLL calls that
-        BZ      CT_RSYNC                ;  is / 19, about n/16 - n/64
-        SHR
+        CALL    PIX_RATE
+        CALL    TO_POLLS_BIG
+        LOAD    RESULT
+        RETN
+
+; ---- Re-arm count conversions (RD -> PIX_REARM). A non-zero count means the
+;      display is off, so no interrupt can change it while it is converted.
+; TO_SEARCH_ALL: a running count, in DISPLAY_POLL calls, to 10-cycle units
+; TO_SEARCH_SMALL: the same, only if it is at most OLDRATE (in calls)
+TO_SEARCH_SMALL:
+        LDN     RD
+        BZ      TS_X
+        STR     R2
+        LOAD    OLDRATE
+        SM                              ; OLDRATE - count
+        BNF     TS_X                    ; more: already in search units
+TO_SEARCH_ALL:
+        LDN     RD
+        BZ      TS_X
+        SHL                             ; x 19 (n is at most 12)
+        SHL
+        SHL
+        SHL
+        STR     R2                      ; 16 n
+        LDN     RD
+        SHL
+        ADD
+        STR     R2                      ; 18 n
+        LDN     RD
+        ADD                             ; 19 n
+        STR     RD
+TS_X:   RETN
+; TO_POLLS_ALL: a running count, in 10-cycle units, to DISPLAY_POLL calls
+; TO_POLLS_BIG: the same, only if it is more than OLDRATE
+TO_POLLS_BIG:
+        LDN     RD
+        BZ      TP_X
+        STR     R2
+        LOAD    OLDRATE
+        SM                              ; OLDRATE - count
+        BDF     TP_X                    ; at most OLDRATE: already in calls
+TO_POLLS_ALL:
+        LDN     RD
+        BZ      TP_X
+        SHR                             ; / 19, about n/16 - n/64
         SHR
         SHR
         SHR
@@ -915,13 +917,10 @@ CT_RET: STORE   RESULT
         SHR
         SHR
         SD
-        BNZ     CT_RSET
+        BNZ     TP_SET
         LDI     1                       ; (at least 1: it must still fire)
-CT_RSET:
-        STR     RD
-CT_RSYNC:
-        LOAD    RESULT
-        SEP     R5
+TP_SET: STR     RD
+TP_X:   RETN
 
 ; ---- Variables ---------------------------------------------------------------
 FLIST:      DB  0, NONE                 ; a forced square, as a square list
