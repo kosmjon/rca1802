@@ -96,22 +96,33 @@ task. Requirement numbers refer to `requirements.md`; sections to
 
 ## Phase 2: chess rules
 
-- [ ] 2.1 `mksprites.py`: piece sprites from ASCII art, generated into
+- [x] 2.1 `mksprites.py`: piece sprites from ASCII art, generated into
   `chess-sprites.asm`, and a preview PNG of a full board. Review the
-  preview before going on.
+  preview before going on. Approved: 32 sprites (pieces on light and dark
+  squares) in one page; White's shapes are Black's, hollowed.
   - _Requirements: 6.2, 8.3_
-- [ ] 2.2 `mktables.py`: piece-square tables in 0x88 layout (with the
+- [x] 2.2 `mktables.py`: piece-square tables in 0x88 layout (with the
   direction and MVV-LVA tables in the gaps), 24-bit Zobrist keys, written
-  to `chess-tables.asm`. The Zobrist keys also go to a data file that
-  `mkbook.py` reads.
+  to `chess-tables.asm`. As built: the keys are 3 byte planes of 1K, two
+  pieces' 0x88 tables interleaved per 128-byte block; the piece-square
+  tables and the castling mask fill the planes' unused piece slots. The
+  keys come from a fixed seed, so `mkbook.py` imports `mktables.py` for the
+  same keys instead of reading a data file.
   - _Requirements: 7.2, 7.5, 7.7, 8.3_
-- [ ] 2.3 `chess-board.asm`:
+- [x] 2.3 `chess-board.asm`:
   - the 0x88 board, piece lists and state;
   - set-up from the start position and from a test position;
   - UI square conversion with orientation;
   - `GAME_SPRITE`.
+
+  As built: no piece lists (GEN scans the board; revisit with the speed
+  work in phase 3). `SETUP_START`; `INIT_STATE` for a poked position (finds
+  the kings, computes the key, starts the key history); `LEGAL` (the legal
+  moves packed at the move stack); `GAME_MOVE` (a legal move only, PLY back
+  to 0, its key recorded); `UI_TO_88` / `SQ88_TO_UI` with `FLIPR` / `FLIPC`;
+  `GAME_SPRITE`, `GAME_OWN`.
   - _Requirements: 6.1_
-- [ ] 2.4 `chess-moves.asm`:
+- [x] 2.4 `chess-moves.asm`:
   - pseudo-legal generation into the move stack (all piece moves, double
     steps, en passant, promotions, castling);
   - `ATTACKED`;
@@ -119,12 +130,34 @@ task. Requirement numbers refer to `requirements.md`; sections to
     score;
   - the legality filter.
   - _Requirements: 5.1, 5.2_
-- [ ] 2.5 A `PERFT` test entry point, and harness checks for the start
+- [x] 2.5 A `PERFT` test entry point, and harness checks for the start
   position (depth 1-3), Kiwipete (depth 1-2) and the special-case
   positions. Record the generation speed from perft(3).
+
+  Result: every count right for six standard positions at depth 1-3, and at
+  depth 4 for the start position (197,281) and position 3 (43,238). The key
+  made move by move matched a full KEYCALC at every leaf of the depth-3
+  runs, and the board and key came back intact after each search. Speed:
+  about 3,200 cycles per legal move (make, check test, unmake), about 70 a
+  second. Run with `boardgame -- chess-perft [depth] [--fast] [--profile]`
+  (the program is now `chess-test.asm`). Since sped up to about 1,700
+  cycles per move made (design.md, "Expected speed").
   - _Requirements: 5.4_
-- [ ] 2.6 Game-end detection: mate, stalemate, the fifty-move rule,
+- [x] 2.6 Game-end detection: mate, stalemate, the fifty-move rule,
   threefold repetition (game record keys), insufficient material.
+
+  As built: `GAME_STATUS` (in `chess-board.asm`) returns a `GS_` code and
+  sets `INCHECK`. No legal move gives mate or stalemate first; then 100
+  half-moves; then K v K or K and one minor v K; then the current key found
+  twice before among the positions since the last capture or pawn move,
+  same side to move. The test program `chess-test.asm` (perft, plus a
+  command mode) and `boardgame -- chess-rules` check: the start position
+  and its key, refused moves, check, fool's mate, mate and stalemate
+  positions, 99/100 half-moves, five material cases, a knight shuffle
+  (repetition on the third occurrence only), castling (and through check),
+  en passant, promotion to a queen and a knight, the square conversions in
+  both orientations, and `GAME_SPRITE` / `GAME_OWN`: 38 checks, all pass.
+  Perft to depth 4 still passes.
   - _Requirements: 5.3_
 
 ## Phase 3: chess play
@@ -158,7 +191,7 @@ task. Requirement numbers refer to `requirements.md`; sections to
   mate, and doesn't leave a piece where quiescence sees it lost.
   - _Requirements: 7.4_
 - [ ] 3.5 Transposition table:
-  - 512 × 8-byte entries; probe, cutoffs and the best move first;
+  - 512 ï¿½ 8-byte entries; probe, cutoffs and the best move first;
   - replacement by depth and age;
   - mate scores adjusted by ply;
   - the stored move checked against the generated moves;

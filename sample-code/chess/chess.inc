@@ -1,0 +1,79 @@
+; ============================================================================
+; chess.inc - constants and memory map shared by the chess modules
+; ============================================================================
+;
+        INCLUDE "../boardlib/boardlib.inc"     ; (and macros.inc, NONE, TICK)
+
+; ---- Squares and pieces -------------------------------------------------------
+; 0x88 squares: square = rank * 16 + file, rank 0 = rank 1 (White's side),
+; file 0 = file a. Off the board exactly when (square AND 0x88) is not 0.
+; Piece byte: bits 0-2 the type, bit 3 = Black; 0 empty.
+PAWN        EQU     1
+KNIGHT      EQU     2
+BISHOP      EQU     3
+ROOK        EQU     4
+QUEEN       EQU     5
+KING        EQU     6
+BLACK       EQU     8                   ; the colour bit (SIDE is 0 or 8)
+
+; Move: 3 bytes: from, to, flags. Flags:
+MF_PROMO    EQU     0x07                ; bits 0-2: the promotion type (2-5)
+MF_EP       EQU     0x10                ; an en passant capture
+MF_CASTLE   EQU     0x20                ; castling (the king's move)
+MF_DOUBLE   EQU     0x40                ; a pawn's double step
+MV_SIZE     EQU     3
+
+; Castling rights (CASTLE): 1 White O-O, 2 White O-O-O, 4 Black O-O,
+; 8 Black O-O-O.
+
+; ---- Memory (fixed areas; the final map is fixed with the game) ----------------
+MSTACK      EQU     0x5000              ; move stack: 3-byte moves, 5000-58FF
+MSTACK_END  EQU     0x5900
+UNDO        EQU     0x5A00              ; undo records, 16 bytes a ply, 32 plies
+UNDO_SIZE   EQU     16
+MAXPLY      EQU     32
+PFRAMES     EQU     0x5C00              ; perft's frames, 8 bytes a ply
+HIST        EQU     0x5D00              ; the game's position keys, 3 bytes
+HIST_MAX    EQU     340                 ;  each (5D00-60FF), for repetitions
+BOARD88     EQU     0x6300              ; the board, 128 bytes, page-aligned
+STATE       EQU     0x6380              ; the position's state and globals:
+SIDE        EQU     STATE+0             ;  side to move: 0 White, 8 Black
+CASTLE      EQU     STATE+1             ;  castling rights
+EPSQ        EQU     STATE+2             ;  en passant target square, or FF
+HALF        EQU     STATE+3             ;  half-moves since a capture or pawn move
+KEY         EQU     STATE+4             ;  Zobrist key, 3 bytes (plane 0 first)
+KSQ         EQU     STATE+7             ;  the kings' squares: KSQ+0 White,
+                                        ;   KSQ+1 Black
+PLY         EQU     STATE+9             ;  plies made since the root
+MSP         EQU     STATE+10            ;  move stack pointer (word, high first)
+UNDOP       EQU     STATE+12            ;  undo pointer (word)
+ATKC        EQU     STATE+14            ;  ATTACKED: the attacking colour
+OVF         EQU     STATE+15            ;  1 if the move stack overflowed
+PCOUNT      EQU     STATE+16            ;  perft: leaves counted, 3 bytes (low first)
+PDEPTH      EQU     STATE+19            ;  perft: the depth to search
+HISTN       EQU     STATE+20            ;  keys in HIST (word, high first)
+CHKS        EQU     STATE+0x20          ;  GEN: 1 if the side to move at ply n
+                                        ;   is in check (32 bytes, by ply)
+; BOARD88, STATE and CHKS share one page: MAKE, UNMAKE and MOVER_IN_CHECK
+; set R7.1 once and reach them all through R7.0.
+
+; GAME_STATUS results
+GS_PLAY     EQU     0                   ; the game goes on
+GS_MATE     EQU     1                   ; the side to move is checkmated
+GS_STALE    EQU     2                   ; stalemate
+GS_FIFTY    EQU     3                   ; fifty moves each without a capture
+                                        ;  or a pawn move
+GS_REPEAT   EQU     4                   ; the same position a third time
+GS_MATERIAL EQU     5                   ; neither side can mate
+
+; Undo record fields
+U_FROM      EQU     0
+U_TO        EQU     1
+U_FLAGS     EQU     2
+U_PIECE     EQU     3                   ; the piece moved (before promotion)
+U_CAP       EQU     4                   ; the piece captured, or 0
+U_CAPSQ     EQU     5                   ; where it was (differs for en passant)
+U_CASTLE    EQU     6
+U_EP        EQU     7
+U_HALF      EQU     8
+U_KEY       EQU     9                   ; 3 bytes

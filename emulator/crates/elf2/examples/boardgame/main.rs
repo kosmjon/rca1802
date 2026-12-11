@@ -4,6 +4,8 @@
 //!
 //! ```text
 //! cargo run --release -p elf2 --example boardgame -- checkers [options]
+//! cargo run --release -p elf2 --example boardgame -- chess-perft [depth] [--fast] [--profile]
+//! cargo run --release -p elf2 --example boardgame -- chess-rules
 //!   --kb            play with the ASCII keyboard (default: the hex keypad)
 //!   --games N       games to play (default 4: the start, then the game's
 //!                   scenario positions)
@@ -29,6 +31,8 @@
 //! one. Run from the `emulator` folder.
 
 mod checkers;
+mod chess_perft;
+mod chess_rules;
 mod game;
 mod harness;
 
@@ -86,6 +90,23 @@ fn show(board: &[u8]) -> String {
 }
 
 fn main() {
+    // the chess rules tests (perft, the game routines) are their own modes:
+    // no game is played
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("chess-perft") {
+        let depth = args.get(2).and_then(|d| d.parse().ok()).unwrap_or(3);
+        let fast = args.iter().any(|a| a == "--fast");
+        if args.iter().any(|a| a == "--profile") {
+            chess_perft::profile(&harness::emulator_dir(), depth as u8);
+            return;
+        }
+        let errors = chess_perft::run(&harness::emulator_dir(), depth, fast);
+        std::process::exit(if errors == 0 { 0 } else { 1 });
+    }
+    if args.get(1).map(String::as_str) == Some("chess-rules") {
+        let errors = chess_rules::run(&harness::emulator_dir());
+        std::process::exit(if errors == 0 { 0 } else { 1 });
+    }
     let o = opts();
     let g: Box<dyn Game> = match o.game.as_str() {
         "checkers" => Box::new(checkers::Checkers),

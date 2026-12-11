@@ -247,7 +247,33 @@ not one per loop.
 
 ### Expected speed
 
-These are estimates, to be measured as in checkers.
+Measured by perft (task 2.5): about 3,100 cycles per move made (MAKE,
+MOVER_IN_CHECK, UNMAKE, and a share of GEN and of perft's own loop), about
+70 a second. Profiled (`boardgame -- chess-perft 3 --profile`): the attack
+test after every move 31%, SCRT calls and returns 21%, MAKE and its key
+updates 25%.
+
+Then sped up, to about 1,700 cycles per move made (perft's loop is about
+200 of that), 125-135 leaves a second:
+- GEN records whether the side to move is in check (`CHKS`, by ply; it also
+  replaces castling's test of the king's square). After a move,
+  MOVER_IN_CHECK runs the full attack test only for a king move, en
+  passant, or a side that was in check. Otherwise only a pin can make the
+  move illegal: `ALIGN` (256 bytes, by the 0x88 difference) says whether
+  "from" is on a line with the king, and if so one ray from the king is
+  walked.
+- MAKE updates the key inline (no calls), and XORs the castling key once
+  with `ZCAST[old XOR new]` (a set of rights' key is the XOR of the
+  rights' keys). MAKE, UNMAKE and MOVER_IN_CHECK keep R7.1 on the state's
+  page (shared with the board) and set only R7.0.
+- The en passant square is set only when an enemy pawn stands beside the
+  pawn that double-stepped (the Polyglot rule). This also makes
+  repetitions count correctly. `mkbook.py` must use the same rule for its
+  keys.
+
+Still to do: generate captures only for the quiescence search.
+
+The original estimates, for reference:
 
 | Item | Cycles |
 |---|---|
