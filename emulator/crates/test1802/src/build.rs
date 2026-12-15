@@ -9,6 +9,7 @@ use std::process::Command;
 #[derive(Debug, Clone, Default)]
 pub struct Tools {
     pub asm: Option<PathBuf>,
+    pub mol: Option<PathBuf>,
     pub link: Option<PathBuf>,
 }
 
@@ -33,14 +34,21 @@ fn on_path(file: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-fn find_asm(t: &Tools) -> Result<PathBuf, String> {
-    if let Some(p) = &t.asm {
+/// An executable of this workspace: the explicit path, the environment
+/// variable, next to this program, in `emulator/target`, then on PATH.
+fn find_tool(
+    explicit: &Option<PathBuf>,
+    var: &str,
+    name: &str,
+    flag: &str,
+) -> Result<PathBuf, String> {
+    if let Some(p) = explicit {
         return Ok(p.clone());
     }
-    if let Some(p) = std::env::var_os("ASM1802") {
+    if let Some(p) = std::env::var_os(var) {
         return Ok(PathBuf::from(p));
     }
-    let file = exe("asm1802");
+    let file = exe(name);
     let mut tried = Vec::new();
     if let Ok(me) = std::env::current_exe() {
         if let Some(dir) = me.parent() {
@@ -54,10 +62,13 @@ fn find_asm(t: &Tools) -> Result<PathBuf, String> {
         return Ok(p.clone());
     }
     on_path(&file).ok_or_else(|| {
-        "asm1802 not found. Build it (cargo build -p asm1802), put it on PATH, set ASM1802, or pass --asm".to_string()
+        format!("{name} not found. Build it (cargo build -p {name}), put it on PATH, set {var}, or pass {flag}")
     })
 }
 
+fn is_m18(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("m18"))
+}
 fn find_link(t: &Tools) -> Result<PathBuf, String> {
     if let Some(p) = &t.link {
         return Ok(p.clone());
@@ -158,13 +169,28 @@ pub fn build(script: &Script, tools: &Tools) -> Result<Built, String> {
             script.path.display()
         ));
     }
-    let asm = find_asm(tools)?;
+    let asm = find_tool(&tools.asm, "ASM1802", "asm1802", "--asm")?;
     let link = find_link(tools)?;
 
     let mut objs: Vec<PathBuf> = Vec::new();
     for s in &script.sources {
         match s {
             Source::Obj(p) => objs.push(p.clone()),
+            Source::Asm(p) if is_m18(p) => {
+                // MOL1802 transpiles and assembles (with asm1802 as a library).
+                let mol = find_tool(&tools.mol, "MOL1802", "mol1802", "--mol")?;
+                let name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("module");
+                let obj = out_dir.join(format!("t1802_{stem}_{name}.obj"));
+                let mut c = Command::new(&mol);
+                c.arg("--obj")
+                    .arg("-o")
+                    .arg(out_dir.join(format!("t1802_{stem}_{name}.asm")))
+                    .arg("--assemble-out")
+                    .arg(&obj)
+                    .arg(p);
+                run(&mut c, &format!("mol1802 {}", p.display()))?;
+                objs.push(obj);
+            }
             Source::Asm(p) => {
                 let name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("module");
                 let obj = out_dir.join(format!("t1802_{stem}_{name}.obj"));

@@ -12,11 +12,11 @@
 ;
 REXAM:      EQU #0F36
 WRITE:      EQU #0F36
-VERFY: EQU #0F36
-TRACE: EQU #0F36
-SUBM:  EQU #0F36
-READ:  EQU #0F36
-MOVE:  EQU #0F36
+VERFY:      EQU #0F36
+TRACE:      EQU #0F36
+SUBM:       EQU #0F36
+READ:       EQU #0F36
+MOVE:       EQU #0F36
 LOCAT: EQU #0F36
 GOTO:  EQU #0F36
 FILL:  EQU #0F36
@@ -320,6 +320,7 @@ CLEAR: ;    ENTRY
 ;
 ; ENTRY: THE BYTE ADDRESSED BY R3 DESIGNATES THE PAGE 98
 ;        BYTE TO LOAD INTO D.
+;        R2 points into page 98.
 ;
 ; EXIT:  D CONTAINS THE PAGE 98 BYTE DEFINED BY THE INPUT
 ;        PARAMETER.  RE POINTS ONE LOCATION BEYOND THE
@@ -332,10 +333,10 @@ XLD:;       ENTRY.
             GHI R2
             PHI RE
             LDA R3
-            PLO RE;   POINT RE TO DESIRED BYTE.
+            PLO RE;     POINT RE TO DESIRED BYTE.
 ;
-            LDA RE;   LOAD IT TO D ADVANCING RE
-            BR XEXIT;  AND RETURN.
+            LDA RE;     LOAD IT TO D ADVANCING RE
+            BR XEXIT;    AND RETURN.
 ;
 ;*----------------------------------------------------*
 ; SYSTEM MONITOR: CRLF, LF AND SPACE.

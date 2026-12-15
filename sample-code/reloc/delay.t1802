@@ -1,0 +1,9 @@
+; Unit test of a MOL1802 source: delay-proc.m18 is transpiled and assembled by
+; mol1802 (--obj), then linked and run like any other module.
+
+asm   delay-proc.m18
+keeps all
+
+test delay counts RC down to zero and returns
+    call   delay
+    expect RC == 0, cycles > 100000

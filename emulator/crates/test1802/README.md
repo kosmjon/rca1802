@@ -14,7 +14,7 @@ cargo run -p test1802 -- ..\sample-code\scm\multdiv.t1802 [more.t1802 ...]
 |---|---|
 | `-v` | print every table row |
 | `--only TEXT` | run only blocks whose name contains TEXT |
-| `--asm PATH`, `--link PATH` | the tools (default: `asm1802` next to `test1802`, in `emulator/target`, on PATH or `$ASM1802`; `link02` on PATH, `$LINK02` or `c:\tools\link02.exe`) |
+| `--asm PATH`, `--mol PATH`, `--link PATH` | the tools (default: `asm1802` / `mol1802` next to `test1802`, in `emulator/target`, on PATH or `$ASM1802` / `$MOL1802`; `link02` on PATH, `$LINK02` or `c:\tools\link02.exe`) |
 
 Exit status: 0 all passed, 1 a case failed, 2 a file could not be parsed or built.
 Generated files go to `build/` next to the test file (`t1802_*`).
@@ -42,7 +42,7 @@ otherwise decimal; `'A'` is a character; `"abc\r\n\x00"` is a string of bytes.
 
 | | |
 |---|---|
-| `asm FILE` | assemble with `asm1802 --obj` (path relative to the test file) |
+| `asm FILE` | assemble with `asm1802 --obj` (path relative to the test file); a `.m18` file is transpiled and assembled with `mol1802 --obj` (`include` directories do not apply to it) |
 | `obj FILE` | an assembled object |
 | `include DIR` | an include search directory for `asm` |
 | `stack ADDR` | initial R2 (FE00-FEFF) |

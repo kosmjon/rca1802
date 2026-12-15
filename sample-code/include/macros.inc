@@ -142,6 +142,20 @@ POP     MACRO   REG
         PHI     REG
         ENDM
 ;
+; POPA reg             pop reg and advance R2 because we have more to pop.
+;                       saves the extra IRXs if just POP was used N times in a row.
+; POPA RA  
+; POPA R9
+; POP  R8 
+;
+POPA    MACRO REG
+        IRX
+        LDXA
+        PLO     REG
+        LDXA
+        PHI     REG
+        ENDM
+;
 ; ---- Input and output -------------------------------------------------------
 ;
 ; INPD port           D = INP port (port 1-7). INP also writes the byte to

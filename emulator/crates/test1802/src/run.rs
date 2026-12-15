@@ -298,6 +298,7 @@ impl Runner {
                 "-v" | "--verbose" => self.options.verbose = true,
                 "--only" => self.options.only = Some(value("--only")),
                 "--asm" => self.options.tools.asm = Some(value("--asm").into()),
+                "--mol" => self.options.tools.mol = Some(value("--mol").into()),
                 "--link" => self.options.tools.link = Some(value("--link").into()),
                 "-h" | "--help" => {
                     println!("{USAGE}");
@@ -344,6 +345,8 @@ const USAGE: &str = "usage: test1802 [options] FILE.t1802 ...
   --only TEXT     run only the blocks whose name contains TEXT
   --asm PATH      the asm1802 executable (default: next to this program, in
                   emulator/target, on PATH, or $ASM1802)
+  --mol PATH      the mol1802 executable, used for .m18 sources (found like asm1802;
+                  $MOL1802)
   --link PATH     the Link/02 executable (default: $LINK02, PATH, c:\\tools\\link02.exe)
 
 exit status: 0 all passed, 1 a case failed, 2 a file could not be built or parsed";
