@@ -17,12 +17,12 @@ TRACE:      EQU #0F36
 SUBM:       EQU #0F36
 READ:       EQU #0F36
 MOVE:       EQU #0F36
-LOCAT: EQU #0F36
-GOTO:  EQU #0F36
-FILL:  EQU #0F36
-DUMP:  EQU #0F36
-CALC:  EQU #0F36
-DISAS: EQU #0F36
+LOCAT:      EQU #0F36
+GOTO:       EQU #0F36
+FILL:       EQU #0F36
+DUMP:       EQU #0F36
+CALC:       EQU #0F36
+DISAS:      EQU #0F36
 ;
 ; EQUATES:
 ;
@@ -365,6 +365,12 @@ SPACE:;     ENTRY.
             PHI RF
             LBR SCMPC;  OUTPUT A SPACE.
 ;
+;
+NOTIMPL:    LDI 2;
+            PLO R1
+            CALL GNMSG;
+            RETN;
+;
 ;*-------------------------------------------------*
 ; SYSTEM MONITOR: PROCESS OPERATOR COMMANDS
 ;
@@ -381,52 +387,52 @@ CMD:   ;    ENTRY
             CALL SCMPC;     PROMPT OPERATOR AND
 SKIP:       CALL SCMIC;     ACCEPT A CHARACTER
 ;
-            STR R2;      SAVE THE CHARACTER.
+            STR R2;         SAVE THE CHARACTER.
             SMI #21
-            BL SKIP;    IGNORE BLANKS AND OTHER INVALIDS
+            BL SKIP;        IGNORE BLANKS AND OTHER INVALIDS
 ;
             GHI R4
             PHI RD
             LDI CMDT-2
-            PLO RD;     POINT RD TO COMMAND TABLE MINUS 2
-            SEX RD;      AND RD=X
+            PLO RD;         POINT RD TO COMMAND TABLE MINUS 2
+            SEX RD;         AND RD=X
 ;
 MATCH:      INC RD
             INC RD
             LDN RD
-            BZ CMDE;   IF = 00 THEN COMMAND ERROR
+            BZ CMDE;        IF = 00 THEN COMMAND ERROR
 ;
             LDN R2
             SM
             INC RD
-            BNZ MATCH; TRY FOR MATCH, TRY AGAIN IF FAILED
+            BNZ MATCH;      TRY FOR MATCH, TRY AGAIN IF FAILED
 ;
             SEX R2
             GHI R6
             STXD
             GLO R6
-            STXD;       SAVE COMMAND LOOP EXIT ADDR TO STACK
+            STXD;           SAVE COMMAND LOOP EXIT ADDR TO STACK
 ;
             LDA RD
             PHI R6
             LDA RD
-            PLO R6;     MATCH FOUND, LOAD ROUTINE ADDR TO R6
+            PLO R6;         MATCH FOUND, LOAD ROUTINE ADDR TO R6
 ;
             GHI RD
             STXD
             LDI CMDR
-            STXD;       PLACE COMMAND RETURN ADDR TO STACK
+            STXD;           PLACE COMMAND RETURN ADDR TO STACK
 ;
-            LDI #00;      SET D=00
-OUT:        RETN;        AND JUMP TO EXTERNAL ROUTINE
+            LDI #00;        SET D=00
+OUT:        RETN;           AND JUMP TO EXTERNAL ROUTINE
 ;
-CMDR:       BZ CMD;   NORMAL COMPLETION GET ANOTHER
+CMDR:       BZ CMD;         NORMAL COMPLETION GET ANOTHER
             SHR
-            BZ OUT;   EXIT TO USER PROGRAM
+            BZ OUT;         EXIT TO USER PROGRAM
 ;
-CMDE:       LDI #2A
-            CALL SCMPC; FLAG A COMMAND INPUT ERROR
-CMDT-2:     BR CMD;      AND TRY FOR ANOTHER
+CMDE:       LDI #2A;        Asterisk
+            CALL SCMPC;     FLAG A COMMAND INPUT ERROR
+CMDT-2:     BR CMD;         AND TRY FOR ANOTHER
 ;
 CMDT:  ;TABLE OF SYSTEM MONITOR COMMANDS
 ;
@@ -458,7 +464,7 @@ CMDT:  ;TABLE OF SYSTEM MONITOR COMMANDS
             DW DISAS; 1802 DISASSEMBLER
             DB #00;   END OF TABLE
 ;
-            INCLUDE ""../asm/scrt.asm"
+            INCLUDE "../asm/scrt.asm"
 ;
 ;* --- MODULE REVISION HISTORY -----------------------*
 ;

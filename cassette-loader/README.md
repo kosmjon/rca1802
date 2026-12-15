@@ -82,6 +82,11 @@ parity is **odd** (the Questdata article says even).
   ...). **Line 107 `LDI #11 ` is inferred**, not read: the 3 bytes were
   unreadable; 17 (#11) follows from the DLP loop structure and matches the
   multiply's `LDI #11`.
+- `output/scm/printnum2.asm` / `.bin`: `recordings/scm/printnum2.wav`, a later
+  commented version of printnum, `TITLE('SCM PRINT NUMBER [A-0-0]')`, ORG
+  #1134, dated September 6, 1982. Header address 1200, count 0C9A (3,226
+  bytes, ends in 00). Decoded with `agc win=0.02`; all frames pass parity, no
+  hand fixes. Code is the same as printnum apart from comments and spacing.
 - `output/tinybasic/TinyBasic_partial.bin`: take 1 decode, 0000-0F77, first 14
   bytes patched from known values. Text and BASIC program read correctly; some
   1802 code regions still contain bit errors. Take 1 was clipped and cut off

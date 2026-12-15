@@ -22,7 +22,7 @@ INC		= ..\include\macros.inc
 
 # The game's modules, the main one first (it is ORG'd at 0000).
 APP		= $(OUT_DIR)\acceptnum.obj $(OUT_DIR)\message.obj $(OUT_DIR)\substitute.obj \
-		$(OUT_DIR)\multdiv.obj
+		$(OUT_DIR)\multdiv.obj $(OUT_DIR)\printnum.obj
 
 .SUFFIXES:
 .SUFFIXES: .asm .obj
@@ -40,8 +40,8 @@ test:
 
 # The game. The program must end by 4FFF (chess-main.asm's map).
 $(OUT_DIR)\scm.hex: $(APP)
+	python ..\..\tools\pagecheck.py --map $**
 	$(LNK) $(LDFLAGS) -o $@ $**
-	python ..\..\tools\pagecheck.py $(OUT_DIR)\acceptnum.lst
 
 clean:
 	@if exist "$(OUT_DIR)" rmdir /s /q "$(OUT_DIR)"

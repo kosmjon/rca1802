@@ -14,14 +14,15 @@
 ;* --- MESSAGE TABLE POINTERS.
 ;
 ; ENTRY: RA.0 CONTAINS THE MESSAGE NUMBER.
-;          0 - "SYSTEM MONITOR"
-;          1 - "BREAKPOINT"
+;           0 - "SYSTEM MONITOR"
+;           1 - "BREAKPOINT"
+;           2 - "NOT IMPLEMENTED YET"
 ;
 ; EXIT:  IF MESSAGE EXISTS, IT HAS BEEN OUTPUT.
 ;
 ; EQUATES:
 ;
-MSGS:       EQU #0002;   NUMBER OF DEFINED MESSAGES.
+MSGS:       EQU (MSGTE-MSGTP)/2;        #0003;   NUMBER OF DEFINED MESSAGES.
 ;
             EXTRN SCMPC;
             PROC MESSAGE
@@ -68,6 +69,8 @@ MRTN:       IRX
 ;
 MSGTP:      DW M000
             DW M001
+            DW M002
+MSGTE:      ;
 ;
 ;* --- TABLE OF MESSAGES.
 ;
@@ -87,20 +90,16 @@ M002:       DB #0D,#0A,'NOT IMPLEMENTED YET',0;
 ;
 ; EXIT:  MESSAGE HAS BEEN SENT TO THE OUTPUT DEVICE(S).
 ;
-; LINKAGE:
-;
-;;SCMPC:      EQU #094D      
-;
 DISPM:;     ENTRY.
 ;
-            LDA R9;    GET MESSAGE BYTE.
+            LDA R9;         GET MESSAGE BYTE.
 ;
             LSNZ
             RETN   
-            NOP;       EXIT WHEN END-OF-MESSAGE REACHED.
+            NOP;            EXIT WHEN END-OF-MESSAGE REACHED.
 ;
             CALL SCMPC
-            BR DISPM;  PRINT MESSAGE BYTE AND LOOP.
+            BR DISPM;       PRINT MESSAGE BYTE AND LOOP.
 ;
 ;* --- MODULE REVISION HISTORY -----------------------*
 ;
