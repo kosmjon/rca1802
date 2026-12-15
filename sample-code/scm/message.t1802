@@ -1,0 +1,30 @@
+; Unit tests for message.asm. GNMSG (RA.0 = message number) prints through the
+; EXTRN routine SCMPC, which is mocked here: each call appends D to "out".
+
+asm   message.asm
+keeps all
+
+mock SCMPC
+    capture D -> out
+
+test message 0 is the banner
+    call   GNMSG
+    given  RA=0
+    expect out == "\r\nSYSTEM MONITOR", calls.SCMPC == 16
+
+test message 1 is the breakpoint text
+    call   GNMSG
+    given  RA=1
+    expect out == "\r\nBREAKPOINT", calls.SCMPC == 12
+
+test an invalid message number prints nothing
+    call   GNMSG
+    given  RA=2
+    expect out == "", calls.SCMPC == 0
+
+; DISPM prints the zero-terminated string R9 points to; here, one set up by the test.
+test DISPM prints the string at R9
+    call   DISPM
+    given  R9=#0200, mem[#0200]="Hi!" 0
+    expect out == "Hi!"
+    expect R9 == #0204          ; R9 ends just past the terminator

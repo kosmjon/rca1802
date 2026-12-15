@@ -1,0 +1,55 @@
+; Unit tests for multdiv.asm: GNMULT (R9 = R8 * R9) and GNDIV (R9 = R8 / R9, R8 = R8 mod R9).
+;
+; Run from sample-code/scm after building the tools:
+;   cargo run -p test1802 -- multdiv.t1802          (in the emulator folder)
+; or  nmake test
+
+asm   multdiv.asm
+
+; Every register the test makes no assertion about must come back unchanged.
+; R2 balance and the stack above the entry R2 are always checked.
+keeps all
+
+test multiply: 3 * 4
+    call   GNMULT
+    given  R8=3, R9=4
+    expect R9=12
+
+test multiply by zero
+    call   GNMULT
+    given  R8=#1234, R9=0
+    expect R9=0
+
+test multiply overflows 16 bits
+    call   GNMULT
+    given  R8=#FFFF, R9=#FFFF
+    expect R9=1                 ; (-1 * -1) mod 65536
+
+test divide: 100 / 7
+    call   GNDIV
+    given  R8=100, R9=7
+    expect R9=14, R8=2
+
+table GNMULT
+    cols R8,    R9    => R9
+    0,          0     => 0
+    1,          #FFFF => #FFFF
+    #FF,        #FF   => #FE01
+    #100,       #100  => 0
+    #0101,      #0101 => #0201
+    #7FFF,      2     => #FFFE
+
+table GNDIV
+    cols R8,    R9    => R9,     R8
+    10,         3     => 3,      1
+    #FFFF,      1     => #FFFF,  0
+    #FFFF,      #FFFF => 1,      0
+    0,          5     => 0,      0
+    5,          10    => 0,      5
+
+; Check against Rust-style arithmetic on edge values and 300 random pairs.
+forall GNMULT R8, R9 in edges + random(300)
+    expect R9 == (in.R8 * in.R9) & #FFFF
+
+forall GNDIV R8, R9 in edges + random(300) where in.R9 != 0
+    expect R9 == in.R8 / in.R9, R8 == in.R8 % in.R9

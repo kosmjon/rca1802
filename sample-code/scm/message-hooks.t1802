@@ -1,0 +1,15 @@
+; message.asm again, with the mock and a check written in Rust. Run with the
+; hooks example, which registers them:
+;   cargo run -p test1802 --example hooks -- ..\sample-code\scm\message-hooks.t1802
+
+asm   message.asm
+keeps all
+stream out                      ; written by the Rust mock, so declared here
+
+mock SCMPC
+    rust:scmpc_log
+
+test banner through the Rust mock
+    call   GNMSG
+    given  RA=0, mem[#0300]=20          ; the limit the Rust check reads
+    expect out == "\r\nSYSTEM MONITOR", rust:printed_at_most_limit

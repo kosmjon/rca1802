@@ -1,0 +1,16 @@
+[package]
+name = "test1802"
+description = "Unit-test runner for CDP1802 subroutines: a small test language, an SCRT call rig, mocks for EXTRN routines and Rust hooks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "test1802"
+path = "src/main.rs"
+
+[dependencies]
+cdp1802 = { workspace = true }

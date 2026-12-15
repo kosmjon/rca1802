@@ -50,6 +50,38 @@ parity is **odd** (the Questdata article says even).
   all 3,332 frames pass even parity. Decoded by `work/chess/qse.py`, a plain
   cycle-timing decoder (the signal is clean square waves: '1' ~500 us, '0'
   ~1500 us).
+- `output/scm/acceptnum.asm` / `.bin`: `recordings/scm/acceptnum.wav`, SCM
+  numeric input source (ASCII, CR line ends, 00 terminator). Quest format,
+  header address 1200, count 141E, even parity. 5,150 bytes; 4 bad characters
+  fixed by hand from context (VALID, PLO/IRX, SIMPLIFIED, `;* ---`). One
+  uncertain spot left as decoded: `"ADD9A""` in the revision history.
+  Decoded with `work/scm/chan.py` (channel fitted on the leader plus clean
+  runs of 0s, then MLSE decode with refits) and `work/scm/resync.py` (9-bit
+  framing with re-lock after bit slips).
+- `output/scm/message.asm` / `.bin`: `recordings/scm/message.wav`, SCM
+  messages module (ORG #0F8E). Same format and method as acceptnum; header
+  address 1200, count 0815 (2,069 bytes, ends in 00). One bad byte fixed
+  (a CR after "MESSAGE TABLE POINTERS.").
+- `output/scm/maincontrol.asm` / `.bin`: `recordings/scm/maincontrol.wav`, SCM
+  main control (ORG #0E00). Header address 1200, count 23E4 (9,188 bytes,
+  ends in 00). All frames in the text pass parity; no hand fixes.
+- `output/scm/printnum.asm` / `.bin`: `recordings/scm/printnum.wav`, SCM
+  numeric output (ORG #1136). Header address 1200, count 0932 (2,354 bytes,
+  ends in 00). One bad byte fixed (a CR after `DB XLOAD`). Note: `resync.py`
+  locked 2 frames early here (header bytes 09 32 are printable); the header
+  is at bit 2 of `pn_bits2.npy`.
+- `output/scm/substitute.asm` / `.bin`: `recordings/scm/substitute.wav`, SCM
+  substitute (ORG #1247). Header address 1200, count 0588 (1,416 bytes, ends
+  in 00). All frames pass parity; no hand fixes.
+- `output/scm/multdiv3.asm` / `.bin`: `recordings/scm/multdiv3.wav`, GN binary
+  multiply/divide (ORG #3000). Header address 1200, count 0D8D (3,469 bytes).
+  Weak recording with a tape dropout at 14.29 s (level drops ~6x); needed
+  `chan.py ... agc win=0.02`. Characters voted across 6 decodes
+  (`work/scm/vote.py`), then 9 spots fixed from context, several of them
+  double-bit errors that pass parity (`k`->`;`, `DEs`->`DEC`, `S<LC`->`SHLC`,
+  ...). **Line 107 `LDI #11 ` is inferred**, not read: the 3 bytes were
+  unreadable; 17 (#11) follows from the DLP loop structure and matches the
+  multiply's `LDI #11`.
 - `output/tinybasic/TinyBasic_partial.bin`: take 1 decode, 0000-0F77, first 14
   bytes patched from known values. Text and BASIC program read correctly; some
   1802 code regions still contain bit errors. Take 1 was clipped and cut off
