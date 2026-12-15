@@ -31,6 +31,7 @@ VID-1 serial terminal, and includes a debugger.
 | `emulator/crates/asm1802` | Cross-assembler (QELFEXE-style source dialect); emits Intel HEX, binary, or relocatable Link/02 objects ([readme](emulator/crates/asm1802/README.md)) |
 | `emulator/crates/dis1802` | Disassembler: labels branch/call targets, separates code from data, reassembles through `asm1802` |
 | `emulator/crates/mol1802` | MOL1802: a machine-oriented language that transpiles to `asm1802` source ([guide](emulator/crates/mol1802/GUIDE.md)) |
+| `emulator/crates/test1802` | Unit-test runner for subroutines: a small test language (`.t1802`), SCRT call rig, mocks for EXTRN routines, Rust hooks ([readme](emulator/crates/test1802/README.md)) |
 | `emulator/web` | The static web front end (HTML, CSS, JS) |
 | `sample-code/asm`, `sample-code/m18` | Example programs in assembly and MOL1802 |
 | `docs/scans` | Scanned 1802 listings and their transcriptions |
@@ -69,6 +70,23 @@ cargo run -p mol1802 -- ../sample-code/m18/disassembler.m18 --assemble
 ```
 
 Each tool prints its options with `--help`.
+
+### Unit-test a subroutine
+
+`test1802` assembles `.asm` or `.m18` modules (with `asm1802` / `mol1802`), links
+them with Link/02, and runs test cases against their PUBLIC routines on the bare
+CPU, entered through a real SCRT call. A test file lists cases and expected
+results, and can mock the routines a module calls (EXTRN):
+
+```
+cd emulator
+cargo build -p asm1802 -p mol1802 -p test1802
+cargo run -p test1802 -- ../sample-code/scm/multdiv.t1802 ../sample-code/scm/message.t1802
+```
+
+Link/02 is an external tool (`link02` on PATH, `$LINK02`, or `c:\tools\link02.exe`).
+The language and its Rust hooks are described in the
+[test1802 readme](emulator/crates/test1802/README.md).
 
 ### Run a program from the command line
 
