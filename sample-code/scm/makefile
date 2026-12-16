@@ -17,8 +17,9 @@ INC		= ..\include\macros.inc scmwork.inc
 
 # The game's modules, the main one first (it is ORG'd at 0000).
 APP		= $(OUT_DIR)\maincontrol.obj $(OUT_DIR)\acceptnum.obj $(OUT_DIR)\message.obj \
-		$(OUT_DIR)\multdiv.obj $(OUT_DIR)\printnum.obj $(OUT_DIR)\scminout.obj \
-		$(OUT_DIR)\substitute.obj $(OUT_DIR)\serialio.obj $(OUT_DIR)\scmwork.obj 
+		  $(OUT_DIR)\multdiv.obj $(OUT_DIR)\printnum.obj $(OUT_DIR)\scminout.obj \
+		  $(OUT_DIR)\substitute.obj $(OUT_DIR)\serialio.obj $(OUT_DIR)\scmutil.obj \
+		  $(OUT_DIR)\scmmemory.obj $(OUT_DIR)\scmwork.obj 
 
 .SUFFIXES:
 .SUFFIXES: .asm .m18 .obj .t1802 .ok
@@ -54,9 +55,12 @@ $(OUT_DIR)\acceptnum.obj: scmwork.inc
 	@if not exist "$(OUT_DIR)" mkdir "$(OUT_DIR)"
 	$(AS) $(ASFLAGS) --listing=$(@R).lst -o $@ $<
 
+# mol1802's generated asm is named NAME.m18.asm, not NAME.asm: nmake looks for
+# a NAME.asm next to the target, finds the generated one, sees it is not older
+# than the .obj, and never reruns mol1802 for the edited .m18.
 {.\}.m18{$(OUT_DIR)\}.obj:
 	@if not exist "$(OUT_DIR)" mkdir "$(OUT_DIR)"
-	$(M18) $(M18FLAGS) -o $(@R).asm --assemble-out $@ $<
+	$(M18) $(M18FLAGS) -o $(@R).m18.asm --assemble-out $@ $<
 
 # The game. The program must end by 4FFF (chess-main.asm's map).
 $(OUT_DIR)\scm.hex: $(APP)

@@ -6,5 +6,7 @@
 ; must not emit bytes or ORG, or Link/02 places every PROC after 9884, and it
 ; must not end with END, which would end the including module.
 ;
-            EXTRN SCMWORK, SYSSTK, SAVREG, SAVREG3, BRKA, BRKB, NMODE;
+            EXTRN SCMWORK, SYSSTK;
+            EXTRN SAVREG, SAVREG0, SAVREG1, SAVREG2, SAVREG3;
+            EXTRN BRKA, BRKB, NMODE;
 ;

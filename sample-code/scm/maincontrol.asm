@@ -5,6 +5,7 @@
 ; SYSTEM MONITOR:  MAIN CONTROL ENTRY, EXIT
 ;
             EXTRN SCMIC, SCMPC, GNMSG, SCMPN
+            EXTRN DUMP, FILL, MOVE, LOCAT, REXAM
 ;
             INCLUDE "../include/macros.inc"
             INCLUDE "SCMWORK.INC"
@@ -148,12 +149,13 @@ BPENT:      DEC R2;         Can't assume stack points to free spot so make one.
             PUSH R3;        USER RE TO SYS STACK
 ;
             PUSH R1;        USER R1
+            PUSH R0;        For completeness
 ;
             LDA RF
             STXD;           USER DF TO SYS STACK
             LDA RF
             STXD;           USER D TO SYSSTK
-            ADI #03
+            LDA RF;
             STXD;           SAVE USER X,P=3
             PUSH RF;        USER SP TO STACK
 ;
@@ -286,17 +288,13 @@ SPACE:;     ENTRY.
             PHI RF
             LBR SCMPC;  OUTPUT A SPACE.
 ;
-REXAM:      ;
+BRKPT:      ;
 WRITE:      ;
 VERFY:      ;
 TRACE:      ;
 SUBM:       ;
 READ:       ;
-MOVE:       ;
-LOCAT:      ;
 GOTO:       ;
-FILL:       ;
-DUMP:       ;
 CALC:       ;
 DISAS:      ;
 ;
@@ -321,27 +319,30 @@ CMD:   ;    ENTRY
             CALL SCMPC;     PROMPT OPERATOR AND
 SKIP:       CALL SCMIC;     ACCEPT A CHARACTER
 ;
-            STR R2;         SAVE THE CHARACTER.
+            GHI RF;
             SMI #21
             BL SKIP;        IGNORE BLANKS AND OTHER INVALIDS
+;TODO: force to uppercase
 ;
-            GHI R4
+;TODO: accept entire line, then pass entire line to correct handler.
+;where/how to store? small line buffer in work area?
+;
+            LDI HIGH CMDT
             PHI RD
-            LDI LOW CMDT2
+            LDI LOW (CMDT-2)
             PLO RD;         POINT RD TO COMMAND TABLE MINUS 2
-            SEX RD;         AND RD=X
 ;
 MATCH:      INC RD
             INC RD
             LDN RD
             BZ CMDE;        IF = 00 THEN COMMAND ERROR
 ;
-            LDN R2
+            STR R2
+            GHI RF;
             SM
             INC RD
             BNZ MATCH;      TRY FOR MATCH, TRY AGAIN IF FAILED
 ;
-            SEX R2
             GHI R6
             STXD
             GLO R6
@@ -366,36 +367,38 @@ CMDR:       BZ CMD;         NORMAL COMPLETION GET ANOTHER
 ;
 CMDE:       LDI #2A;        Asterisk
             CALL SCMPC;     FLAG A COMMAND INPUT ERROR
-CMDT2:      BR CMD;         AND TRY FOR ANOTHER
+            BR CMD;         AND TRY FOR ANOTHER
 ;
 CMDT:  ;TABLE OF SYSTEM MONITOR COMMANDS
 ;
-            DB #58;   "X"
-            DW REXAM; EXAMINE USER PROGRAM REGISTERS
-            DB #57;   "W"
-            DW WRITE; WRITE MEMORY TO CASSETTE
-            DB #56;   "V"
-            DW VERFY; VERIFY MEMORY AND CASSETTE CONTENTS
-            DB #54;   "T"
-            DW TRACE; TRACE PROGRAM EXECUTION
-            DB #53;   "S"
-            DW SUBM;  SUBSTITUTE MAIN MEMORY
-            DB #52;   "R"
-            DW READ;  READ CASSETTE TO MEMORY
-            DB #4D;   "M"
-            DW MOVE;  BLOCK MOVE MEMORY BYTES
-            DB #4C;   "L"
-            DW LOCAT; LOCATE SPECIFIC BYTE OR WORD
-            DB #47;   "G"
-            DW GOTO;  GOTO USER PROGRAM
-            DB #46;   "F"
-            DW FILL;  FILL MEMORY
-            DB #44;   "D"
-            DW DUMP;  DUMP MEMORY
-            DB #43;   "C"
-            DW CALC;  CALCULATE EXPRESSION VALUE
-            DB #41;   "A"
+            DB 'A';
             DW DISAS; 1802 DISASSEMBLER
+            DB 'B';
+            DW BRKPT;
+            DB 'D';
+            DW DUMP;  DUMP MEMORY
+            DB 'F';
+            DW FILL;  FILL MEMORY
+            DB 'C';
+            DW CALC;  CALCULATE EXPRESSION VALUE
+            DB 'G';
+            DW GOTO;  GOTO (OR RESUME) USER PROGRAM
+            DB 'X';
+            DW REXAM; EXAMINE USER PROGRAM REGISTERS
+            DB 'W';
+            DW WRITE; WRITE MEMORY TO CASSETTE
+            DB 'V';
+            DW VERFY; VERIFY MEMORY AND CASSETTE CONTENTS
+            DB 'T';
+            DW TRACE; TRACE PROGRAM EXECUTION (HOW?)
+            DB 'S';
+            DW SUBM;  SUBSTITUTE MAIN MEMORY
+            DB 'R';
+            DW READ;  READ CASSETTE TO MEMORY
+            DB 'M';
+            DW MOVE;  BLOCK MOVE MEMORY BYTES
+            DB 'L';
+            DW LOCAT; LOCATE SPECIFIC BYTE OR WORD (or sequence?)
             DB #00;   END OF TABLE
 ;
             INCLUDE "../asm/scrt.asm"

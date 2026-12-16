@@ -30,8 +30,9 @@ SCMIC:  KEYRDY=0? /.;                   Wait for a keypress
 ;;        /SCMPC;                       Fall thru echo to printer and return
 ;
 ; ---- Output character to the printer
+;       ENTRY: D and RF.1 contains the character
 ;
-SCMPC:  RF.1:(R2);                      Char staged for OUT
+SCMPC:  D:(R2);                         Char staged for OUT
         '\n'^(X):D;                      LF?
         D=0? /.done;                     skip LF
         PRTRDY=0? /.                    wait for the printer

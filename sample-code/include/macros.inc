@@ -58,6 +58,8 @@ IDXPTR  MACRO   REG, TABLE
         PHI     REG
         ENDM
 ;
+; Indexed load.
+;
 ILOAD:  MACRO   REG, TABLE
         LDI HIGH TABLE
         PHI REG

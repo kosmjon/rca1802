@@ -1,0 +1,44 @@
+;
+; ---- SCM DUMP, FILL and MOVE MEMORY
+;
+; ---- SCM DUMP MEMORY
+;
+            EXTRN SCMIN, OMESS;
+            PROC SCMMEMORY
+            PUBLIC DUMP, FILL, MOVE, LOCAT
+;
+DUMP:       @OMESS;
+            DB #0D,#0A,'Dump Memory Enter addr16,len16',#3A,#20,0;
+;   Note: mol1802 needs fix to allow literal : within string.                
+;
+            RETN;
+;
+; ---- SCM FILL MEMORY
+;
+;   Fill memory with a specific byte.
+;
+;       ENTRY:
+;       EXIT:
+;
+FILL:       @OMESS;
+            DB #0D,#0A,'Fill Memory Enter addr16,len16,byte8',#3A,#20,0;
+;
+            RETN;
+;            
+; ---- SCM MOVE MEMORY
+;
+MOVE:       @OMESS;
+            DB #0D,#0A,'Move Memory Enter src16,dest16,len16',#3A,#20,0;
+;
+            RETN;
+;
+; ---- SCM LOCATE IN MEMORY
+;
+LOCAT:      @OMESS;
+            DB #0D,#0A,'Locate Memory Enter start16,len16,bytes-to-find',#3A,#20,0;
+;
+            RETN;
+;                        
+            ENDP
+            END
+        

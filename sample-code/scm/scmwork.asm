@@ -8,7 +8,8 @@
 ;
             PROCALIGN PAGE
             PROC SCMWORKAREA
-            PUBLIC SCMWORK, SYSSTK, SAVREG, SAVREG3, BRKA, BRKB, NMODE
+            PUBLIC SCMWORK, SYSSTK, BRKA, BRKB, NMODE;
+            PUBLIC SAVREG, SAVREG0, SAVREG1, SAVREG2, SAVREG3;
 ;            
 SCMWORK:    ;256-byte aligned SCM Work Area
 ;
@@ -16,6 +17,7 @@ SAVREG2:    DW 0;
 SAVMARK:    DB 0;
 SAVDATA:    DB 0;
 SAVFLAG:    DB 0;
+SAVREG0:    DW 0;
 SAVREG1:    DW 0
 SAVREG3:    DW 0
 SAVREG4:    DW 0
@@ -36,7 +38,7 @@ BRKA:       DW 0;               Address where breakpoint was placed
 BRKB:       DB 0;               Original code byte that was replaced with SEP R0
 ;                               Code assumes BRKB immediately follows BRKA.
 ;
-NMODE:      DB 0;               Numeric format flag 0=dec, 1=hex
+NMODE:      DB 1;               Numeric format flag 0=dec, 1=hex
 ;
 ; THE STACK GROWS DOWN FROM THE LAST BYTE OF THE PAGE (SYSSTK = XXFF).
 ; THE PAD IS MEASURED FROM THE LABELS, SO NEW FIELDS ABOVE NEED NO EDIT HERE.

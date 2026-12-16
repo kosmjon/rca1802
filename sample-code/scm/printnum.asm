@@ -21,17 +21,10 @@
 ; EXIT:  THE NUMBER HAS BEEN PRINTED.
 ;        RA.0 IS DESTROYED.
 ;
-; LINKAGE:
-;
-;;SCMPC: EQU #094D
-;
-; EQUATES:
-;
-XLOAD:      EQU #00DB
-NMODE:      EQU #9884
+            INCLUDE "../include/macros.inc"
+            INCLUDE "SCMWORK.INC";
 ;
             EXTRN SCMPC;        Print character
-            PROCALIGN PAGE; ITS SHORT BRANCHES ASSUME ONE PAGE.
             PROC PRINTNUM;
             PUBLIC SCMPN
 ;
@@ -50,8 +43,7 @@ SCMPN:;     ENTRY.
             GLO R7
             STXD;               SAVE WORK REGISTERS.
 ;
-            DB XLOAD
-            DB NMODE
+            ILOAD R8, NMODE;
             LBZ PNUMD;          SELECT DECIMAL/HEX ROUTINE.
 ;
 ;* --- PRINT A HEX NUMBER.
@@ -69,11 +61,11 @@ PNUMH0:     GLO R7
             PLO RA
             GLO R7     
             CALL PNUMH2
-            BR PNUMR
+            LBR PNUMR
 ;
 PNUMH:      CALL PNUMH1
             GLO R8
-            BR PNUMH2
+            LBR PNUMH2
 ;
 PNUMH1:     PLO R8;             SAVE CURRENT NUMBER AND
             SHR;                ISOLATE HIGH HALF.
@@ -87,17 +79,17 @@ PNUMH2:     ANI #0F
             ADI #07
             SMI #C6;            CONVERT TO CHARACTER FORM
             PLO R9;             AND PRINT IT.
-            BR PNUMP
+            LBR PNUMP
 ;
 ;* --- PRINT A DECIMAL NUMBER.
 ;
 PNUMD:      GLO RA
             SHR
-            BDF PNUMD4;         PRINT 3 0R 5 DECIMAL DIGITS.
+            LBDF PNUMD4;         PRINT 3 0R 5 DECIMAL DIGITS.
 ;
             LDI #00;            IF SINGLE BYTE, ZERO HIGH HALF.
             PHI R7
-            BR PNUMD0
+            LBR PNUMD0
 ;
 PNUMD4:     LDI #27
             PHI R8
@@ -125,7 +117,7 @@ PNUMD0:     LDI #00
             PLO R8
             DEC R8;             R8 = 1.
             CALL PNUMD1
-            BR PNUMR
+            LBR PNUMR
 ;
 PNUMD1:     LDI #2F
             PLO R9
@@ -153,7 +145,7 @@ PNUMD2:     INC R9;             SUBTRACT CURRENT VALUE OF R8
             GLO R9
 ;
 PNUMP:      SMI #30
-            BZ PNUMP1
+            LBZ PNUMP1
             LDI #03;            IF NON-ZER0 FOUND, MAKE SURE
             PLO RA;             ALL REMAINING DIGITS WILL
 ;                               BE PRINTED.

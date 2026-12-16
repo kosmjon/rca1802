@@ -1,5 +1,10 @@
 # More MOL1802 enhancement ideas
 
+## Ignore Special chars inside Strings
+Currently line such as DB 'Enter data: ', 0 
+will error because it thinks the colon is part of a chain/assignment.
+Ideally should ignore colons inside quotes.
+
 ## Recognize X register as RX
 
 ++RX            IRX
