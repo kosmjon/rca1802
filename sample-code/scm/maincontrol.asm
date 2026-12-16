@@ -4,30 +4,12 @@
 ;*------------------------------------------------*
 ; SYSTEM MONITOR:  MAIN CONTROL ENTRY, EXIT
 ;
-; LINKAGE:
-;
             EXTRN SCMIC, SCMPC, GNMSG, SCMPN
 ;
-;*--- DUMMY ADDRESSES FOR UNIMPLEMENTED ROUTINES
+            INCLUDE "../include/macros.inc"
+            INCLUDE "SCMWORK.INC"
 ;
-REXAM:      EQU #0F36
-WRITE:      EQU #0F36
-VERFY:      EQU #0F36
-TRACE:      EQU #0F36
-SUBM:       EQU #0F36
-READ:       EQU #0F36
-MOVE:       EQU #0F36
-LOCAT:      EQU #0F36
-GOTO:       EQU #0F36
-FILL:       EQU #0F36
-DUMP:       EQU #0F36
-CALC:       EQU #0F36
-DISAS:      EQU #0F36
-;
-; EQUATES:
-;
-SAVREG:     EQU #9860
-XLOAD:      EQU #00DB;               RB points to XLOAD routine (SEP RB)
+            PROC MAIN
 ;
 ;*--- MASTER RESET ENTRY POINT
 ;
@@ -41,15 +23,15 @@ XLOAD:      EQU #00DB;               RB points to XLOAD routine (SEP RB)
 ;
 ;*--- JUMP TO COMMON ENTRY AFTER BREAKPOINT OR MASTER RESET
 ;
-BPRES:      GHI R0
+BPRES:      LDI HIGH RESET
             PHI R3
-            LDI RESET
+            LDI LOW RESET
             PLO R3
             SEP R3;             
 ;
 ;*--- RETURN TO USER PROGRAM AFTER BREAKPOINT
 ;
-            LDI SAVREG
+            LDI LOW SAVREG
             PLO R2;         POINT R2 TO START OF REGSAV AREA
             LDXA
             PHI RF
@@ -67,23 +49,23 @@ BPRES:      GHI R0
             LDXA
             PHI R1
             LDXA
-            PLO R1;  RESTORE R1
+            PLO R1;         RESTORE R1
 ;
 ;*--- REGISTER RESTORE LOOP R3-RD
 ;
-            LDI #B3;            PHI R3
-            PLO RE;             START WITH R3
+            LDI #B3;        PHI R3
+            PLO RE;         START WITH R3
 RLOOP:      LDX
-            PHI RE;             VALUE TO RE.1
-            LDI #D0             SEP R0
+            PHI RE;         VALUE TO RE.1
+            LDI #D0         SEP R0
             STXD
             GLO RE
-            STR R2;             STORE SEP R0 AND "PUT" TO STACK
-            GHI RE;             PUT VALUE BACK IN D
-            SEP R2;             EXECUTE INSTS ON STACK
+            STR R2;         STORE SEP R0 AND "PUT" TO STACK
+            GHI RE;         PUT VALUE BACK IN D
+            SEP R2;         EXECUTE INSTS ON STACK
             LDX
-            PHI RE;             REPEAT FOR LOW PART
-            LDI #D0             SEP R0
+            PHI RE;         REPEAT FOR LOW PART
+            LDI #D0         SEP R0
             STXD
             GLO RE
             XRI #10
@@ -93,7 +75,7 @@ RLOOP:      LDX
             INC RE
             GLO RE
             XRI #BE             
-            BNZ RLOOP;          LOOP THRU TIL RD DONE
+            BNZ RLOOP;      LOOP THRU TIL RD DONE
 ;
             LDXA
             PHI RE
@@ -105,150 +87,120 @@ RLOOP:      LDX
             STR RF
             LDXA
             DEC RF
-            STR RF;     USER RF TO USER STACK
+            STR RF;         USER RF TO USER STACK
 ;
             GHI RF
             PHI R2
             GLO RF
-            PLO R2;     R2 IS NOW USER SP
+            PLO R2;         R2 IS NOW USER SP
 ;
             LDXA
             PLO RF
             LDXA
-            PHI RF;     RESTORE USER RF
-            LDXA;       AND USER D
-            RET;        RESTORE X AND RETURN TO USER PROGRAM
+            PHI RF;         RESTORE USER RF
+            LDXA;           AND USER D
+            RET;            RESTORE X AND RETURN TO USER PROGRAM
 ;
 ;*--- USER PROGRAM BREAKPOINT ENTRY POINT
 ;           
 ;   Here because user program hit a SEP R0 (D0) instruction we replaced into 
 ;   their code.
 ;
-;           X=2 user stack
-;           P=0
+;           X=R2=user stack
+;           P=R0 we just executed a SEP R0 to get here.
 ;
-BPENT:      DEC R2
+BPENT:      DEC R2;         Can't assume stack points to free spot so make one.
             MARK;           SAVE USER X
             SEX R2;         Point back to stack after MARK
             STXD;           SAVE USER D
+            SHLC
+            STXD;           SAVE USER DF
             GHI RF
             STXD
             GLO RF
-            STR R2;         SAVE USER RF
+            STR R2;         SAVE USER RF to user stack
 ;
             GHI R2
             PHI RF
             GLO R2
             PLO RF;         USER SP TO RF
 ;
-            LDI #98
+            LDI HIGH SYSSTK; Switch to special SCM stack
             PHI R2
-            LDI #80
+            LDI LOW SYSSTK;
             PLO R2;         INIT SYSTEM MONITOR STACK 9880-
 ;
             LDA RF
             STXD
             LDA RF
             STXD;           USER RF TO SYS STACK
-            GLO RE
-            STXD
-            GHI RE
-            STXD;           USER RE TO SYS STACK
+            PUSH RE;        USER RE TO SYS STACK
+            PUSH RD;        USER RE TO SYS STACK
+            PUSH RC;        USER RE TO SYS STACK
+            PUSH RB;        USER RE TO SYS STACK
+            PUSH RA;        USER RE TO SYS STACK
+            PUSH R9;        USER RE TO SYS STACK
+            PUSH R8;        USER RE TO SYS STACK
+            PUSH R7;        USER RE TO SYS STACK
+            PUSH R6;        USER RE TO SYS STACK
+            PUSH R5;        USER RE TO SYS STACK
+            PUSH R4;        USER RE TO SYS STACK
+            PUSH R3;        USER RE TO SYS STACK
 ;
-;*--- REGISTER SAVE LOOP RD-R3
+            PUSH R1;        USER R1
 ;
-            LDI #8D;        GLO RD
-            PLO RE  
-SLOOP:      DEC R2
-            LDI #D0         SEP R0
-            STXD
-            GLO RE
-            STR R2
-            SEP R2;         EXECUTE CODE ON STACK
-            STXD;            TO SAVE LOW PART
-            DEC R2
-            LDI #D0
-            STXD
-            GLO RE
-            ORI #10;        Make 8x instruction into 9x 
-            STR R2
-            SEP R2
-            STXD;           REPEAT TO SAVE HIGH PART
-            DEC RE
-            GLO RE
-            XRI #82
-            BNZ SLOOP;      LOOP TIL RD-R3 SAVED
-;
-            GLO R1
-            STXD
-            GHI R1
-            STXD;           SAVE USER R1
             LDA RF
-            STXD;           USER D TO SYS STACK
-            LDI #00
-            SHLC
-            STXD;           SAVE USER DF
+            STXD;           USER DF TO SYS STACK
             LDA RF
+            STXD;           USER D TO SYSSTK
             ADI #03
             STXD;           SAVE USER X,P=3
-            GLO RF
-            STXD
-            GHI RF
-            STXD;           USER SP TO STACK
+            PUSH RF;        USER SP TO STACK
 ;
- BR BPRES; ENTER AT RESET PC=R3
+            LBR BPRES;      ENTER AT RESET PC=R3
 ;
 ;*--- RESET ENTRY
 ;
-RESET:      LDI #0F
-            PHI R4
-            PHI R5
-            LDI CALL
-            PLO R4
-            LDI RETN
-            PLO R5;         INIT SCRT REGISTERS
-;
-            GHI R3
-            PHI RB
-            LDI XLD
-            PLO RB;         POINT RB TO INDEXING ROUTINE
+RESET:      PTR R4, SCALL;  INIT SCRT REGISTERS
+            PTR R5, SRETN
 ;
             LDI #00
             PLO RA;         ASSUME RESET MESSAGE.
 ;
-            DB XLOAD
-            DB BRKA;        DETERMINE WHETHER ENTRY FROM A
+            ILOAD RE, BRKA; DETERMINE WHETHER ENTRY FROM A
             PHI R7;         BREAKPOINT OR MASTER RESET
             SEX RE
             OR
-            BZ NOBRK;       IF BRKA=0000, NOT A BP ENTRY
+            SEX R2;
+            LBZ NOBRK;      IF BRKA=0000, NOT A BP ENTRY
 ;
             LDN RE
             PLO R7;         BRKA NOT 0000 COPY TO R7
             INC R7;         INC FOR CHECK AGAINST PC
 ;
-            DB XLOAD
-            DB #66;         LOAD SAVED USER PC
+            LDI LOW SAVREG3;
+            PLO RE;
+            LDA RE;
             GHI R7
             XOR
-            BNZ NOBRK;      CHECK IF BRKA+1=SAVED PC
+            LBNZ NOBRK;     CHECK IF BRKA+1=SAVED PC
             INC RE
             GLO R7
             XOR
-            BNZ NOBRK;      IF NOT, NOT A BP ENTRY
+            LBNZ NOBRK;     IF NOT, THEN WAS NOT A BP ENTRY
 ;
             DEC R7;         IT WAS A BP ENTRY SO
             GLO R7
             STXD
             GHI R7
-            STR RE;         TAKE BRKA AS USER PC
+            STR RE;         TAKE BRKA AS USER PC ??
 ;
             INC RA
             CALL GNMSG;     DISPLAY BP MESSAGE
 ;
             GLO RA;         D = RA.0 = #01.
             CALL SCMPN;     DISPLAY BP ADDRESS
-            BR RES1
+            LBR RES1
 ;
 NOBRK:      CALL GNMSG;     ENTRY CAME FROM RESET, 
 ;                           DISPLAY RESET MESSAGE
@@ -257,7 +209,7 @@ RES1:       CALL RPLC;      RESTORE ANY LEFTOVER BREAKPOINTS
             CALL CLEAR;      AND CLEAR THEM AWAY
             CALL CMD;       PROCESS OPERATOR COMMANDS
 ;
-            SEP R0;    RETURN TO USER PROGRAM
+            SEP R0;         RETURN TO USER PROGRAM ??
 ;
 ;*-----------------------------------------------*
 ; SYSTEM MONITOR: REPLACE BREAKPOINT BYTE
@@ -270,24 +222,20 @@ RES1:       CALL RPLC;      RESTORE ANY LEFTOVER BREAKPOINTS
 ;
 ; EXIT:  BYTE AT BRKB IS RESTORED INTO USER PROGRAM IF
 ;        WAS A VALID BREAKPOINT.
-;
-; EQUATES:
-;
-BRKA:       EQU #9881
+;       D, R9, RE and (R2) destroyed
 ;
 RPLC:  ;    ENTRY
 ;
-            DB XLOAD
-            DB BRKA;  INDEX LOAD BREAK ADDR
-            PHI R9
+            ILOAD RE, BRKA; INDEX LOAD BREAK ADDR
+            PHI R9;     high byte
             STR R2
             LDA RE
-            PLO R9;   COPY IT TO R9
+            PLO R9;     COPY IT TO R9
             OR
-            LSZ;      RETURN NOW IF ADDR=0000
-            LDN RE
-            STR R9;   ELSE REPLACE BREAKPOINT BYTE
-            RETN;      BEFORE RETURNING.
+            LSZ;        RETURN NOW IF ADDR=0000
+            LDN RE;       
+            STR R9;     ELSE REPLACE BREAKPOINT BYTE
+            RETN;       BEFORE RETURNING.
 ;
 ;*-----------------------------------------------*
 ; SYSTEM MONITOR: CLEAR PROGRAM BREAKPOINTS
@@ -295,48 +243,21 @@ RPLC:  ;    ENTRY
 ; ENTRY: NO SIGNIFICANT CONDITIONS
 ;
 ; EXIT:  BREAKPOINT ADDR AND SAVED BYTE ARE CLEARED TO ZERO'S
-;
-; EQUATES:
-;
-BRKB-1:     EQU #9882
+;         RE, D are destroyed
 ;
 CLEAR: ;    ENTRY
 ;
-            DB XLOAD
-            DB BRKB-1
-            SEX RE;   POINT X REG TO SAVE AREA
+            LDI HIGH BRKB
+            PHI RE;
+            LDI LOW BRKB;
+            GLO RE;
+            SEX RE;         POINT X REG TO SAVE AREA
             LDI #00
             STXD
             STXD
-            STR RE;   CLEAR FIELDS TO ZERO
-            RETN;      AND RETURN
-;
-;*---------------------------------------------------*
-; SYSTEM MONITOR: INDEX LOAD D.
-;
-; SYSTEM MONITOR ROUTINES REFERENCE A 256 BYTE WORK AREA
-; LOCATED AT ADDRESSES 9800-98FF.  THIS ROUTINE IS PROVIDED
-; TO ALLOW EFFICIENT ACCESS TO THIS DATA AREA.
-;
-; ENTRY: THE BYTE ADDRESSED BY R3 DESIGNATES THE PAGE 98
-;        BYTE TO LOAD INTO D.
-;        R2 points into page 98.
-;
-; EXIT:  D CONTAINS THE PAGE 98 BYTE DEFINED BY THE INPUT
-;        PARAMETER.  RE POINTS ONE LOCATION BEYOND THE
-;        SPECIFIED BYTE IN PAGE 98.
-;
-XEXIT:      SEP R3;  RETURN TO CALLER.
-;
-XLD:;       ENTRY.
-;
-            GHI R2
-            PHI RE
-            LDA R3
-            PLO RE;     POINT RE TO DESIRED BYTE.
-;
-            LDA RE;     LOAD IT TO D ADVANCING RE
-            BR XEXIT;    AND RETURN.
+            STR RE;         CLEAR FIELDS TO ZERO
+            SEX R2;
+            RETN;           AND RETURN
 ;
 ;*----------------------------------------------------*
 ; SYSTEM MONITOR: CRLF, LF AND SPACE.
@@ -365,6 +286,19 @@ SPACE:;     ENTRY.
             PHI RF
             LBR SCMPC;  OUTPUT A SPACE.
 ;
+REXAM:      ;
+WRITE:      ;
+VERFY:      ;
+TRACE:      ;
+SUBM:       ;
+READ:       ;
+MOVE:       ;
+LOCAT:      ;
+GOTO:       ;
+FILL:       ;
+DUMP:       ;
+CALC:       ;
+DISAS:      ;
 ;
 NOTIMPL:    LDI 2;
             PLO R1
@@ -393,7 +327,7 @@ SKIP:       CALL SCMIC;     ACCEPT A CHARACTER
 ;
             GHI R4
             PHI RD
-            LDI CMDT-2
+            LDI LOW CMDT2
             PLO RD;         POINT RD TO COMMAND TABLE MINUS 2
             SEX RD;         AND RD=X
 ;
@@ -420,7 +354,7 @@ MATCH:      INC RD
 ;
             GHI RD
             STXD
-            LDI CMDR
+            LDI LOW CMDR
             STXD;           PLACE COMMAND RETURN ADDR TO STACK
 ;
             LDI #00;        SET D=00
@@ -432,7 +366,7 @@ CMDR:       BZ CMD;         NORMAL COMPLETION GET ANOTHER
 ;
 CMDE:       LDI #2A;        Asterisk
             CALL SCMPC;     FLAG A COMMAND INPUT ERROR
-CMDT-2:     BR CMD;         AND TRY FOR ANOTHER
+CMDT2:      BR CMD;         AND TRY FOR ANOTHER
 ;
 CMDT:  ;TABLE OF SYSTEM MONITOR COMMANDS
 ;

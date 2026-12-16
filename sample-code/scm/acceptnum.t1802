@@ -1,0 +1,110 @@
+; Unit tests for acceptnum.asm: SCMIN reads a number or a simple expression
+; (+ - * / left to right) from the operator, through the EXTRN routine SCMIC.
+; GNMULT and GNDIV are the real routines from multdiv.asm, linked in.
+;
+; SCMIC is mocked: each call returns the next byte of the input buffer at
+; #8000, which each case fills with "given mem[#8000]=...".
+; XLOAD (SEP RB) needs RB at an indexed-load routine: xld-test.asm's XLD,
+; which reads page 98. NMODE (#9884) is 0 for decimal, 1 for hex.
+;
+; Run from sample-code/scm:  nmake   (or: test1802 acceptnum.t1802)
+asm   acceptnum.asm
+asm   multdiv.asm
+asm   scmwork.asm
+
+; SCMIN saves and restores R8 and R9. It returns the number in R7 and the
+; status in D and RA.0; XLD leaves RE pointing into page 98.
+keeps R0 R1 R8 R9 RC RD RE
+mock SCMIC
+    feed D <- bytes(#8000, 32)
+
+; --- decimal: delimiters and status codes
+
+test number then return
+    call   SCMIN
+    given  mem[NMODE]=0, mem[#8000]="123\r"
+    expect D=1, R7=123, RA.0=1, calls.SCMIC == 4
+
+test number then comma
+    call   SCMIN
+    given  mem[NMODE]=0, mem[#8000]="45,"
+    expect D=0, R7=45
+
+test number then space
+    call   SCMIN
+    given  mem[NMODE]=0, mem[#8000]="7 "
+    expect D=0, R7=7
+
+test just a return
+    call   SCMIN
+    given  mem[NMODE]=0, mem[#8000]="\r"
+    expect D=3, R7=0
+
+test just a space
+    call   SCMIN
+    given  mem[NMODE]=0, mem[#8000]=" "
+    expect D=2, R7=0
+
+test invalid delimiter
+    call   SCMIN
+    given  mem[NMODE]=0, mem[#8000]="12X"
+    expect D=4, R7=12
+
+test largest 16-bit number
+    call   SCMIN
+    given  mem[NMODE]=0, mem[#8000]="65535\r"
+    expect D=1, R7=#FFFF
+
+; --- expressions, evaluated left to right
+
+test add
+    call   SCMIN
+    given  mem[NMODE]=0, mem[#8000]="40+2\r"
+    expect D=1, R7=42
+
+test subtract
+    call   SCMIN
+    given  mem[NMODE]=0, mem[#8000]="50-8\r"
+    expect D=1, R7=42
+
+test multiply uses the real GNMULT
+    call   SCMIN
+    given  mem[NMODE]=0, mem[#8000]="6*7\r"
+    expect D=1, R7=42
+
+test divide uses the real GNDIV
+    call   SCMIN
+    given  mem[NMODE]=0, mem[#8000]="100/7\r"
+    expect D=1, R7=14
+
+test left to right, no precedence
+    call   SCMIN
+    given  mem[NMODE]=0, mem[#8000]="2+3*4\r"
+    expect D=1, R7=20
+
+test chain of all four
+    call   SCMIN
+    given  mem[NMODE]=0, mem[#8000]="100/3*3+1-2\r"
+    expect D=1, R7=98
+
+; --- hex
+
+test hex digits
+    call   SCMIN
+    given  mem[NMODE]=1, mem[#8000]="1F\r"
+    expect D=1, R7=#1F
+
+test hex largest
+    call   SCMIN
+    given  mem[NMODE]=1, mem[#8000]="FFFF\r"
+    expect D=1, R7=#FFFF
+
+test hex multiply
+    call   SCMIN
+    given  mem[NMODE]=1, mem[#8000]="10*A\r"
+    expect D=1, R7=#A0
+
+test hex G is a bad delimiter
+    call   SCMIN
+    given  mem[NMODE]=1, mem[#8000]="1G"
+    expect D=4, R7=1

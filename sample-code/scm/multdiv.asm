@@ -67,7 +67,7 @@ MLP1:       LDX
 ;                        TO COMMON RETURN WHEN DONE.
 ;
             DEC R2;      IF BIT SHIFTED OUT WAS ZER0
-            BNF MLP;      DON'T ADD THE MULTIPLICAND
+            LBNF MLP;      DON'T ADD THE MULTIPLICAND
 ;                         TO THE PARTIAL PRODUCT.
 ;
             INC R2
@@ -77,7 +77,7 @@ MLP1:       LDX
             GHI R9
             ADC
             STR R2;      ADD MULTIPLICAND TO PARTIAL
-            BR MLP;       PRODUCT AND CONTINUE.
+            LBR MLP;       PRODUCT AND CONTINUE.
 ;
 ;*----------------------------------------------------*
 ;
@@ -125,13 +125,13 @@ DLP1:       LDX
 ;
             DEC R7
             GLO R7
-            BNZ DLP1;  REPEAT FOR ALL BYTES.
+            LBNZ DLP1;  REPEAT FOR ALL BYTES.
 ;
             IRX
             IRX
             DEC RA
             GLO RA
-            BZ DRTN;   REPEAT FOR ALL BITS.
+            LBZ DRTN;   REPEAT FOR ALL BITS.
 ;
             GLO R9
             SD
@@ -140,7 +140,7 @@ DLP1:       LDX
             SDB
             STR R2;    SUBTRACT DIVISOR FROM ADJUSTED DIVIDEND.
 ;
-            BDF DLP;   IF LAST BIT SHIFTED OUT WAS A ONE
+            LBDF DLP;   IF LAST BIT SHIFTED OUT WAS A ONE
 ;                      DON'T ADD DIVISOR TO PARTIAL REMAINDER.
 ;
             IRX
@@ -152,7 +152,7 @@ DLP1:       LDX
             STR R2;    ADD DIVISOR TO PARTIAL REMAINDER.
 ;
             ADI #00;   CLEAR DF
-            BR DLP;     AND CONTINUE.
+            LBR DLP;     AND CONTINUE.
 ;
 DRTN:       DEC R2
             LDXA

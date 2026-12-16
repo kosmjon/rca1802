@@ -65,11 +65,14 @@ $(OUT_DIR)\checkers-ai.obj: checkers-ai.asm checkers.inc $(BLINC)
 $(OUT_DIR)\checkers-tables.obj: checkers-tables.asm
 	@if not exist "$(OUT_DIR)" mkdir "$(OUT_DIR)"
 	$(AS) --obj --listing=$(@R).lst -o $@ checkers-tables.asm
+
 # The tables are generated: edit mktables.py, not checkers-tables.asm.
 checkers-tables.asm: mktables.py
 	python mktables.py
+
 # Included files.
 $(OUT_DIR)\checkers-main.obj: checkers-msgs.asm scrt.asm $(PIXDIR)\pixie.inc $(BLINC)
+
 # Link all objects into the final image; the main module first (it is ORG'd
 # at 0000). $** is every dependent. Then check that no short branch crosses
 # a page in the page-aligned modules (tools/pagecheck.py; the build fails if
@@ -77,5 +80,6 @@ $(OUT_DIR)\checkers-main.obj: checkers-msgs.asm scrt.asm $(PIXDIR)\pixie.inc $(B
 $(OUT_DIR)\$(HEX_OUT): $(OBJS) $(BLLIB) $(PIXLIB)
 	$(LNK) $(LDFLAGS) -o $@ $**
 	python ..\..\tools\pagecheck.py $(OUT_DIR)\checkers-play.lst $(OUT_DIR)\checkers-ai.lst $(OUT_DIR)\checkers-tables.lst
+
 clean:
 	@if exist "$(OUT_DIR)" rmdir /s /q "$(OUT_DIR)"

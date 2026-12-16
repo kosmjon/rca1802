@@ -31,6 +31,7 @@ XLOAD:      EQU #00DB
 NMODE:      EQU #9884
 ;
             EXTRN SCMPC;        Print character
+            PROCALIGN PAGE; ITS SHORT BRANCHES ASSUME ONE PAGE.
             PROC PRINTNUM;
             PUBLIC SCMPN
 ;

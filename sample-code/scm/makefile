@@ -1,11 +1,4 @@
-# NMAKE makefile: chess. Builds
-#   build\chess.hex        the game (chess-main and the modules, the
-#                          board-game library and the Pixie library)
-#   build\chess-test.hex   the rules' test program, run by the board-game
-#                          harness:
-#     cargo run --release -p elf2 --example boardgame -- chess-perft
-#     cargo run --release -p elf2 --example boardgame -- chess-rules
-#     cargo run --release -p elf2 --example boardgame -- chess
+# NMAKE makefile: scm
 # Build with:  nmake   (or: nmake clean)
 #
 # Modules are assembled without -r (no link-time relaxation), each starting
@@ -14,29 +7,56 @@
 TLDIR1  	= $(USERPROFILE)\git\rca1802\emulator\target\debug
 AS     	 	= $(TLDIR1)\asm1802.exe
 ASFLAGS 	= --obj
+M18     	= $(TLDIR1)\mol1802.exe
+M18FLAGS	= --obj -r -l
 LNK     	= c:\tools\link02.exe
-LDFLAGS 	= -i -be -S
+LDFLAGS 	= -i -be -S -r
 OUT_DIR 	= build
 
-INC		= ..\include\macros.inc
+INC		= ..\include\macros.inc scmwork.inc
 
 # The game's modules, the main one first (it is ORG'd at 0000).
-APP		= $(OUT_DIR)\acceptnum.obj $(OUT_DIR)\message.obj $(OUT_DIR)\substitute.obj \
-		$(OUT_DIR)\multdiv.obj $(OUT_DIR)\printnum.obj
+APP		= $(OUT_DIR)\maincontrol.obj $(OUT_DIR)\acceptnum.obj $(OUT_DIR)\message.obj \
+		$(OUT_DIR)\multdiv.obj $(OUT_DIR)\printnum.obj $(OUT_DIR)\scminout.obj \
+		$(OUT_DIR)\substitute.obj $(OUT_DIR)\serialio.obj $(OUT_DIR)\scmwork.obj 
 
 .SUFFIXES:
-.SUFFIXES: .asm .obj
-
-all: $(OUT_DIR)\scm.hex
+.SUFFIXES: .asm .m18 .obj .t1802 .ok
 
 # Unit tests (emulator\crates\test1802). Build the tools first:
 #   cargo build -p asm1802 -p test1802      (in the emulator folder)
+# Each test file has a stamp, build\<test>.ok, written only when the test
+# passes. "nmake" reruns a test when its .t1802, the source it tests, or the
+# tools are newer than the stamp; "nmake test" reruns them all.
+TEST1802	= $(TLDIR1)\test1802.exe
+TESTS		= $(OUT_DIR)\multdiv.ok $(OUT_DIR)\message.ok $(OUT_DIR)\acceptnum.ok
+
+all: $(TESTS) $(OUT_DIR)\scm.hex
+
 test:
-	$(TLDIR1)\test1802.exe multdiv.t1802 message.t1802
+	$(TEST1802) multdiv.t1802 message.t1802 acceptnum.t1802
+
+{.\}.t1802{$(OUT_DIR)\}.ok:
+	@if not exist "$(OUT_DIR)" mkdir "$(OUT_DIR)"
+	$(TEST1802) $<
+	@echo passed > $@
+
+# What each test assembles (its "asm" lines), plus the tools.
+$(OUT_DIR)\multdiv.ok: multdiv.t1802 multdiv.asm $(TEST1802) $(AS)
+$(OUT_DIR)\message.ok: message.t1802 message.asm $(TEST1802) $(AS)
+$(OUT_DIR)\acceptnum.ok: acceptnum.t1802 acceptnum.asm scmwork.inc multdiv.asm \
+		$(TEST1802) $(AS)
+
+# Includes, so a change to one reassembles the modules that use it.
+$(OUT_DIR)\acceptnum.obj: scmwork.inc
 
 {.\}.asm{$(OUT_DIR)\}.obj:
 	@if not exist "$(OUT_DIR)" mkdir "$(OUT_DIR)"
 	$(AS) $(ASFLAGS) --listing=$(@R).lst -o $@ $<
+
+{.\}.m18{$(OUT_DIR)\}.obj:
+	@if not exist "$(OUT_DIR)" mkdir "$(OUT_DIR)"
+	$(M18) $(M18FLAGS) -o $(@R).asm --assemble-out $@ $<
 
 # The game. The program must end by 4FFF (chess-main.asm's map).
 $(OUT_DIR)\scm.hex: $(APP)

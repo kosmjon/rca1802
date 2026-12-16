@@ -41,7 +41,7 @@ GNMSG:;     ENTRY.
 ;
             SHR
             SMI MSGS
-            BPZ MRTN;   IGNORE INVALID REQUESTS.
+            LBDF MRTN;   IGNORE INVALID REQUESTS.
 ;
             GHI R3;     Same page as the code
             PHI R9

@@ -1,0 +1,43 @@
+; ----------------------------------------------------------------------
+; SCM INPUT AND OUTPUT
+;
+KBD     == PORT(5)
+PRT     == PORT(3)
+KEYRDY  == EF2
+PRTRDY  == EF1
+;       
+        EXTRN SEROUT;
+        PROC SCMINOUT
+        PUBLIC SCMIC, SCMPC
+;
+; ---- Input Character from the Keyboard
+;       ENTRY: P=R3=PC, X=R2=Stack R4-R6 used for SCRT which preserves RF.1
+;       EXIT: Key from KB echoed to screen and printer.
+;
+;       BUGS: should just return char without echoing to screen or printer
+;
+SCMIC:  KEYRDY=0? /.;                   Wait for a keypress
+        RF.0:STK;
+        KBD:(R2);                       INP 5 -> (R2) and D
+        D:STK;
+        D^'\r':D;
+        D=0? {'\n':D, @SEROUT};         If CR also LF to screen
+        STK:D;
+        D:STK;
+        @SEROUT;
+        STK:RF.1;
+        STK:RF.0;
+;;        /SCMPC;                       Fall thru echo to printer and return
+;
+; ---- Output character to the printer
+;
+SCMPC:  RF.1:(R2);                      Char staged for OUT
+        '\n'^(X):D;                      LF?
+        D=0? /.done;                     skip LF
+        PRTRDY=0? /.                    wait for the printer
+        (R2):PRT;                        OUT 3, then put R2 back
+.done:  RF.1:D;                         return the char in D
+        RETN
+;
+        ENDP
+        END

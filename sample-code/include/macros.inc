@@ -58,6 +58,14 @@ IDXPTR  MACRO   REG, TABLE
         PHI     REG
         ENDM
 ;
+ILOAD:  MACRO   REG, TABLE
+        LDI HIGH TABLE
+        PHI REG
+        LDI LOW TABLE
+        PLO REG
+        LDA REG
+        ENDM
+;
 ; MOV16 dst, src      dst = src (16 bits)
 ;                       GHI src / PHI dst / GLO src / PLO dst
 MOV16   MACRO   DST, SRC

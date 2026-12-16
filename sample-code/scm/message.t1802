@@ -17,9 +17,14 @@ test message 1 is the breakpoint text
     given  RA=1
     expect out == "\r\nBREAKPOINT", calls.SCMPC == 12
 
-test an invalid message number prints nothing
+test message 2 is the not implemented  text
     call   GNMSG
     given  RA=2
+    expect out == "\r\nNOT IMPLEMENTED YET"
+
+test an invalid message number prints nothing
+    call   GNMSG
+    given  RA=3
     expect out == "", calls.SCMPC == 0
 
 ; DISPM prints the zero-terminated string R9 points to; here, one set up by the test.

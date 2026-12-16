@@ -13,7 +13,7 @@
 ;
 SCALLE: SEP R3;                 R3 POINTS TO SUBROUTINE
 SCALL:  SEX R2;                 X = STACK
-        PHI RF ; Preserve D
+        PHI RF ; Preserve D in RF.1
         GHI R6 ; R6:STK
         STXD
         GLO R6
@@ -27,12 +27,12 @@ SCALL:  SEX R2;                 X = STACK
         LDA R6 ; (R6++):R3.0
         PLO R3
         GHI RF
-        BR SCALLE ; BRANCH TO EXITA
+        LBR SCALLE ; BRANCH TO EXITA
 ;
 ; Standard Call and Return Technique (SCRT) RETURN
 ;
 SRETNE: SEP R3
-SRETN:  SEX R2;                X = STACK
+SRETN:  SEX R2;                 X = STACK
         PHI RF ; SAVE D
         GHI R6 ; R6:R3
         PHI R3
@@ -43,6 +43,6 @@ SRETN:  SEX R2;                X = STACK
         PLO R6
         LDX
         PHI R6
-        GHI RF
-        BR SRETNE ; BRANCH TO EXITR. THIS WILL CAUSE
+        GHI RF;                 Restore D from RF.1
+        LBR SRETNE ; BRANCH TO EXITR. THIS WILL CAUSE
 ;                                execution to resume after call.

@@ -12,7 +12,7 @@
 ;          1 - HEXADECIMAL
 ;        R2 pointing to free slot of stack
 ;        R3 is PC
-;        R4,R5,R6 used for SCRT
+;        R4,R5,R6,RF.1 used for SCRT
 ;
 ; EXIT:  D DEFINES THE INPUT STATUS
 ;          0 - VALID NUMBER FOLLOWED BY A COMMA OR SPACE
@@ -22,8 +22,8 @@
 ;          4 - INVALID DELIMITER ERROR
 ;        R7 CONTAINS THE NUMBER.
 ;
-; EXTERNAL ADDRESSES:
-;
+            INCLUDE "scmwork.inc";
+;            
             EXTRN GNMULT, GNDIV, SCMIC;
             PROC ACCEPTNUM
             PUBLIC SCMIN;
@@ -39,30 +39,30 @@ SCMIN:;     ENTRY.
             GHI R8
             STXD
             GLO R8
-            STXD;       SAVE WORK REGISTERS
+            STXD;           SAVE WORK REGISTERS
 ;
             LDI #02
-            PLO R7;     SET INITIAL STATUS
-            CALL INUM1;  AND GET A NUMBER.
+            PLO R7;         SET INITIAL STATUS
+            CALL INUM1;     AND GET A NUMBER.
 ;
-INUM0:      GLO RA;     GET DELIMITER TO D
+INUM0:      GLO RA;         GET DELIMITER TO D
             XRI #0D
-            BNZ INUMC;  IF NOT A RETURN, TRY FOR SPACE, COMMA
-            INC R7;     IS A RETURN, SET CODE
-            BR INUMR;    AND EXIT
+            BNZ INUMC;      IF NOT A RETURN, TRY FOR SPACE, COMMA
+            INC R7;         IS A RETURN, SET CODE
+            LBR INUMR;       AND EXIT
 ;
 INUMC:      XRI #2D
-            BZ INUMR;   IF SPACE EXIT
+            LBZ INUMR;       IF SPACE EXIT
             XRI #0C
-            BZ INUMR;   SAME IF COMMA
+            LBZ INUMR;       SAME IF COMMA
             XRI #07
-            BNZ INUMS;  IF NOT "+", TRY FOR "-"
+            LBNZ INUMS;      IF NOT "+", TRY FOR "-"
 ;
-            GHI R9;     PROCESS ADDITION COMMANDS.
+            GHI R9;         PROCESS ADDITION COMMANDS.
             STXD
             GLO R9
-            STXD;       PUSH FIRST NUMBER TO STACK
-            CALL INUM1;  THEN GET ANOTHER NUMBER TO R9
+            STXD;           PUSH FIRST NUMBER TO STACK
+            CALL INUM1;     THEN GET ANOTHER NUMBER TO R9
 ;
             IRX
             GLO R9
@@ -71,18 +71,18 @@ INUMC:      XRI #2D
             IRX
             GHI R9
             ADC
-            PHI R9;     ADD STACK TOP AND R9 INTO R9
-            BR INUM0;    AND TRY FOR MORE
+            PHI R9;         ADD STACK TOP AND R9 INTO R9
+            LBR INUM0;       AND TRY FOR MORE
 ;
 INUMS:      XRI #06
-            BNZ INUMM;  IF NOT "-", TRY FOR "*"
+            LBNZ INUMM;      IF NOT "-", TRY FOR "*"
 ;
-            GHI R9;    PROCESS SUBTRACTION COMMANDS.
+            GHI R9;         PROCESS SUBTRACTION COMMANDS.
             STXD
             GLO R9
-            STXD;      PUSH FIRST NUMBER TO STACK.
+            STXD;           PUSH FIRST NUMBER TO STACK.
 ;
-            CALL INUM1
+            CALL INUM1;
 ;
             IRX
             GLO R9
@@ -91,42 +91,42 @@ INUMS:      XRI #06
             IRX
             GHI R9
             SDB
-            PHI R9;    SUBTRACT SECOND NUMBER FROM FIRST
-            BR INUM0;   AND GO TRY FOR MORE.
+            PHI R9;         SUBTRACT SECOND NUMBER FROM FIRST
+            LBR INUM0;       AND GO TRY FOR MORE.
 ;
 INUMM:      XRI #07
-            BNZ INUMD;  IF NOT "*", TRY FOR "/"
+            LBNZ INUMD;      IF NOT "*", TRY FOR "/"
 ;
-            GHI R9;     PROCESS MULTIPLY COMMANDS.
+            GHI R9;         PROCESS MULTIPLY COMMANDS.
             PHI R8
             GLO R9
-            PLO R8;      COPY FIRST NUMBER TO R8
-            CALL INUM1;   AND GET SECOND NUMBER.
+            PLO R8;         COPY FIRST NUMBER TO R8
+            CALL INUM1;     AND GET SECOND NUMBER.
 ;
-            CALL GNMULT; MULTIPLY FIRST AND SECOND NUMBERS
-            BR INUM0;     AND TRY FOR MORE
+            CALL GNMULT;    MULTIPLY FIRST AND SECOND NUMBERS
+            LBR INUM0;       AND TRY FOR MORE
 ;
 INUMD:      XRI #05
-            BNZ INUME;  IF NOT "/" THEN SET ERROR CODE
+            LBNZ INUME;      IF NOT "/" THEN SET ERROR CODE
 ;
-            GHI R9;     PROCESS DIVISION COMMANDS
+            GHI R9;         PROCESS DIVISION COMMANDS
             PHI R8
             GLO R9
-            PLO R8;     COPY FIRST NUMBER TO R8
-            CALL INUM1;  AND GET A SECOND.
+            PLO R8;         COPY FIRST NUMBER TO R8
+            CALL INUM1;     AND GET A SECOND.
 ;
-            CALL GNDIV; DIVIDE FIRST NUMBER BY SECOND
-            BR INUM0;    AND TRY FOR MORE
+            CALL GNDIV;     DIVIDE FIRST NUMBER BY SECOND
+            LBR INUM0;       AND TRY FOR MORE
 ;
 INUME:      LDI #04
-            SKP;      SET ERROR STATUS
+            SKP;            SET ERROR STATUS
 ;
 INUMR:      GLO R7
-            PLO RA;   SAVE STATUS CODE
+            PLO RA;         SAVE STATUS CODE
             GHI R9
             PHI R7
             GLO R9
-            PLO R7;   COPY NUMBER TO R7
+            PLO R7;         COPY NUMBER TO R7
 ;
             INC R2
             LDXA
@@ -136,9 +136,9 @@ INUMR:      GLO R7
             LDXA
             PLO R9
             LDX
-            PHI R9;  RESTORE WORK REGISTERS,
-            GLO RA;   LEAVE STATUS CODE IN D
-OUT1:       RETN;     AND RETURN
+            PHI R9;         RESTORE WORK REGISTERS,
+            GLO RA;         LEAVE STATUS CODE IN D
+OUT1:       RETN;           AND RETURN
 ;
 ;*---------------------------------------------------*
 ; NUMERIC INPUT: SHIFT R9 LEFT.
@@ -152,13 +152,13 @@ OUT1:       RETN;     AND RETURN
 ; EXIT:  R9 HAS BEEN SHIFTED LEFT THE SPECIFIED
 ;        NUMBER OF BITS.
 ;
-SHLR9:; ENTRY.
+SHLR9:;     ENTRY.
 ;
             LDA R6
 ;
-SHLP:       STR R2;    STORE AMOUNT TO STACK.
+SHLP:       STR R2;         STORE AMOUNT TO STACK.
             LSNZ
-            RETN;      RETURN WHEN ALL BITS SHIFTED.
+            RETN;           RETURN WHEN ALL BITS SHIFTED.
             NOP
 ;
             GLO R9
@@ -166,11 +166,11 @@ SHLP:       STR R2;    STORE AMOUNT TO STACK.
             PLO R9
             GHI R9
             SHLC
-            PHI R9;    SHIFT R9 LEFT ONE BIT.
+            PHI R9;         SHIFT R9 LEFT ONE BIT.
 ;
             LDN R2
-            SMI #01;   DEC COUNT AND
-            BR SHLP;    LOOP TO TEST FOR DONE.
+            SMI #01;        DEC COUNT AND
+            LBR SHLP;        LOOP TO TEST FOR DONE.
 ;
 ;*-------------------------------------------------*
 ; ACCEPT A SINGLE NUMBER
@@ -180,12 +180,6 @@ SHLP:       STR R2;    STORE AMOUNT TO STACK.
 ; EXIT:  RA CONTAINS THE DELIMITER
 ;        R7.0 IS CLEARED IF ANY DIGITS ENTERED
 ;        R9 CONTAINS THE NUMBER
-;
-; EQUATES:
-;
-ZERO:       EQU #0030; ASCII CODE FOR ZER0.
-XLOAD:      EQU #00DB; INDEXED LOAD PSUEDO-INSTRUCTION
-NMODE:      EQU #9884; NUMERIC FORMAT FLAG
 ;
 INUM1:;     ENTRY.
 ;
@@ -199,60 +193,63 @@ INUM2:      CALL SCMIC;     GET A CHARACTER
 ;
             LDI '0'
             SD
-            BL OUT1;    IF LT '0' THEN EXIT,
-            STR R2;      ELSE STORE CHAR -'0'
+            LBNF OUT1;      IF LT '0' THEN EXIT,
+            STR R2;         ELSE STORE CHAR -'0'
 ;
-            DB XLOAD
-            DB NMODE
-            LBZ DECI;   SELECT DECIMAL/HEX ROUTINE
+            LDI LOW NMODE;
+            PLO RB;
+            LDI HIGH SCMWORK;
+            PHI RB;
+            LDA RB;
+            LBZ DECI;       SELECT DECIMAL/HEX ROUTINE
 ;
 ;* --- CHECK FOR INVALID HEX
 ;
             LDI #0A
             SD
-            LBNF OKAY; IF <= '9' WERE OKAY
+            LBNF OKAY;      IF <= '9' WERE OKAY
             LDI #11
             SD
-            BL OUT1;   IF < 'A' THEN OUT
+            LBNF OUT1;      IF < 'A' THEN OUT
             LDI #17
             SD
-            BGE OUT1;  IF > 'F' THEN OUT
+            LBDF OUT1;      IF > 'F' THEN OUT
 ;
             LDI #07
             SD
-            STR R2;    IT'S A-F, SUB 7 AND STORE.
+            STR R2;         IT'S A-F, SUB 7 AND STORE.
 ;
 OKAY:       DEC R2
             CALL SHLR9
-            DB #04;    R9 TIMES 16
+            DB #04;         R9 TIMES 16
 ;
 ADD:        INC R2
             GLO R9
             ADD
-            PLO R9;    ADD IN CURRENT DIGIT
+            PLO R9;         ADD IN CURRENT DIGIT
 ;
             LDI #00
-            PLO R7;   CLEAR STATUS
-            STR R2;   PLACE ZERO ON STACK
+            PLO R7;         CLEAR STATUS
+            STR R2;         PLACE ZERO ON STACK
             GHI R9
             ADC
-            PHI R9;   ADD ZERO WITH CARRY TO HIGH R9
-            LBR INUM2; AND CONTINUE TO ACCEPT CHARS
+            PHI R9;         ADD ZERO WITH CARRY TO HIGH R9
+            LBR INUM2;      AND CONTINUE TO ACCEPT CHARS
 ;
 ;*--- CHECK FOR INVALID DECIMAL
 ;
 DECI:       LDI #0A
             SD
-            BGE OUT2
+            LBDF OUT2
 ;
-            DEC R2;    PRESERVE CURRENT DIGIT ON STACK.
+            DEC R2;         PRESERVE CURRENT DIGIT ON STACK.
             GHI R9
             STXD
             GLO R9
-            STXD;      PUSH R9 TO STACK.
+            STXD;           PUSH R9 TO STACK.
 ;
             CALL SHLR9
-            DB #02;    R9 TIMES 4
+            DB #02;         R9 TIMES 4
 ;
             IRX
             GLO R9
@@ -261,15 +258,15 @@ DECI:       LDI #0A
             IRX
             GHI R9
             ADC
-            PHI R9;    (R9*4)+R9 = R9*5
+            PHI R9;         (R9*4)+R9 = R9*5
 ;
             CALL SHLR9
-            DB #01;    (RA*5)*2 = R9*10
+            DB #01;         (RA*5)*2 = R9*10
 ;
-            BR ADD;    GO ADD CURRENT DIGIT TO PARTIAL RESULT
-;                       AND CONTINUE TO ACCEPT CHARS
+            LBR ADD;        GO ADD CURRENT DIGIT TO PARTIAL RESULT
+;                           AND CONTINUE TO ACCEPT CHARS
 ;
-OUT2:       RETN;      RETURN TO CALLER.
+OUT2:       RETN;           RETURN TO CALLER.
 ;
 ;* --- MODULE REVISION HISTORY ---------------------*
 ;
