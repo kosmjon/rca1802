@@ -58,8 +58,12 @@ pub(crate) fn resolve(lines: &[&str]) -> Result<Vec<String>, (usize, String)> {
 
         // Update the "most recent global label" before rewriting this line's
         // target (a `/.name` refers to the global in effect at its own line).
+        // The `MOL_` labels that block expansion generates (`MOL_BK1_end:` after
+        // a `{ ... }` block) are not the developer's labels, so they do not
+        // start a new local-label scope: a `.done:` after a block still belongs
+        // to the routine the developer wrote it under.
         if let Some(l) = label {
-            if !is_special_label(l) {
+            if !is_special_label(l) && !l.starts_with("MOL_") {
                 current_global = Some(l.trim_end_matches(':').to_string());
             }
         }
@@ -297,6 +301,15 @@ mod tests {
         let out = r("A: NOP\n.x: NOP\nB: NOP\n.x: NOP\n");
         assert_eq!(out[1], "A__x: NOP");
         assert_eq!(out[3], "B__x: NOP");
+    }
+
+    #[test]
+    fn generated_block_label_does_not_start_a_local_scope() {
+        // Block expansion leaves `MOL_BK1_end:` between `A:` and `.done:`;
+        // `//.done` before it and the `.done:` after it must still agree.
+        let out = r("A: NOP\n    //.done\nMOL_BK1_end:\n.done: RETN\n");
+        assert_eq!(out[1], "    //A__done");
+        assert_eq!(out[3], "A__done: RETN");
     }
 
     #[test]

@@ -1,0 +1,121 @@
+const vscode = require('vscode');
+
+const FILE_SELECTOR = [{ pattern: '**/*.{asm,m18}' }];
+const LABEL_DEF_REGEX = /^(\.?[A-Za-z_$][A-Za-z0-9_.$]*):/;
+
+function parseSymbols(document) {
+  const topLevelSymbols = [];
+  let currentParent = null;
+
+  for (let i = 0; i < document.lineCount; i++) {
+    const line = document.lineAt(i);
+    const match = LABEL_DEF_REGEX.exec(line.text);
+
+    if (match) {
+      const name = match[1];
+      const isLocal = name.startsWith('.');
+      const nameRange = new vscode.Range(i, 0, i, name.length);
+
+      const symbol = new vscode.DocumentSymbol(
+        name,
+        '',
+        isLocal ? vscode.SymbolKind.Field : vscode.SymbolKind.Function,
+        line.range,
+        nameRange
+      );
+
+      if (isLocal && currentParent) {
+        currentParent.children.push(symbol);
+      } else {
+        topLevelSymbols.push(symbol);
+        if (!isLocal) {
+          currentParent = symbol;
+        }
+      }
+    }
+  }
+
+  return topLevelSymbols;
+}
+
+function activate(context) {
+  const symbolProvider = {
+    provideDocumentSymbols(document) {
+      return parseSymbols(document);
+    }
+  };
+
+  const definitionProvider = {
+    async provideDefinition(document, position) {
+      const wordRange = document.getWordRangeAtPosition(
+        position,
+        /\.?[A-Za-z_$][A-Za-z0-9_.$]*/
+      );
+      if (!wordRange) return null;
+
+      const targetName = document.getText(wordRange);
+      const isLocal = targetName.startsWith('.');
+
+      // For local labels (.loop), scope search to the enclosing global label block
+      if (isLocal) {
+        const symbols = parseSymbols(document);
+        for (const parent of symbols) {
+          const endLine =
+            parent.children.length > 0
+              ? parent.children[parent.children.length - 1].range.end.line
+              : document.lineCount - 1;
+
+          // Check if cursor is inside this parent's scope
+          const nextParentIndex = symbols.indexOf(parent) + 1;
+          const scopeEnd =
+            nextParentIndex < symbols.length
+              ? symbols[nextParentIndex].range.start.line - 1
+              : document.lineCount - 1;
+
+          if (position.line >= parent.range.start.line && position.line <= scopeEnd) {
+            const localMatch = parent.children.find((c) => c.name === targetName);
+            if (localMatch) {
+              return new vscode.Location(document.uri, localMatch.selectionRange);
+            }
+          }
+        }
+      }
+
+      // Search current document first, then all .asm/.m18 files in the workspace
+      const escaped = targetName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const exactRegex = new RegExp(`^${escaped}:`);
+
+      for (let i = 0; i < document.lineCount; i++) {
+        if (exactRegex.test(document.lineAt(i).text)) {
+          return new vscode.Location(
+            document.uri,
+            new vscode.Range(i, 0, i, targetName.length)
+          );
+        }
+      }
+
+      const files = await vscode.workspace.findFiles('**/*.{asm,m18}');
+      for (const uri of files) {
+        if (uri.toString() === document.uri.toString()) continue;
+        const doc = await vscode.workspace.openTextDocument(uri);
+        for (let i = 0; i < doc.lineCount; i++) {
+          if (exactRegex.test(doc.lineAt(i).text)) {
+            return new vscode.Location(
+              uri,
+              new vscode.Range(i, 0, i, targetName.length)
+            );
+          }
+        }
+      }
+
+      return null;
+    }
+  };
+
+  context.subscriptions.push(
+    vscode.languages.registerDocumentSymbolProvider(FILE_SELECTOR, symbolProvider),
+    vscode.languages.registerDefinitionProvider(FILE_SELECTOR, definitionProvider)
+  );
+}
+
+module.exports = { activate };

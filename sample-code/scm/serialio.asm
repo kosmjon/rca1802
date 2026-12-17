@@ -1,6 +1,6 @@
         PROCALIGN PAGE
         PROC SERIALIO
-        PUBLIC SEROUT, SERIN, SERBRK;
+        PUBLIC BSINIT, SEROUT, SERIN, SERBRK;
 
         INCLUDE "../include/baud_serial.asm"
 

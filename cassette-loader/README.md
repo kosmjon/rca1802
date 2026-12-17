@@ -87,6 +87,38 @@ parity is **odd** (the Questdata article says even).
   #1134, dated September 6, 1982. Header address 1200, count 0C9A (3,226
   bytes, ends in 00). Decoded with `agc win=0.02`; all frames pass parity, no
   hand fixes. Code is the same as printnum apart from comments and spacing.
+- `output/scm/nonbreak.asm` / `.bin`: `recordings/scm/nonbreak.wav`, an earlier
+  monitor, `TITLE('TERMINAL BASED SYSTEM MONITOR VER 1.0X1') 12/25/81`, ORG
+  #0E00. Header address 1200, count 219F (8,607 bytes, ends in 00). All
+  frames pass parity, no hand fixes. Three decodes (different AGC windows
+  and end times) agree character for character over the 8,435 bytes they
+  cover; the last 172 come from the first decode only. Every instruction
+  line has a valid mnemonic and every label used is defined. Decode takes
+  about 25 minutes (84 s of tape): `chan.py WAV 84.6 x nb`, then
+  `resync.py nb_bits2.npy nb_`.
+- `output/scm/questedasm.bin` / `_hex.txt`: `recordings/scm/questedasm.wav`, a
+  new, strong recording (peak 0.55, steady) of the Quest EDASM tape, two copies
+  (leader 6.7-13.5 s, data to ~35 s; leader 37-46.7 s, data to ~70 s). Quest
+  format, header address 0000, count 0948 (2,376 bytes), all 2,380 frames of
+  copy 1 pass parity (**even**, unlike the older `QuestEdasm.wav` note above).
+  First bytes `F8 0D C8 F8 00 A6 F8 0D A3 F8` match the known values. Copy 2
+  has 7 one-bit slips but agrees with copy 1 on the other 2,373 frames. Plain
+  cycle timing decode (threshold 780 us, cycles under 300 us merged into the
+  previous one); no channel model needed. Binary code, not text, so there is
+  no listing of text; `questedasm.asm` is a disassembly by `dis1802 --org 0`
+  (reassembles to the identical 2,376 bytes with `asm1802 --bin`). Beyond
+  parity and the two copies the bytes are unchecked. Findings from the
+  disassembly: the code contains no EF-line branches, no INP/OUT and no
+  SEQ/REQ. Character I/O goes through a monitor ROM: get char `LBR 8300` (at
+  026D), put char `LBR 8303` (via 026A/08AE), `CALL 83DF`, and a jump to the
+  monitor via `PC=R0=8054` (at 08A5). Lines 1207-1208 and 1233 in the
+  disassembly (`BQ`) and the `LDA`/`STR` runs around 08EB-0939 are the ASCII
+  text "OBJECT ENDS AT:" and "BY QUEST ..." decoded as code, not real
+  instructions.
+- Not a tape: `sample-code/quest/questmonrom.asm` / `.bin` come from the scanned
+  printout `questmonrom.pdf` (Quest monitor ROM, 8000-8303), transcribed by hand
+  from page images with checking scripts in `work/quest/` (`verify.py`,
+  `gen_asm.py`; `t01-t10.txt` are the transcribed pages).
 - `output/tinybasic/TinyBasic_partial.bin`: take 1 decode, 0000-0F77, first 14
   bytes patched from known values. Text and BASIC program read correctly; some
   1802 code regions still contain bit errors. Take 1 was clipped and cut off

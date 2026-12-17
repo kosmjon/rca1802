@@ -1,0 +1,16 @@
+{
+  "name": "asm-outline",
+  "displayName": "Assembly Outline, GoTo, References & Hover",
+  "description": "Outline, GoTo Definition, References, and Hover for generic assembly",
+  "publisher": "local",
+  "version": "0.0.3",
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Programming Languages"],
+  "activationEvents": [
+    "workspaceContains:**/*.asm",
+    "workspaceContains:**/*.m18",
+    "onLanguage:asm",
+    "onLanguage:plaintext"
+  ],
+  "main": "./extension.js"
+}

@@ -13,6 +13,7 @@ PRTRDY  == EF1
 ; ---- Input Character from the Keyboard
 ;       ENTRY: P=R3=PC, X=R2=Stack R4-R6 used for SCRT which preserves RF.1
 ;       EXIT: Key from KB echoed to screen and printer.
+;             D = Key code
 ;
 ;       BUGS: should just return char without echoing to screen or printer
 ;

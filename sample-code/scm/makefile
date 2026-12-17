@@ -19,7 +19,7 @@ INC		= ..\include\macros.inc scmwork.inc
 APP		= $(OUT_DIR)\maincontrol.obj $(OUT_DIR)\acceptnum.obj $(OUT_DIR)\message.obj \
 		  $(OUT_DIR)\multdiv.obj $(OUT_DIR)\printnum.obj $(OUT_DIR)\scminout.obj \
 		  $(OUT_DIR)\substitute.obj $(OUT_DIR)\serialio.obj $(OUT_DIR)\scmutil.obj \
-		  $(OUT_DIR)\scmmemory.obj $(OUT_DIR)\scmwork.obj 
+		  $(OUT_DIR)\scmmemory.obj $(OUT_DIR)\scmrexam.obj $(OUT_DIR)\scmwork.obj 
 
 .SUFFIXES:
 .SUFFIXES: .asm .m18 .obj .t1802 .ok

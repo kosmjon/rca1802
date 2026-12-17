@@ -1,9 +1,8 @@
 ;
             INCLUDE "SCMWORK.INC"
 ;
-            EXTRN SCMPC, SCMPN
+            EXTRN SCMIC, SCMPC, SCMPN
             PROC SCMUTIL
-            PUBLIC OMESS
 ;
 ; OMESS - SUB TO OUTPUT ASCIZ STRING 
 ;       ENTRY: Called via SCRT R6 points to the inline string to output, e.g.,
@@ -12,96 +11,142 @@
 ;           CALL OMESS
 ;           DB #OD,#0F,'Hello World',0
 ;
+            PUBLIC OMESS;
 OMESS:      (R6++):D;            GET CHAR
             D<>0? {@SCMPC, /OMESS}
             RETN
 ;
-; ---- Examine Registers
-;  
-; R0=xxxx R1=xxxx R2=xxxx R3=xxxx
-; R4=xxxx  ....
-; ...
-; D=xx DF=0|1 XP=xp Q=0|1
-;       ENTRY:
-;       EXIT: 
+; ---- Output CRLF and other chars
 ;
-R0OFST:     EQU ((15*2)-1);
-R2OFST:     EQU (R0OFST+5);
-R3OFST:     EQU (R0OFST-2);
+            PUBLIC CRLF, LFEED, LPAREN, RPAREN, COLON, SPACE
+CRLF:       '\r':D
+            @SCMPC
+LFEED:      '\n':D;                 Line feed
+            >>
+LPAREN:     '(':D;
+            >>
+RPAREN:     ')':D
+            >>
+COLON:      ':':D;
+            >>
+SPACE:      ' ':D
+            //SCMPC;                Hidden RETN 
 ;
-            PUBLIC REXAM
+; ---- toUpperCase
 ;
-REXAM:      R7,R8:STK;
-;
-            @OMESS
-            DB #0D,#0A,'R0=',0;    
-
-            HIGH SYSSTK:R8.1;
-            LOW SYSSTK:D;
-            D-R0OFST:D:R8.0;
-            (R8++):R7.0;
-            (R8++):R7.1;
-            3:D;
-            @SCMPN;
-;
-            @OMESS;
-            DB ' R1=',0;
-            (R8++):R7.0;
-            (R8):R7.1;
-            3:D;
-            @SCMPN;
-;
-            @OMESS;
-            DB ' R2=',0;
-            LOW SYSSTK:D;
-            D-R2OFST:D:R8.0;
-            (R8++):R7.0;
-            (R8):R7.1;
-            3:D;
-            @SCMPN;
-;
-            @OMESS;   
-            DB ' R3=',0;
-            LOW SYSSTK:D;
-            D-R3OFST:D:R8.0;
-            (R8++):R7.0;
-            (R8++):R7.1;
-            3:D;
-            @SCMPN;
-;
-;   Now can loop over R4-RF; R8 points to user's saved R4..RF
-;
-            4:R9.0;                 Start with register 4
-            while //{
-                R9.0&#03:D;
-                D<>0? //.nocr; 
-                @OMESS;
-                DB #0D,#0A,0;
-.nocr:         'R':D;
-                @SCMPC;
-                R9.0:D
-                D+#F6:D
-                DF=0? >>;           digits skip the +7 that makes A-F
-                D+#07:D
-                D-#C6:D
-                @SCMPC;
-                '=':D;
-                @SCMPC;
-                (R8++):R7.0;
-                (R8++):R7.1;
-                3:D;
-                @SCMPN;
-                ' ':D;
-                @SCMPC;
-                R9++;
-                R9.0:D;
-                D=#10? break;    
-            } 
-;
-;   Print D, DF, X,P, Q?
-;
-            STK:R8,R7;
+;       ENTRY: D is ascii char
+;       EXIT:  If D 'a'-'z' it is not 'A'-'Z'
+;       USES:  RF.0
+;   
+            PUBLIC TOUPPER
+TOUPPER:    D:RF.0;
+            D-'a':D;
+            DF=0? //.done;      
+            D-26:D;
+            DF=1? //.done    
+            RF.0&#DF:D;
+            >;                      Short skip
+.done:      RF.0:D
             RETN;
+;
+; ---- Read a hex byte from the keyboard into D and RF.1 ----------------------
+;
+;   ENTRY:
+;   EXIT:
+;
+            PUBLIC RDBYTE;
+RDBYTE:     @SCMIC
+            @HEXVAL
+            D<<4:D
+            D:RF.0
+            @SCMIC
+            @HEXVAL
+            D:(R2)
+            RF.0|(X):RF.1           ; (R2) OR RF.0
+            RETN
+;
+; ---- ASCII char to hex nibble in D ------------------------------------------
+;
+;   ENTRY: D contains ASCII char presumed to be 0-9,A-F
+;   EXIT:  D contains Hex nibble
+;
+HEXVAL:     D-'A':D
+            DF=1? /+                ; letter
+            D+#11:D                 ; digit: add 0x11
+            >>                      ; skip the letter adjustment
++:          D-#06:D                 ; letter: another 6 off
+            D&#0F:D;                Keep only low 4-bits
+            RETN
+;
+; ---- Print D as two hex digits; PNIB prints the high nibble, PLOW the low ---
+;
+PHEX:       @PNIB
+            RF.0:D                   ; PNIB parked the original byte in RF.0
+            /PLOW
+PNIB:       D:RF.0
+            D>>4:D
+PLOW:       D&#0F:D
+            D+#F6:D
+            DF=0? >>                ; digits skip the +7 that makes A-F
+            D+#07:D
+            D-#C6:D
+            D:RF.1
+            //SCMPC
+;
+; ---- Read a 16-bit hex number into RD ---------------------------------------
+;
+            PUBLIC RDADDR;
+RDADDR:     @RDBYTE
+            D:RD.1
+            @RDBYTE
+            D:RD.0
+            RETN
+;
+; ---- Read "start,end" into R8,R9 --------------------------------------------
+;
+;   ENTRY:  No significant conditions.
+;   EXIT:   R8 contains start address
+;           R9 contains end address
+;           D=0 if all good, else bad input.
+;           RD is destroyed.
+;
+            PUBLIC RDRANGE;
+RDRANGE:    @RDADDR
+            RD:R8;              Accept start address into R8
+            @SCMIC
+            D<>','? //.done
+            @RDADDR
+            RD:R9;              Accept end address into R9
+            0:D;
+.done:      RETN
+;
+; ---- Check if R8 == R9 ------------------------------------------------
+;
+;   ENTRY:  R8,R9 contain addresses
+;   EXIT:   D=0 if R8==R9, else D=1
+;           (R2) is destroyed
+;
+            PUBLIC CHKEND;
+CHKEND:     R9.1:(R2)
+            R8.1^(X):D;         XOR to compare high bytes
+            D<>0? //.done;
+            R9.0:(R2)
+            R8.0^(X):D;         XOR to compare low bytes
+            D=0? //{1:D}
+.done:      RETN
+;
+; ---- Print the address followed by ": " -------------------------------------
+;
+;   ENTRY: R8 has the address
+;   EXIT:  D is destroyed
+;
+            PUBLIC PADDR;
+PADDR:      R8.1:D
+            @PHEX
+            R8.0:D
+            @PHEX
+            @COLON
+            //SPACE             Hidden RETN
 ;
             ENDP
             END

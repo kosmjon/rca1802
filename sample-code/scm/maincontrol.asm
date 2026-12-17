@@ -5,10 +5,12 @@
 ; SYSTEM MONITOR:  MAIN CONTROL ENTRY, EXIT
 ;
             EXTRN SCMIC, SCMPC, GNMSG, SCMPN
+            EXTRN BSINIT, SERIN, SEROUT, TOUPPER;
             EXTRN DUMP, FILL, MOVE, LOCAT, REXAM
 ;
             INCLUDE "../include/macros.inc"
             INCLUDE "SCMWORK.INC"
+            INCLUDE "SCMUTIL.INC"
 ;
             PROC MAIN
 ;
@@ -135,18 +137,18 @@ BPENT:      DEC R2;         Can't assume stack points to free spot so make one.
             STXD
             LDA RF
             STXD;           USER RF TO SYS STACK
-            PUSH RE;        USER RE TO SYS STACK
-            PUSH RD;        USER RE TO SYS STACK
-            PUSH RC;        USER RE TO SYS STACK
-            PUSH RB;        USER RE TO SYS STACK
-            PUSH RA;        USER RE TO SYS STACK
-            PUSH R9;        USER RE TO SYS STACK
-            PUSH R8;        USER RE TO SYS STACK
-            PUSH R7;        USER RE TO SYS STACK
-            PUSH R6;        USER RE TO SYS STACK
-            PUSH R5;        USER RE TO SYS STACK
-            PUSH R4;        USER RE TO SYS STACK
-            PUSH R3;        USER RE TO SYS STACK
+            PUSH RE;        USER 
+            PUSH RD;          RE
+            PUSH RC;            THRU
+            PUSH RB;              R3
+            PUSH RA;                TO
+            PUSH R9;                  SYS
+            PUSH R8;                     STACK
+            PUSH R7;
+            PUSH R6;
+            PUSH R5;
+            PUSH R4;
+            PUSH R3;
 ;
             PUSH R1;        USER R1
             PUSH R0;        For completeness
@@ -165,6 +167,12 @@ BPENT:      DEC R2;         Can't assume stack points to free spot so make one.
 ;
 RESET:      PTR R4, SCALL;  INIT SCRT REGISTERS
             PTR R5, SRETN
+            CALL BSINIT;    Init serial I/O for output to VID-1 terminal
+;
+;;SLOOP:      CALL SERIN;   Quick test of char in and echo
+;;            CALL TOUPPER;
+;;            CALL SEROUT;
+;;            LBR SLOOP;
 ;
             LDI #00
             PLO RA;         ASSUME RESET MESSAGE.
@@ -213,6 +221,7 @@ RES1:       CALL RPLC;      RESTORE ANY LEFTOVER BREAKPOINTS
 ;
             SEP R0;         RETURN TO USER PROGRAM ??
 ;
+;TODO move breakpoint routines to their own file.
 ;*-----------------------------------------------*
 ; SYSTEM MONITOR: REPLACE BREAKPOINT BYTE
 ;
@@ -261,33 +270,7 @@ CLEAR: ;    ENTRY
             SEX R2;
             RETN;           AND RETURN
 ;
-;*----------------------------------------------------*
-; SYSTEM MONITOR: CRLF, LF AND SPACE.
-;
-; DEPENDING UPON THE ENTRY POINT USED, THIS ROUTINE WILL
-; SEND A CRLF, A LF OR A SPACE TO THE ASSIGNED OUTPUT
-; DEVICE(S).
-;
-; ENTRY: NO SIGNIFICANT CONDITIONS.
-;
-; EXIT:  THE SPECIFIED CHARACTER(S) HAVE BEEN OUTPUT.
-;
-CRLF:;      ENTRY.
-;
-            LDI #0D
-            CALL SCMPC; SEND CARRIAGE RETURN/LINE FEED.
-;
-LF:;        ENTRY.
-;
-            LDI #0A
-            LSKP;       OUTPUT A LINE FEED.
-;
-SPACE:;     ENTRY.
-;
-            LDI #20
-            PHI RF
-            LBR SCMPC;  OUTPUT A SPACE.
-;
+; ---- Not yet Implemented.
 BRKPT:      ;
 WRITE:      ;
 VERFY:      ;
@@ -318,6 +301,7 @@ CMD:   ;    ENTRY
             LDI #2E
             CALL SCMPC;     PROMPT OPERATOR AND
 SKIP:       CALL SCMIC;     ACCEPT A CHARACTER
+            CALL TOUPPER;    and upcase it.
 ;
             GHI RF;
             SMI #21
@@ -365,7 +349,7 @@ CMDR:       BZ CMD;         NORMAL COMPLETION GET ANOTHER
             SHR
             BZ OUT;         EXIT TO USER PROGRAM
 ;
-CMDE:       LDI #2A;        Asterisk
+CMDE:       LDI '*';
             CALL SCMPC;     FLAG A COMMAND INPUT ERROR
             BR CMD;         AND TRY FOR ANOTHER
 ;

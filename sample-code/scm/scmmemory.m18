@@ -3,7 +3,8 @@
 ;
 ; ---- SCM DUMP MEMORY
 ;
-            EXTRN SCMIN, OMESS;
+            EXTRN SCMIN, OMESS, SCMIC, SCMPC, OUTCR, SPACE, SEROUT;
+            EXTRN CHKEND, RDRANGE, RDBYTE;
             PROC SCMMEMORY
             PUBLIC DUMP, FILL, MOVE, LOCAT
 ;
@@ -17,13 +18,30 @@ DUMP:       @OMESS;
 ;
 ;   Fill memory with a specific byte.
 ;
-;       ENTRY:
-;       EXIT:
+;       ENTRY:  No significant conditions.
+;       EXIT:   D<>0 if bad input, =0 if all good.
+;               R8,R9,RD destroyed.
 ;
-FILL:       @OMESS;
-            DB #0D,#0A,'Fill Memory Enter addr16,len16,byte8',#3A,#20,0;
+FILL:       @OMESS
+            DB #0D,#0A,'Fill',0;
 ;
+            'X':D;
+            @SEROUT;
             RETN;
+;
+            @RDRANGE
+            @SCMIC
+            D<>','? //.exit
+            @RDBYTE
+            D:RF.0
+            while {
+                RF.0:D
+                D:(R8)
+                @CHKEND
+                R8++
+            }
+            0:D;
+.exit:      RETN;
 ;            
 ; ---- SCM MOVE MEMORY
 ;
@@ -38,7 +56,9 @@ LOCAT:      @OMESS;
             DB #0D,#0A,'Locate Memory Enter start16,len16,bytes-to-find',#3A,#20,0;
 ;
             RETN;
-;                        
+;
+; ---- Helpers
+;
             ENDP
             END
         

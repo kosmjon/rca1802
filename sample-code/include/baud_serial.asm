@@ -3,8 +3,8 @@
 ; register names changed) from the Netronics Tiny BASIC recreation
 ; (sample-code/asm/Tinybasi.asm: OUTPUTR, INPUTR, BRKTST and the Z296/Z158
 ; delay loop), which is proven working against this emulator's
-; BitBangSerial model. Q is the transmit line; EF2 is the receive line
-; (this emulator's defaults: tx_inverted=false, rx_ef=2, rx_inverted=false).
+; BitBangSerial model. Q is the transmit line; EF3 is the receive line
+; (this emulator's defaults: tx_inverted=false, rx_ef=3, rx_inverted=false).
 ;
 ; Tiny BASIC measures its delay constant from the user's first keypress
 ; (autobaud); that measurement code is tangled up with its own boot
@@ -44,7 +44,7 @@
 ;   BSINIT   call once before the first SEROUT/SERIN; sets BSTIME from BSBAUD
 ;   SEROUT   byte to send in D; sends it; clobbers D, DF; returns via RETN
 ;   SERIN    waits for a byte; returns it in D; clobbers DF; returns via RETN
-;   SERBRK   break test: DF = 1 if EF2 is asserted (break held)
+;   SERBRK   break test: DF = 1 if EF3 is asserted (break held)
 ;
             IFNDEF BSTIME
 BSTIME      EQU     RE
@@ -62,27 +62,29 @@ BSIN        EQU     RF
 BSBAUD      EQU     0x3C
             ENDIF
 ;
-BSINIT      LDI     BSBAUD
-            PHI     BSTIME
+BSINIT      ;;LDI     BSBAUD
+            ;;PHI     BSTIME
             RETN
 ;
 ; ---------------------------------------------------------- SERBRK (break)
 ;
-SERBRK      ADI     0           BREAK TEST: DF = EF2 asserted
+SERBRK      ADI     0           BREAK TEST: DF = EF3 asserted
             GHI     BSTIME
             BNZ     BSBRKC
             BN3     BSBRKR
             LSKP
 BSBRKC      BN3     BSBRKR
             SMI     0
+;           Fall into BSDELAY
 ;
 ; ------------------------------------------------------ shared bit-delay
 ;
 ; BSDELAY waits one bit period, using BSTIME.1. BSDWAIT is the same loop
 ; entered with the count already in D (SERIN uses this to wait half a bit).
 ;
-BSDELAY     GHI     BSTIME
-            ANI     0xFE
+BSDELAY     LDI BSBAUD ;GHI     BSTIME
+            ANI     0xFE;
+;
 BSDWAIT     PLO     BSTIME
             LSZ
             DEC     BSTIME
@@ -91,9 +93,10 @@ BSDWAIT     PLO     BSTIME
 BSBRKR      RETN
 ;
 ; -------------------------------------------------------------- SERIN
+;   Serial Input
 ;
-SERIN       GHI     BSTIME      ; BSTIME.1 is never 0 (BSINIT sets it from
-            BZ      BSBRKR          BSBAUD); this guards against calling
+SERIN       LDI BSBAUD; GHI     BSTIME      ; BSTIME.1 is never 0 (BSINIT sets it from
+;;            BZ      BSBRKR          BSBAUD); this guards against calling
                                     ; SERIN before BSINIT
 BSRXWAIT    BN3     BSRXWAIT    ; wait for the start bit (EF2 asserted)
             SHR                 ; half a bit, to land mid-bit
@@ -101,7 +104,7 @@ BSRXWAIT    BN3     BSRXWAIT    ; wait for the start bit (EF2 asserted)
             BN3     SERIN       ; glitch: re-synchronise
             LDI     0x7F
 BSRXBIT     PLO     BSIN
-            GHI     BSTIME
+            LDI BSBAUD; GHI     BSTIME
             SHR
             B3      BSRXQ
             BNF     BSRXM
@@ -121,10 +124,14 @@ BSRXSTOP    BDF     BSRXBIT
             RETN
 ;
 ; ------------------------------------------------------------- SEROUT
+;   Serial Output
+;       ENTRY:
+;       EXIT:
+;       USES: RC,RE,RF
 ;
 SEROUT      PLO     BSOUT
             PHI     BSOUT
-            GHI     BSTIME      ; see SERIN: BSTIME.1 is never 0 after BSINIT
+            LDI BSBAUD; GHI     BSTIME      ; see SERIN: BSTIME.1 is never 0 after BSINIT
             BNZ     BSTXSER
             GLO     BSOUT
             RETN
