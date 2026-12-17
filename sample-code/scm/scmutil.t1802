@@ -1,0 +1,72 @@
+; Unit tests for scmutil.m18: CHKEND (compare R8 with R9) and RDRANGE ("start,end").
+; The keyboard routine SCMIC is mocked: each call returns the next byte of the input
+; line a case puts at #8000. The output routines are mocked and not used here.
+;
+; Run from sample-code/scm:  nmake   (or: test1802 scmutil.t1802)
+asm   scmutil.m18
+mock SCMIC
+    feed D <- bytes(#8000, 32)
+mock SCMPC
+    capture D -> out
+mock SCMPN
+    capture D -> fmt
+
+; --- CHKEND: D = 0 if R8 == R9, otherwise non-zero
+
+test CHKEND equal
+    call   CHKEND
+    given  R8=#1234, R9=#1234
+    expect D=0
+    keeps  R0 R1 R8 R9 RA RB RC RD RE
+
+test CHKEND equal at the top of memory
+    call   CHKEND
+    given  R8=#FFFF, R9=#FFFF
+    expect D=0
+
+test CHKEND equal at zero
+    call   CHKEND
+    given  R8=0, R9=0
+    expect D=0
+
+test CHKEND low bytes differ
+    call   CHKEND
+    given  R8=#1234, R9=#1235
+    expect D=1
+
+test CHKEND high bytes differ
+    call   CHKEND
+    given  R8=#1234, R9=#1334
+    expect D != 0
+
+test CHKEND both bytes differ
+    call   CHKEND
+    given  R8=#1234, R9=#4321
+    expect D != 0
+
+test CHKEND leaves R8 and R9 alone
+    call   CHKEND
+    given  R8=#00FF, R9=#0100
+    expect D != 0, R8 == #00FF, R9 == #0100
+
+; --- RDRANGE: reads "XXXX,XXXX" into R8 and R9; D = 0 if good
+
+test RDRANGE reads start and end
+    call   RDRANGE
+    given  mem[#8000]="8100,81FF"
+    expect D=0, R8=#8100, R9=#81FF, calls.SCMIC == 9
+
+test RDRANGE reads hex letters
+    call   RDRANGE
+    given  mem[#8000]="ABCD,EF01"
+    expect D=0, R8=#ABCD, R9=#EF01
+
+test RDRANGE needs a comma
+    call   RDRANGE
+    given  mem[#8000]="8100;81FF"
+    expect D != 0, R8=#8100
+
+test RDRANGE needs a comma, not a space
+    call   RDRANGE
+    given  mem[#8000]="8100 81FF"
+    expect D != 0

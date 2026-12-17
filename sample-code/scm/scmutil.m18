@@ -56,9 +56,9 @@ TOUPPER:    D:RF.0;
 ;   ENTRY:
 ;   EXIT:
 ;
-            PUBLIC RDBYTE;
+            PUBLIC RDBYTE, RDBYTE2;
 RDBYTE:     @SCMIC
-            @HEXVAL
+RDBYTE2:    @HEXVAL;                Here if 1st char already in D
             D<<4:D
             D:RF.0
             @SCMIC
@@ -134,7 +134,7 @@ CHKEND:     R9.1:(R2)
             D<>0? //.done;
             R9.0:(R2)
             R8.0^(X):D;         XOR to compare low bytes
-            D=0? //{1:D}
+            D<>0? //{1:D};      Different: D = 1 (equal leaves D = 0)
 .done:      RETN
 ;
 ; ---- Print the address followed by ": " -------------------------------------

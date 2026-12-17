@@ -6,7 +6,7 @@
 ;
             EXTRN SCMIC, SCMPC, GNMSG, SCMPN
             EXTRN BSINIT, SERIN, SEROUT, TOUPPER;
-            EXTRN DUMP, FILL, MOVE, LOCAT, REXAM
+            EXTRN DUMP, FILL, MOVE, SCMLOCATE, REXAM, SCMHELP
 ;
             INCLUDE "../include/macros.inc"
             INCLUDE "SCMWORK.INC"
@@ -356,34 +356,36 @@ CMDE:       LDI '*';
 CMDT:  ;TABLE OF SYSTEM MONITOR COMMANDS
 ;
             DB 'A';
-            DW DISAS; 1802 DISASSEMBLER
+            DW DISAS;       1802 DISASSEMBLER
             DB 'B';
-            DW BRKPT;
-            DB 'D';
-            DW DUMP;  DUMP MEMORY
-            DB 'F';
-            DW FILL;  FILL MEMORY
+            DW BRKPT;       Add/remove breakpoint
             DB 'C';
-            DW CALC;  CALCULATE EXPRESSION VALUE
+            DW CALC;        CALCULATE EXPRESSION VALUE
+            DB 'D';
+            DW DUMP;        DUMP MEMORY
+            DB 'F';
+            DW FILL;        FILL MEMORY
             DB 'G';
-            DW GOTO;  GOTO (OR RESUME) USER PROGRAM
-            DB 'X';
-            DW REXAM; EXAMINE USER PROGRAM REGISTERS
-            DB 'W';
-            DW WRITE; WRITE MEMORY TO CASSETTE
-            DB 'V';
-            DW VERFY; VERIFY MEMORY AND CASSETTE CONTENTS
-            DB 'T';
-            DW TRACE; TRACE PROGRAM EXECUTION (HOW?)
-            DB 'S';
-            DW SUBM;  SUBSTITUTE MAIN MEMORY
-            DB 'R';
-            DW READ;  READ CASSETTE TO MEMORY
-            DB 'M';
-            DW MOVE;  BLOCK MOVE MEMORY BYTES
+            DW GOTO;        GOTO (OR RESUME) USER PROGRAM
+            DB 'H';
+            DW SCMHELP      GOTO (OR RESUME) USER PROGRAM
             DB 'L';
-            DW LOCAT; LOCATE SPECIFIC BYTE OR WORD (or sequence?)
-            DB #00;   END OF TABLE
+            DW SCMLOCATE;   LOCATE SPECIFIC sequence of BYTES in memory
+            DB 'M';
+            DW MOVE;        BLOCK MOVE MEMORY BYTES
+            DB 'R';
+            DW READ;        READ CASSETTE TO MEMORY
+            DB 'S';
+            DW SUBM;        SUBSTITUTE MAIN MEMORY
+            DB 'T';
+            DW TRACE;       TRACE PROGRAM EXECUTION (HOW?)
+            DB 'V';
+            DW VERFY;       VERIFY MEMORY AND CASSETTE CONTENTS
+            DB 'W';
+            DW WRITE;       WRITE MEMORY TO CASSETTE
+            DB 'X';
+            DW REXAM;       EXAMINE USER PROGRAM REGISTERS
+            DB #00;         END OF TABLE
 ;
             INCLUDE "../asm/scrt.asm"
 ;

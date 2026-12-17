@@ -3,5 +3,5 @@
 ;*----------------------------------------------------*
 ;
     EXTRN OMESS, CRLF, LFEED, COLON, LPAREN, RPAREN, SPACE, EQUAL;
-    EXTRN TOUPPER, RDRANGE, RDBYTE, CHKEND;
+    EXTRN TOUPPER, RDRANGE, RDBYTE, RDBYTE2, CHKEND;
 ;

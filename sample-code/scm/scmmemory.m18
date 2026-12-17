@@ -1,13 +1,13 @@
 ;
 ; ---- SCM DUMP, FILL and MOVE MEMORY
 ;
+            INCLUDE "SCMUTIL.INC"
+            EXTRN SCMIN, SCMIC, SCMPC, SEROUT;
+            PROC SCMMEMORY
+;
 ; ---- SCM DUMP MEMORY
 ;
-            EXTRN SCMIN, OMESS, SCMIC, SCMPC, OUTCR, SPACE, SEROUT;
-            EXTRN CHKEND, RDRANGE, RDBYTE;
-            PROC SCMMEMORY
-            PUBLIC DUMP, FILL, MOVE, LOCAT
-;
+            PUBLIC DUMP;
 DUMP:       @OMESS;
             DB #0D,#0A,'Dump Memory Enter addr16,len16',#3A,#20,0;
 ;   Note: mol1802 needs fix to allow literal : within string.                
@@ -22,7 +22,9 @@ DUMP:       @OMESS;
 ;       EXIT:   D<>0 if bad input, =0 if all good.
 ;               R8,R9,RD destroyed.
 ;
-FILL:       @OMESS
+            PUBLIC FILL;
+FILL:       ;
+            @OMESS
             DB #0D,#0A,'Fill',0;
 ;
             'X':D;
@@ -45,19 +47,11 @@ FILL:       @OMESS
 ;            
 ; ---- SCM MOVE MEMORY
 ;
+            PUBLIC MOVE;
 MOVE:       @OMESS;
             DB #0D,#0A,'Move Memory Enter src16,dest16,len16',#3A,#20,0;
 ;
             RETN;
-;
-; ---- SCM LOCATE IN MEMORY
-;
-LOCAT:      @OMESS;
-            DB #0D,#0A,'Locate Memory Enter start16,len16,bytes-to-find',#3A,#20,0;
-;
-            RETN;
-;
-; ---- Helpers
 ;
             ENDP
             END

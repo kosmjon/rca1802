@@ -1,0 +1,227 @@
+; Unit tests for scmlocate.asm: SCMLOCATE reads "start,end pattern" from the keyboard
+; (SCMIC) and prints the address of every match (SCMPN, then CRLF).
+; The pattern is hex bytes, "??" wildcards and 'quoted' or "quoted" ASCII.
+;
+; The real scmutil.m18 (RDRANGE, RDBYTE2, CRLF, OMESS) is linked in. Mocked:
+;   SCMIC  returns the next byte of the input line each case puts at #8000
+;   SCMPC  appends each printed character to "out"
+;   SCMPN  records the address it was asked to print in "hit" (R7.1 then R7.0)
+;          and the format code it was given in "fmt" (3 = two bytes, no suppression)
+; The memory searched is at #8100.
+;
+; Behaviour these tests pin down:
+;   - a match must lie wholly inside start..end
+;   - overlapping matches are all reported
+;   - after the pattern's CR the program echoes a CRLF, and each hit is followed by one
+;   - a bad range, an empty or over-long pattern, a bad "?" or an unterminated string
+;     prints "?err" CRLF and returns
+;
+; Run from sample-code/scm:  nmake   (or: test1802 scmlocate.t1802)
+asm   scmlocate.asm
+asm   scmutil.m18
+keeps R0 R1 RE
+mock SCMIC
+    feed D <- bytes(#8000, 64)
+mock SCMPC
+    capture D -> out
+mock SCMPN
+    capture R7.1 -> hit
+    capture R7.0 -> hit
+    capture D -> fmt
+
+; --- plain hex patterns
+
+test one match
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8105 33 44\r", mem[#8100]=#11 #22 #33 #44 #55 #66
+    expect hit == "\x81\x02", fmt == "\x03", out == "\r\n\r\n"
+
+test no match
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8105 33 45\r", mem[#8100]=#11 #22 #33 #44 #55 #66
+    expect hit == "", out == "\r\n"
+
+test two matches
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8107 AB CD\r", mem[#8100]=#AB #CD #00 #AB #CD #FF #00 #00
+    expect hit == "\x81\x00\x81\x03", fmt == "\x03\x03", out == "\r\n\r\n\r\n"
+
+test overlapping matches are all reported
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8103 00 00\r", mem[#8100]=0 0 0 0
+    expect hit == "\x81\x00\x81\x01\x81\x02"
+
+test single byte pattern
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8104 7F\r", mem[#8100]=#00 #7F #01 #7F #02
+    expect hit == "\x81\x01\x81\x03"
+
+test spaces between bytes are optional
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8104 11 2233\r", mem[#8100]=#11 #22 #33 #AA #BB
+    expect hit == "\x81\x00"
+
+test lower case hex digits
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8103 ab cd\r", mem[#8100]=#00 #AB #CD #00
+    expect hit == "\x81\x01"
+
+test a line feed also ends the pattern
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8103 AB\n", mem[#8100]=#00 #AB #CD #00
+    expect hit == "\x81\x01"
+
+; --- the range
+
+test match at the first address
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8103 11 22\r", mem[#8100]=#11 #22 #33 #44
+    expect hit == "\x81\x00"
+
+test match ending exactly at the last address
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8103 33 44\r", mem[#8100]=#11 #22 #33 #44
+    expect hit == "\x81\x02"
+
+test a match running past the end is not reported
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8102 33 44\r", mem[#8100]=#11 #22 #33 #44
+    expect hit == "", out == "\r\n"
+
+test a match before the start is not reported
+    call   SCMLOCATE
+    given  mem[#8000]="8101,8103 11 22\r", mem[#8100]=#11 #22 #33 #44
+    expect hit == "", out == "\r\n"
+
+test range of one address
+    call   SCMLOCATE
+    given  mem[#8000]="8102,8102 33\r", mem[#8100]=#11 #22 #33 #44
+    expect hit == "\x81\x02"
+
+test range shorter than the pattern
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8100 11 22\r", mem[#8100]=#11 #22 #33 #44
+    expect hit == "", out == "\r\n"
+
+test end before start finds nothing
+    call   SCMLOCATE
+    given  mem[#8000]="8103,8100 11\r", mem[#8100]=#11 #22 #33 #44
+    expect hit == "", out == "\r\n"
+
+test match at the top of memory
+    call   SCMLOCATE
+    given  mem[#8000]="FFFE,FFFF 5A A5\r", mem[#FFFE]=#5A #A5
+    expect hit == "\xFF\xFE"
+
+; --- wildcards
+
+test wildcard in the middle
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8108 11 ?? 33\r", mem[#8100]=#11 #22 #33 #00 #11 #99 #33 #00 #00
+    expect hit == "\x81\x00\x81\x04"
+
+test wildcard first and last
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8105 ?? 22 ??\r", mem[#8100]=#11 #22 #33 #44 #22 #55
+    expect hit == "\x81\x00\x81\x03"
+
+test a wildcard only matches the position it stands for
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8103 11 ?? 33\r", mem[#8100]=#11 #22 #44 #00
+    expect hit == "", out == "\r\n"
+
+test all wildcards match every address that fits
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8103 ?? ??\r", mem[#8100]=1 2 3 4
+    expect hit == "\x81\x00\x81\x01\x81\x02"
+
+test wildcard in the high half of the mask (position 9)
+    call   SCMLOCATE
+    given  mem[#8000]="8100,810A 01 02 03 04 05 06 07 08 09 ?? 0B\r", mem[#8100]=1 2 3 4 5 6 7 8 9 #EE #0B #FF
+    expect hit == "\x81\x00"
+
+test wildcards at positions 7 and 8 (across the mask bytes)
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8109 01 02 03 04 05 06 07 ?? ?? 0A\r", mem[#8100]=1 2 3 4 5 6 7 #77 #88 #0A
+    expect hit == "\x81\x00"
+
+; --- ASCII strings
+
+test single quoted string
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8106 'AB'\r", mem[#8100]="xxABxxx"
+    expect hit == "\x81\x02"
+
+test double quoted string
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8106 \"AB\"\r", mem[#8100]="xxABxxx"
+    expect hit == "\x81\x02"
+
+test string with a space and a question mark inside
+    call   SCMLOCATE
+    given  mem[#8000]="8100,810A 'A ?B'\r", mem[#8100]="--A ?B-----"
+    expect hit == "\x81\x02"
+
+test string mixed with hex and a wildcard
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8107 'A' 42 ?? 'D'\r", mem[#8100]="xxABCDxx"
+    expect hit == "\x81\x02"
+
+test wildcard after a string sits in the right position
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8105 'AB' ?? 'D'\r", mem[#8100]="xABzDx"
+    expect hit == "\x81\x01"
+
+test a string is matched exactly
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8105 'ab'\r", mem[#8100]="xxABxx"
+    expect hit == "", out == "\r\n"
+
+; --- pattern length
+
+test sixteen bytes is allowed
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8110 00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F\r", mem[#8100]=#EE #00 #01 #02 #03 #04 #05 #06 #07 #08 #09 #0A #0B #0C #0D #0E #0F
+    expect hit == "\x81\x01", out == "\r\n\r\n"
+
+test seventeen hex bytes is an error
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8110 00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10\r", mem[#8100]=0 0 0
+    expect hit == "", out == "?err\r\n"
+
+test seventeen wildcards is an error
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8110 ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ??\r"
+    expect hit == "", out == "?err\r\n"
+
+test a string that makes the pattern too long is an error
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8110 'ABCDEFGHIJKLMNOPQ'\r"
+    expect hit == "", out == "?err\r\n"
+
+; --- errors
+
+test empty pattern is an error
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8105\r", mem[#8100]=1 2 3 4 5 6
+    expect hit == "", out == "\r\n?err\r\n"
+
+test bad range separator is an error
+    call   SCMLOCATE
+    given  mem[#8000]="8100;8105 11\r", mem[#8100]=#11 #22
+    expect hit == "", out == "?err\r\n"
+
+test a single question mark is an error
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8105 ? 11\r", mem[#8100]=#11 #22
+    expect hit == "", out == "?err\r\n"
+
+test unterminated string is an error
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8105 'AB\r", mem[#8100]="xxABxx"
+    expect hit == "", out == "?err\r\n"
+
+test a pattern can be searched for more than once with the same program
+    call   SCMLOCATE
+    given  mem[#8000]="8100,8101 11\r", mem[#8100]=#11 #11
+    expect hit == "\x81\x00\x81\x01", out == "\r\n\r\n\r\n"
