@@ -116,7 +116,7 @@ BPENT:      DEC R2;         Can't assume stack points to free spot so make one.
             MARK;           SAVE USER X
             SEX R2;         Point back to stack after MARK
             STXD;           SAVE USER D
-            SHLC
+            SHLC;           DF flag to low bit of D
             STXD;           SAVE USER DF
             GHI RF
             STXD

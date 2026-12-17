@@ -18,7 +18,7 @@ OMESS:      (R6++):D;            GET CHAR
 ;
 ; ---- Output CRLF and other chars
 ;
-            PUBLIC CRLF, LFEED, LPAREN, RPAREN, COLON, SPACE
+            PUBLIC CRLF, LFEED, LPAREN, RPAREN, COLON, SPACE, EQUAL
 CRLF:       '\r':D
             @SCMPC
 LFEED:      '\n':D;                 Line feed
@@ -28,6 +28,8 @@ LPAREN:     '(':D;
 RPAREN:     ')':D
             >>
 COLON:      ':':D;
+            >>
+EQUAL:      '=':D;
             >>
 SPACE:      ' ':D
             //SCMPC;                Hidden RETN 

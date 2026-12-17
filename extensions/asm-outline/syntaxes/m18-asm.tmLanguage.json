@@ -1,0 +1,137 @@
+{
+  "$schema": "https://githubusercontent.com",
+  "name": "M18 Assembly",
+  "scopeName": "source.m18-asm",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#preprocessor" },
+    { "include": "#labels" },
+    { "include": "#directives" },
+    { "include": "#instructions" },
+    { "include": "#registers" },
+    { "include": "#numbers" },
+    { "include": "#strings" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.semicolon.m18-asm",
+          "match": ";.*$"
+        },
+        {
+          "name": "comment.line.double-slash.m18-asm",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.line.star.m18-asm",
+          "match": "^\\*.*$"
+        }
+      ]
+    },
+    "preprocessor": {
+      "patterns": [
+        {
+          "name": "meta.preprocessor.m18-asm",
+          "match": "^\\s*(#(?:define|undef|include|ifdef|ifndef|if|else|elif|endif|error|warning))\\b",
+          "captures": {
+            "1": { "name": "keyword.control.directive.m18-asm" }
+          }
+        }
+      ]
+    },
+    "labels": {
+      "patterns": [
+        {
+          "name": "entity.name.tag.local.m18-asm",
+          "match": "^(\\.[A-Za-z_$][A-Za-z0-9_.$]*)(:)",
+          "captures": {
+            "1": { "name": "variable.other.member.m18-asm" },
+            "2": { "name": "punctuation.separator.colon.m18-asm" }
+          }
+        },
+        {
+          "name": "entity.name.function.label.m18-asm",
+          "match": "^([A-Za-z_$][A-Za-z0-9_.$]*)(:)",
+          "captures": {
+            "1": { "name": "entity.name.function.m18-asm" },
+            "2": { "name": "punctuation.separator.colon.m18-asm" }
+          }
+        }
+      ]
+    },
+    "directives": {
+      "patterns": [
+        {
+          "name": "keyword.control.directive.m18-asm",
+          "match": "(?i)(?<![A-Za-z0-9_.$])(?:\\.?(?:EQU|SET|ORG|END|DB|DW|DD|DS|BYTE|WORD|TEXT|ASCII|ASCIZ|ALIGN|MACRO|ENDM|LOCAL|REPT|IRP|IRPC|PUBLIC|EXTERN|EXTRN|GLOBAL|INCLUDE|INCBIN|PROC|ENDP|IF|ELSE|ENDIF|IFDEF|IFNDEF|PAGE|TITLE|LIST|NOLIST))(?![A-Za-z0-9_.$])"
+        }
+      ]
+    },
+    "instructions": {
+      "patterns": [
+        {
+          "name": "keyword.mnemonic.control.m18-asm",
+          "match": "(?i)(?<![A-Za-z0-9_.$])(?:BR|NBR|BQ|BNQ|BZ|BNZ|BDF|BPZ|BGE|BNF|BM|BL|B1|BN1|B2|BN2|B3|BN3|B4|BN4|LBR|NLBR|LBQ|LBNQ|LBZ|LBNZ|LBDF|LBNF|SKP|LSKP|LSZ|LSNZ|LSDF|LSNF|LSQ|LSNQ|LSIE|SEP|SEX|RET|DIS|MARK|SAV|IDL|NOP|CALL|RTN)(?![A-Za-z0-9_.$])"
+        },
+        {
+          "name": "keyword.mnemonic.m18-asm",
+          "match": "(?i)(?<![A-Za-z0-9_.$])(?:LDN|LDA|LDX|LDXA|LDI|STR|STXD|INC|DEC|IRX|GLO|PLO|GHI|PHI|ADD|ADC|SD|SDB|SM|SMB|ADI|ADCI|SDI|SDBI|SMI|SMBI|OR|ORI|XOR|XRI|AND|ANI|SHR|SHRC|RSHR|SHL|SHLC|RSHL|OUT|INP|SEQ|REQ)(?![A-Za-z0-9_.$])"
+        }
+      ]
+    },
+    "registers": {
+      "patterns": [
+        {
+          "name": "variable.language.register.m18-asm",
+          "match": "(?i)(?<![A-Za-z0-9_.$])R(?:[0-9]|1[0-5]|[A-F])(?![A-Za-z0-9_.$])"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.m18-asm",
+          "match": "(?i)(?:\\$[0-9A-F]+|\\b0x[0-9A-F]+\\b|\\b[0-9][0-9A-F]*H\\b)"
+        },
+        {
+          "name": "constant.numeric.binary.m18-asm",
+          "match": "(?i)(?:%[01]+|\\b0b[01]+\\b|\\b[01]+B\\b)"
+        },
+        {
+          "name": "constant.numeric.decimal.m18-asm",
+          "match": "\\b[0-9]+\\b"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.m18-asm",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            { "name": "constant.character.escape.m18-asm", "match": "\\\\." }
+          ]
+        },
+        {
+          "name": "string.quoted.single.m18-asm",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            { "name": "constant.character.escape.m18-asm", "match": "\\\\." }
+          ]
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.m18-asm",
+          "match": "(?:<<|>>|<=|>=|==|!=|&&|\\|\\||[+\\-*/%&|^~<>!=])"
+        }
+      ]
+    }
+  }
+}

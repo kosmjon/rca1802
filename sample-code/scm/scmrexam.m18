@@ -1,7 +1,10 @@
 ;
-            INCLUDE "SCMWORK.INC"
+; Handle REXAM Show Saved User's Registers Command   
 ;
-            EXTRN SCMPC, SCMPN, OMESS
+            INCLUDE "SCMWORK.INC"
+            INCLUDE "SCMUTIL.INC"
+;
+            EXTRN SCMPC, SCMPN
             PROC SCMREXAM
 ;            
 ; ---- Examine Registers
@@ -9,84 +12,106 @@
 ; R0=xxxx R1=xxxx R2=xxxx R3=xxxx
 ; R4=xxxx  ....
 ; ...
+; RC=
 ; D=xx DF=0|1 XP=xp Q=0|1
 ;       ENTRY:
 ;       EXIT: 
 ;
-R0OFST:     EQU ((15*2)-1);
+R0OFST:     EQU ((15*2)-1);         Saved R0 offset from stack top.
 R2OFST:     EQU (R0OFST+5);
-R3OFST:     EQU (R0OFST-2);
+XPOFST:     EQU (R0OFST+3);
+R3OFST:     EQU (R0OFST-4);
 ;
             PUBLIC REXAM
-;
-REXAM:      R7,R8:STK;
+REXAM:      R7,R8:STK;              Save work registers.
 ;
             @OMESS
             DB #0D,#0A,'R0=',0;    
-
             HIGH SYSSTK:R8.1;
             LOW SYSSTK:D;
-            D-R0OFST:D:R8.0;
+            D-R0OFST:R8.0;        Point R8 into stack to R0
             (R8++):R7.0;
             (R8++):R7.1;
             3:D;
-            @SCMPN;
+            @SCMPN;                 Print user's R0 value.
 ;
             @OMESS;
             DB ' R1=',0;
-            (R8++):R7.0;
+            (R8++):R7.0;            R1 is right after R0
             (R8):R7.1;
             3:D;
-            @SCMPN;
+            @SCMPN;                 User's R1
 ;
             @OMESS;
             DB ' R2=',0;
             LOW SYSSTK:D;
-            D-R2OFST:D:R8.0;
+            D-R2OFST:R8.0;        R2 was the last user register pushed.
             (R8++):R7.0;
             (R8):R7.1;
             3:D;
-            @SCMPN;
+            @SCMPN;                 User's R2
 ;
             @OMESS;   
             DB ' R3=',0;
             LOW SYSSTK:D;
-            D-R3OFST:D:R8.0;
+            D-R3OFST:R8.0;
             (R8++):R7.0;
             (R8++):R7.1;
             3:D;
-            @SCMPN;
+            @SCMPN;                 User's R3
 ;
-;   Now can loop over R4-RF; R8 points to user's saved R4..RF
+; Note: odd ordering is due to the way registers had to be carefully saved to 
+; preserve them all (except R0 which must point to the Breakpoint handler.)
+;
+; Now can loop over R4-RF; R8 points to user's saved R4..RF
 ;
             4:R9.0;                 Start with register 4
             while //{
                 R9.0&#03:D;
-                D<>0? //.nocr; 
-                @OMESS;
-                DB #0D,#0A,0;
+                D<>0? //.nocr;      If multiple of 4 then a CRLF is needed
+                @CRLF;
 .nocr:         'R':D;
                 @SCMPC;
                 R9.0:D
                 D+#F6:D
-                DF=0? >>;           digits skip the +7 that makes A-F
+                DF=0? >>;           Digits skip the +7 that makes A-F
                 D+#07:D
                 D-#C6:D
                 @SCMPC;
-                '=':D;
-                @SCMPC;
+                @EQUAL;
                 (R8++):R7.0;
                 (R8++):R7.1;
                 3:D;
                 @SCMPN;
-                ' ':D;
-                @SCMPC;
+                @SPACE;
                 R9++;
                 R9.0:D;
                 D=#10? break;    
             } 
 ;
-;   Print D, DF, X,P, Q?
+; ---- Now Print D=, DF=, XP=, Q=
+;
+            SYSSTK:R8;              We crossed page at end of above loop.
+            D-XPOFST:R8.0;          R8 points to users XP on stack.  
+            @OMESS;
+            DB #0D,#0A,'XP=',0;
+            (R8):R7.0;
+            2:D;
+            @SCMPN;                 \r\nXP=xp
+;
+            @OMESS;
+            DB ' D=',0;
+            (++R8):R7.0;
+            2:D;
+            @SCMPN;
+;
+            @OMESS;
+            DB ' DF=',0;
+            (++R8):D;
+            D&#01+'0':D;
+            @SCMPC;
+;
+;TODO dump state of Q?
 ;
             STK:R8,R7;
             RETN;
