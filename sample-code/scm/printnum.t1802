@@ -1,0 +1,355 @@
+; Unit tests for printnum.asm: SCMPN prints the number in R7 through the EXTRN routine
+; SCMPC, which is mocked: each call appends D to "out".
+;
+; The format code is in D on entry (the SCRT call also leaves it in RF.1, where SCMPN
+; reads it):
+;   bit 0   0 = low byte of R7 only, 1 = all of R7
+;   bit 1   0 = leading zeros suppressed, 1 = every digit printed
+;   so 0 = one byte, suppressed    1 = two bytes, suppressed
+;      2 = one byte, all digits    3 = two bytes, all digits
+; (the header comment calls codes 2 and 3 "non-zero suppressed")
+; NMODE (the monitor work area, scmwork.asm) selects the output: 0 = decimal, 1 = hex.
+; A one byte decimal number has 3 digits, two bytes 5; a hex byte has 2 digits, two bytes 4.
+;
+; Run from sample-code/scm:  nmake   (or: test1802 printnum.t1802)
+asm   printnum.asm
+asm   scmwork.asm
+; SCMPN saves and restores R7, R8, R9 and RA, so nothing but D changes.
+keeps all
+
+mock SCMPC
+    capture D -> out
+
+; ===== decimal, one byte, zeros suppressed (code 0)
+
+test dec 0: zero prints one digit
+    call   SCMPN
+    given  R7=0, D=0, mem[NMODE]=0
+    expect out == "0", calls.SCMPC == 1
+
+test dec 0: one digit
+    call   SCMPN
+    given  R7=7, D=0, mem[NMODE]=0
+    expect out == "7"
+
+test dec 0: two digits
+    call   SCMPN
+    given  R7=10, D=0, mem[NMODE]=0
+    expect out == "10"
+
+test dec 0: ten's digit zero is kept after a digit
+    call   SCMPN
+    given  R7=100, D=0, mem[NMODE]=0
+    expect out == "100"
+
+test dec 0: largest byte
+    call   SCMPN
+    given  R7=255, D=0, mem[NMODE]=0
+    expect out == "255"
+
+test dec 0: high byte of R7 is ignored
+    call   SCMPN
+    given  R7=#1207, D=0, mem[NMODE]=0
+    expect out == "7"
+
+test dec 0: low byte zero with a high byte prints 0
+    call   SCMPN
+    given  R7=#0100, D=0, mem[NMODE]=0
+    expect out == "0"
+
+; ===== decimal, two bytes, zeros suppressed (code 1)
+
+test dec 1: zero
+    call   SCMPN
+    given  R7=0, D=1, mem[NMODE]=0
+    expect out == "0", calls.SCMPC == 1
+
+test dec 1: 9
+    call   SCMPN
+    given  R7=9, D=1, mem[NMODE]=0
+    expect out == "9"
+
+test dec 1: 10
+    call   SCMPN
+    given  R7=10, D=1, mem[NMODE]=0
+    expect out == "10"
+
+test dec 1: 99
+    call   SCMPN
+    given  R7=99, D=1, mem[NMODE]=0
+    expect out == "99"
+
+test dec 1: 100
+    call   SCMPN
+    given  R7=100, D=1, mem[NMODE]=0
+    expect out == "100"
+
+test dec 1: 256 uses the high byte
+    call   SCMPN
+    given  R7=#0100, D=1, mem[NMODE]=0
+    expect out == "256"
+
+test dec 1: 999
+    call   SCMPN
+    given  R7=999, D=1, mem[NMODE]=0
+    expect out == "999"
+
+test dec 1: 1000
+    call   SCMPN
+    given  R7=1000, D=1, mem[NMODE]=0
+    expect out == "1000"
+
+test dec 1: 9999
+    call   SCMPN
+    given  R7=9999, D=1, mem[NMODE]=0
+    expect out == "9999"
+
+test dec 1: 10000
+    call   SCMPN
+    given  R7=10000, D=1, mem[NMODE]=0
+    expect out == "10000"
+
+test dec 1: 12345
+    call   SCMPN
+    given  R7=12345, D=1, mem[NMODE]=0
+    expect out == "12345"
+
+test dec 1: 20005 keeps the zeros between digits
+    call   SCMPN
+    given  R7=20005, D=1, mem[NMODE]=0
+    expect out == "20005"
+
+test dec 1: largest number
+    call   SCMPN
+    given  R7=65535, D=1, mem[NMODE]=0
+    expect out == "65535", calls.SCMPC == 5
+
+; ===== decimal, one byte, all digits (code 2)
+
+test dec 2: zero
+    call   SCMPN
+    given  R7=0, D=2, mem[NMODE]=0
+    expect out == "000", calls.SCMPC == 3
+
+test dec 2: 7
+    call   SCMPN
+    given  R7=7, D=2, mem[NMODE]=0
+    expect out == "007"
+
+test dec 2: 99
+    call   SCMPN
+    given  R7=99, D=2, mem[NMODE]=0
+    expect out == "099"
+
+test dec 2: 255
+    call   SCMPN
+    given  R7=255, D=2, mem[NMODE]=0
+    expect out == "255"
+
+test dec 2: high byte of R7 is ignored
+    call   SCMPN
+    given  R7=#1207, D=2, mem[NMODE]=0
+    expect out == "007"
+
+; ===== decimal, two bytes, all digits (code 3)
+
+test dec 3: zero
+    call   SCMPN
+    given  R7=0, D=3, mem[NMODE]=0
+    expect out == "00000", calls.SCMPC == 5
+
+test dec 3: 7
+    call   SCMPN
+    given  R7=7, D=3, mem[NMODE]=0
+    expect out == "00007"
+
+test dec 3: 256
+    call   SCMPN
+    given  R7=256, D=3, mem[NMODE]=0
+    expect out == "00256"
+
+test dec 3: 10000
+    call   SCMPN
+    given  R7=10000, D=3, mem[NMODE]=0
+    expect out == "10000"
+
+test dec 3: 65535
+    call   SCMPN
+    given  R7=65535, D=3, mem[NMODE]=0
+    expect out == "65535"
+
+; ===== hex, one byte, zeros suppressed (code 0)
+
+test hex 0: zero prints one digit
+    call   SCMPN
+    given  R7=0, D=0, mem[NMODE]=1
+    expect out == "0", calls.SCMPC == 1
+
+test hex 0: 7
+    call   SCMPN
+    given  R7=#07, D=0, mem[NMODE]=1
+    expect out == "7"
+
+test hex 0: A is a letter
+    call   SCMPN
+    given  R7=#0A, D=0, mem[NMODE]=1
+    expect out == "A"
+
+test hex 0: 10
+    call   SCMPN
+    given  R7=#10, D=0, mem[NMODE]=1
+    expect out == "10"
+
+test hex 0: FF
+    call   SCMPN
+    given  R7=#FF, D=0, mem[NMODE]=1
+    expect out == "FF"
+
+test hex 0: high byte of R7 is ignored
+    call   SCMPN
+    given  R7=#1207, D=0, mem[NMODE]=1
+    expect out == "7"
+
+test hex 0: low byte AB with a high byte
+    call   SCMPN
+    given  R7=#12AB, D=0, mem[NMODE]=1
+    expect out == "AB"
+
+; ===== hex, two bytes, zeros suppressed (code 1)
+
+test hex 1: zero
+    call   SCMPN
+    given  R7=0, D=1, mem[NMODE]=1
+    expect out == "0", calls.SCMPC == 1
+
+test hex 1: F
+    call   SCMPN
+    given  R7=#000F, D=1, mem[NMODE]=1
+    expect out == "F"
+
+test hex 1: AB
+    call   SCMPN
+    given  R7=#00AB, D=1, mem[NMODE]=1
+    expect out == "AB"
+
+test hex 1: 100
+    call   SCMPN
+    given  R7=#0100, D=1, mem[NMODE]=1
+    expect out == "100"
+
+test hex 1: FFF
+    call   SCMPN
+    given  R7=#0FFF, D=1, mem[NMODE]=1
+    expect out == "FFF"
+
+test hex 1: 1000
+    call   SCMPN
+    given  R7=#1000, D=1, mem[NMODE]=1
+    expect out == "1000"
+
+test hex 1: ABCD
+    call   SCMPN
+    given  R7=#ABCD, D=1, mem[NMODE]=1
+    expect out == "ABCD"
+
+test hex 1: FFFF
+    call   SCMPN
+    given  R7=#FFFF, D=1, mem[NMODE]=1
+    expect out == "FFFF", calls.SCMPC == 4
+
+; ===== hex, one byte, all digits (code 2)
+
+test hex 2: zero
+    call   SCMPN
+    given  R7=0, D=2, mem[NMODE]=1
+    expect out == "00", calls.SCMPC == 2
+
+test hex 2: 7
+    call   SCMPN
+    given  R7=#07, D=2, mem[NMODE]=1
+    expect out == "07"
+
+test hex 2: AB
+    call   SCMPN
+    given  R7=#AB, D=2, mem[NMODE]=1
+    expect out == "AB"
+
+test hex 2: high byte of R7 is ignored
+    call   SCMPN
+    given  R7=#1234, D=2, mem[NMODE]=1
+    expect out == "34"
+
+; ===== hex, two bytes, all digits (code 3)
+
+test hex 3: zero
+    call   SCMPN
+    given  R7=0, D=3, mem[NMODE]=1
+    expect out == "0000", calls.SCMPC == 4
+
+test hex 3: 7
+    call   SCMPN
+    given  R7=#0007, D=3, mem[NMODE]=1
+    expect out == "0007"
+
+test hex 3: 00AB
+    call   SCMPN
+    given  R7=#00AB, D=3, mem[NMODE]=1
+    expect out == "00AB"
+
+test hex 3: every digit 0-F, in two numbers
+    call   SCMPN
+    given  R7=#0123, D=3, mem[NMODE]=1
+    expect out == "0123"
+
+test hex 3: 4567
+    call   SCMPN
+    given  R7=#4567, D=3, mem[NMODE]=1
+    expect out == "4567"
+
+test hex 3: 89AB
+    call   SCMPN
+    given  R7=#89AB, D=3, mem[NMODE]=1
+    expect out == "89AB"
+
+test hex 3: CDEF
+    call   SCMPN
+    given  R7=#CDEF, D=3, mem[NMODE]=1
+    expect out == "CDEF"
+
+; ===== the same number in both modes
+
+test the mode switch changes the output
+    call   SCMPN
+    given  R7=#0100, D=1, mem[NMODE]=0
+    expect out == "256"
+
+test any non-zero NMODE is not decimal
+    call   SCMPN
+    given  R7=#0100, D=1, mem[NMODE]=1
+    expect out == "100"
+
+; ===== how many characters, over many numbers (R7 is checked by "keeps all")
+
+forall SCMPN R7 in edges + random(300)
+    given  D=3, mem[NMODE]=0
+    expect calls.SCMPC == 5
+
+forall SCMPN R7 in edges + random(300)
+    given  D=3, mem[NMODE]=1
+    expect calls.SCMPC == 4
+
+forall SCMPN R7 in edges + random(300)
+    given  D=2, mem[NMODE]=0
+    expect calls.SCMPC == 3
+
+forall SCMPN R7 in edges + random(300)
+    given  D=2, mem[NMODE]=1
+    expect calls.SCMPC == 2
+
+forall SCMPN R7 in edges + random(300)
+    given  D=1, mem[NMODE]=0
+    expect calls.SCMPC >= 1, calls.SCMPC <= 5
+
+forall SCMPN R7 in edges + random(300)
+    given  D=1, mem[NMODE]=1
+    expect calls.SCMPC >= 1, calls.SCMPC <= 4

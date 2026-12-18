@@ -19,7 +19,7 @@ INC		= ..\include\macros.inc scmwork.inc
 APP		= $(OUT_DIR)\maincontrol.obj $(OUT_DIR)\acceptnum.obj $(OUT_DIR)\message.obj \
 		  $(OUT_DIR)\multdiv.obj $(OUT_DIR)\printnum.obj $(OUT_DIR)\scminout.obj \
 		  $(OUT_DIR)\substitute.obj $(OUT_DIR)\serialio.obj $(OUT_DIR)\scmutil.obj \
-		  $(OUT_DIR)\scmlocate.obj $(OUT_DIR)\scmhelp.obj \
+		  $(OUT_DIR)\scmlocate.obj $(OUT_DIR)\scmdisasm.obj $(OUT_DIR)\scmhelp.obj \
 		  $(OUT_DIR)\scmmemory.obj $(OUT_DIR)\scmrexam.obj $(OUT_DIR)\scmwork.obj 
 
 .SUFFIXES:
@@ -32,12 +32,12 @@ APP		= $(OUT_DIR)\maincontrol.obj $(OUT_DIR)\acceptnum.obj $(OUT_DIR)\message.ob
 # tools are newer than the stamp; "nmake test" reruns them all.
 TEST1802	= $(TLDIR1)\test1802.exe
 TESTS		= $(OUT_DIR)\multdiv.ok $(OUT_DIR)\message.ok $(OUT_DIR)\acceptnum.ok \
-		  $(OUT_DIR)\scmutil.ok $(OUT_DIR)\scmlocate.ok
+		  $(OUT_DIR)\scmutil.ok $(OUT_DIR)\scmlocate.ok $(OUT_DIR)\printnum.ok
 
 all: $(TESTS) $(OUT_DIR)\scm.hex
 
 test:
-	$(TEST1802) multdiv.t1802 message.t1802 acceptnum.t1802 scmutil.t1802 scmlocate.t1802
+	$(TEST1802) multdiv.t1802 message.t1802 acceptnum.t1802 scmutil.t1802 scmlocate.t1802 printnum.t1802
 
 {.\}.t1802{$(OUT_DIR)\}.ok:
 	@if not exist "$(OUT_DIR)" mkdir "$(OUT_DIR)"
@@ -53,6 +53,8 @@ $(OUT_DIR)\acceptnum.ok: acceptnum.t1802 acceptnum.asm scmwork.inc multdiv.asm \
 $(OUT_DIR)\scmutil.ok: scmutil.t1802 scmutil.m18 scmwork.inc $(TEST1802) $(AS) $(M18)
 $(OUT_DIR)\scmlocate.ok: scmlocate.t1802 scmlocate.asm scmutil.m18 scmutil.inc scmwork.inc \
 		$(TEST1802) $(AS) $(M18)
+$(OUT_DIR)\printnum.ok: printnum.t1802 printnum.asm scmwork.asm scmwork.inc $(INC) \
+		$(TEST1802) $(AS)
 
 # Includes, so a change to one reassembles the modules that use it.
 $(OUT_DIR)\acceptnum.obj: scmwork.inc

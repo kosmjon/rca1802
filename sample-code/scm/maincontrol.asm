@@ -6,7 +6,8 @@
 ;
             EXTRN SCMIC, SCMPC, GNMSG, SCMPN
             EXTRN BSINIT, SERIN, SEROUT, TOUPPER;
-            EXTRN DUMP, FILL, MOVE, SCMLOCATE, REXAM, SCMHELP
+            EXTRN DUMP, FILL, MOVE, SCMLOCATE, REXAM 
+            EXTRN DISASM, SCMHELP
 ;
             INCLUDE "../include/macros.inc"
             INCLUDE "SCMWORK.INC"
@@ -279,7 +280,6 @@ SUBM:       ;
 READ:       ;
 GOTO:       ;
 CALC:       ;
-DISAS:      ;
 ;
 NOTIMPL:    LDI 2;
             PLO R1
@@ -356,7 +356,7 @@ CMDE:       LDI '*';
 CMDT:  ;TABLE OF SYSTEM MONITOR COMMANDS
 ;
             DB 'A';
-            DW DISAS;       1802 DISASSEMBLER
+            DW DISASM;      1802 DISASSEMBLER
             DB 'B';
             DW BRKPT;       Add/remove breakpoint
             DB 'C';

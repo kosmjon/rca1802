@@ -88,6 +88,7 @@ FOUND:  (R9++):D ;LDA R9          ; GET CODE FOR TYPE OF OP
         @XSPAC      ; ELSE SPACE OVER
         @OPOUT      ; PRINT MNEMONIC
         /MLOOP
+;        
 OPRND:  SHR
         LBZ BYTE1       ; TO SINGLE OPERAND ROUTINE
         SHR
@@ -100,6 +101,7 @@ OPRND:  SHR
         LDA R7
         @CON2       ; GET INSTRUCTION, PRINT LOW HALF
         LBR MLOOP
+;        
 BYTE2:  LDA R7          ; GET FIRST OPERAND
         @CONHXA     ; CONVERT AND WRITE IT
         LDN R7          ; SECOND OPERAND
@@ -114,6 +116,7 @@ BYTE2:  LDA R7          ; GET FIRST OPERAND
 LAST:   LDA R7
         @CONHXA     ; PRINT OPERAND
         //MLOOP
+;        
 BYTE1:  LDN R7
         @CONHXA
         @XSPAC

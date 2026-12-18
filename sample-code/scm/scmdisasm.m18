@@ -1,0 +1,140 @@
+        ORG 0x0000
+;
+; TITLE('DISASSEMBLER CORE') 12/20/81
+;*------------------------------------------------------------
+; 1802 Disassembler
+;   ENTRY: R8 contains the starting address
+;          R9 contains ending address 
+;   EXIT:  Disassembly has been output
+;   USES:  D,R7,R8,R9,RA,RB.0,RF
+;
+            INCLUDE "SCMUTIL.INC"
+            EXTRN SCMPN, SCMPC;
+;
+OPPTR==RA
+;
+            PROC DISASMCMD
+            PUBLIC DISASM;
+;
+DISASM:     ;
+;
+            @RDRANGE;               Start and end into R8,R9
+;
+;*--- MAIN LOOP
+;
+MLOOP:      @CHKEND;                check if done
+            D<>0? //.go;
+            RETN;
+;
+.go:        @CRLF;                  SKIP A LINE
+;
+            R8:R7;
+            3:D;
+            @SCMPN;                 Print current address
+            @OMESS;
+            DB '  ',0;              PRINT 2 SPACES
+;
+            OPCODES:OPPTR;
+            (R8):R7.0;              GET BYTE FROM ADDR ENTERED
+            0:D;
+            @SCMPN;                 Print it
+            8:RB.0;                 Assume max 8 spaces.
+            (R8++):D:(R2);          and save at stack bottom
+;
+NEXT:       (RA++):D;               GET OP FROM TABLE
+            SD;                     COMPARE THEM VIA SUB
+            D=0? //FOUND;
+            DF=0? //BACK1;          IF MINUS WE PASSED IT (handles gaps)
+            RA+3:RA;
+            RA+2:RA;                SKIP TO NEXT OP 6-bytes/entry
+            //NEXT;                  AND TRY IT
+BACK1:      RA-6:RA;
+;
+FOUND:      (RA++):D;               GET CODE FOR TYPE OF OP
+            D<>0? //OPRND;          IF OPERAND WHICH ONE
+            @XSPAC;                 ELSE NO operand so SPACE OVER
+            @OPOUT;                 PRINT MNEMONIC and loop
+            //MLOOP;
+;
+OPRND:      SHR;
+            D=0? //ONEBYTOP;        TO SINGLE OPERAND ROUTINE
+            SHR;
+            D=0? //TWOBYTOP;        TO DOUBLE OPERAND
+            R8--;                   MUST BE REGISTER OPERAND
+            @XSPAC;                 SPACE OVER
+            @OPOUT;                 PRINT OP
+            @OMESS
+            DB ' R',0;              PRINT A SPACE AND "R"
+            (R8++):D;
+            @PLOW;                  GET INSTRUCTION, PRINT LOW HALF
+            //MLOOP;
+;
+TWOBYTOP:   (R8++):D;               GET FIRST OPERAND
+            @CONHXA;                CONVERT AND WRITE IT
+            (R8):D;                 SECOND OPERAND
+            @CONHXA
+            R8--;                   POINT BACK TO OP
+            @XSPAC;                 SPACE OVER AND..
+            @OPOUT;                 PRINT MNEMONIC
+            @OMESS
+            DB ' #',0;              PRINT A SPACE AND "#"
+            (R8++):D
+            @CONHXA;
+LAST:       (R8++):D
+            @CONHXA;                PRINT OPERAND
+            //MLOOP;
+;
+ONEBYTOP:   (R8):D;
+            @CONHXA;
+            @XSPAC;
+            @OPOUT;
+            @OMESS;
+            DB ' #',0;
+            //LAST;
+;
+; ---- SUBROUTINES
+;
+; OPOUT  SUB TO WRITE THE OPCODE MNEMONIC FROM TABLE
+;
+OPOUT:      4:RE.0;                 RE IS CHAR COUNT
+OP1:        (RA++):D;               GET CHAR
+            @SCMPC;
+            RE-1:RE;
+            RE.0:D;                 PRINT IT AND DEC COUNT
+            D<>0? //OP1;            IF NOT DONE DO MORE
+            RETN;
+;
+; CONHXA  SUB TO CONVERT BYTE IN D TO TWO ASCII
+;         CHARACTERS AND PRINT THEM
+;
+CONHXA:     @CON1;                  CONVERT/PRINT HIGH HALF
+            GLO RF;                 GET SAVED COPY OF BYTE
+            //CON2;                  DO LOW HALF
+CON1:       PLO RF;                 SAVE BYTE TO RF.0
+            D>>4:D;                 High nibble
+CON2:       ANI #0F;                MASK OFF UPPER NYBBLE
+            ADI #F6
+            LSNF
+            ADI #07
+            SMI #C6;                DO CONVERSION
+            PHI RF;                 PUT RESULT TO OUTPUT SHUTTLE
+            DEC RB;                 DECREASE SPACES-TO-PRINT COUNT SIDE-EFFECT!!
+            //SCMPC;                PRINT IT
+;
+; XSPAC  Write RB.0 spaces.
+;   ENTRY: RB.0 has number of spaces to print
+;   EXIT:  That many spaces were printed.
+;   USES: D,RB.0,RF.1
+;
+XSPAC:      ' ':RF.1
+.loop:      RF.1:D;
+            @SCMPC
+            RB--;
+            RB.0:D;                 DECREASE COUNT
+            D<>0? //.loop
+            RETN;
+;
+            INCLUDE "../disasm/disassembler-ops.asm"
+;
+            ENDP        
+            END

@@ -13,18 +13,18 @@
 ;
 SCALLE: SEP R3;                 R3 POINTS TO SUBROUTINE
 SCALL:  SEX R2;                 X = STACK
-        PHI RF ; Preserve D in RF.1
-        GHI R6 ; R6:STK
+        PHI RF;                 Preserve D in RF.1
+        GHI R6;                 R6:STK
         STXD
         GLO R6
-        STXD ; and R6
-        GHI R3 ; R3:R6
+        STXD;
+        GHI R3;                 R3:R6
         PHI R6
         GLO R3
         PLO R6
-        LDA R6 ; (R6++):R3.1
+        LDA R6;                 (R6++):R3.1
         PHI R3
-        LDA R6 ; (R6++):R3.0
+        LDA R6;                 (R6++):R3.0
         PLO R3
         GHI RF
         LBR SCALLE ; BRANCH TO EXITA
@@ -33,16 +33,16 @@ SCALL:  SEX R2;                 X = STACK
 ;
 SRETNE: SEP R3
 SRETN:  SEX R2;                 X = STACK
-        PHI RF ; SAVE D
-        GHI R6 ; R6:R3
+        PHI RF;                 SAVE D
+        GHI R6;                 R6:R3
         PHI R3
         GLO R6
         PLO R3
-        IRX ; STK:R6
+        IRX;                    STK:R6
         LDXA
         PLO R6
         LDX
         PHI R6
         GHI RF;                 Restore D from RF.1
-        LBR SRETNE ; BRANCH TO EXITR. THIS WILL CAUSE
+        LBR SRETNE ;            BRANCH TO EXITR. THIS WILL CAUSE
 ;                                execution to resume after call.

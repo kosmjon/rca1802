@@ -20,29 +20,27 @@ DUMP:       @OMESS;
 ;
 ;       ENTRY:  No significant conditions.
 ;       EXIT:   D<>0 if bad input, =0 if all good.
-;               R8,R9,RD destroyed.
+;               R8,R9,RD,RF.0 destroyed.
 ;
             PUBLIC FILL;
 FILL:       ;
-            @OMESS
-            DB #0D,#0A,'Fill',0;
-;
-            'X':D;
-            @SEROUT;
-            RETN;
-;
-            @RDRANGE
-            @SCMIC
-            D<>','? //.exit
-            @RDBYTE
-            D:RF.0
-            while {
-                RF.0:D
-                D:(R8)
-                @CHKEND
-                R8++
+            @RDRANGE;           Get start,end into R8, R9
+            D<>0? //.exit;      Quit if bad input
+;            
+.nxtch:     @SCMIC;             Ignore spaces get comma
+            D? { ','://.byte ' '://.nxtch }
+            1:D;
+            //.exit;            Bad input.
+.byte:      @RDBYTE;        
+            ;;TODO: error check
+            D:RF.0;             Save byte
+            while //{
+                RF.0:(R8);      Store byte (R8)
+                @CHKEND;         and loop while R8<R9
+                D=0? //break;
+                R8++;
             }
-            0:D;
+            0:D;                Return success code.
 .exit:      RETN;
 ;            
 ; ---- SCM MOVE MEMORY

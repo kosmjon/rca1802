@@ -34,6 +34,27 @@ EQUAL:      '=':D;
 SPACE:      ' ':D
             //SCMPC;                Hidden RETN 
 ;
+; PADCHAR: PAD WITH GIVEN ASCII CHARACTER.
+;   ENTRY: D contains the ASCII char
+;          RB.0 contains the count            
+; INDENT: PAD with spaces.
+;   ENTRY: RB.0 contains the count
+;   USES: D, RB.1, RF.1
+;  
+            PUBLIC PADCHAR;
+PADCHAR:    D:RF.1;
+            >>;
+            PUBLIC INDENT;
+INDENT:     ' ':RF.1
+            RB.0:STK;
+.loop:      RF.1:D
+            @SCMPC
+            RB--;
+            RB.0:D;          DECREASE COUNT
+            D<>0? //.loop;
+            STK:RB.0;
+            RETN;
+;
 ; ---- toUpperCase
 ;
 ;       ENTRY: D is ascii char
@@ -82,11 +103,14 @@ HEXVAL:     D-'A':D
 ;
 ; ---- Print D as two hex digits; PNIB prints the high nibble, PLOW the low ---
 ;
+            PUBLIC PHEX
 PHEX:       @PNIB
             RF.0:D                   ; PNIB parked the original byte in RF.0
             /PLOW
+            PUBLIC PNIB
 PNIB:       D:RF.0
             D>>4:D
+            PUBLIC PLOW;
 PLOW:       D&#0F:D
             D+#F6:D
             DF=0? >>                ; digits skip the +7 that makes A-F

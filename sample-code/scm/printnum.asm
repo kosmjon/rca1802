@@ -8,7 +8,7 @@
 ; IN A REGISTER INTO EXTERNAL DECIMAL/HEX FORMAT AND PRINTS
 ; IT ON THE ASSIGNED OUTPUT DEVICE(S).
 ;
-; ENTRY: D CONTAINS A CODE FOR THE INPUT/OUTPUT FORMAT.
+; ENTRY: D and RF.1 CONTAINS A CODE FOR THE INPUT/OUTPUT FORMAT.
 ;          0 - SINGLE BYTE INPUT, ZER0 SUPRESSED OUTPUT.
 ;          1 - TWO BYTE INPUT, ZERO SUPRESSED OUTPUT.
 ;          2 - SINGLE BYTE INPUT, NON-ZERO SUPRESSED OUTPUT.
@@ -19,7 +19,6 @@
 ;          1 - HEXADECIMAL.
 ;
 ; EXIT:  THE NUMBER HAS BEEN PRINTED.
-;        RA.0 IS DESTROYED.
 ;
             INCLUDE "../include/macros.inc"
             INCLUDE "SCMWORK.INC";
@@ -30,8 +29,8 @@
 ;
 SCMPN:;     ENTRY.
 ;
-            PLO RA;             SAVE ENTRY PARAMETER.
-;
+            GLO RA;
+            STXD;
             GLO R9
             STXD
             GHI R8
@@ -43,6 +42,9 @@ SCMPN:;     ENTRY.
             GLO R7
             STXD;               SAVE WORK REGISTERS.
 ;
+            GHI RF;
+            PLO RA;
+;            
             ILOAD R8, NMODE;
             LBZ PNUMD;          SELECT DECIMAL/HEX ROUTINE.
 ;
@@ -169,8 +171,10 @@ PNUMR:      IRX
             PLO R8
             LDXA
             PHI R8
-            LDX
+            LDXA
             PLO R9;             RESTORE WORK REGISTERS
+            LDX;
+            PLO RA;
             RETN;               AND RETURN.
 ;
 ;* ---- MODULE REVISION HISTORY -----------------------*
