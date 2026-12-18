@@ -4,8 +4,7 @@
 ;*------------------------------------------------*
 ; SYSTEM MONITOR:  MAIN CONTROL ENTRY, EXIT
 ;
-            EXTRN SCMIC, SCMPC, GNMSG, SCMPN
-            EXTRN BSINIT, SERIN, SEROUT, TOUPPER;
+            EXTRN SCMIC, SCMPC, GNMSG, SCMPN, SEROUT;
             EXTRN DUMP, FILL, MOVE, SCMLOCATE, REXAM 
             EXTRN DISASM, SCMHELP
 ;
@@ -168,11 +167,8 @@ BPENT:      DEC R2;         Can't assume stack points to free spot so make one.
 ;
 RESET:      PTR R4, SCALL;  INIT SCRT REGISTERS
             PTR R5, SRETN
-            CALL BSINIT;    Init serial I/O for output to VID-1 terminal
 ;
-;;SLOOP:      CALL SERIN;   Quick test of char in and echo
-;;            CALL TOUPPER;
-;;            CALL SEROUT;
+;;SLOOP:      CALL SCMIC;   Quick test of char in and echo
 ;;            LBR SLOOP;
 ;
             LDI #00
@@ -213,7 +209,9 @@ RESET:      PTR R4, SCALL;  INIT SCRT REGISTERS
             CALL SCMPN;     DISPLAY BP ADDRESS
             LBR RES1
 ;
-NOBRK:      CALL GNMSG;     ENTRY CAME FROM RESET, 
+NOBRK:      LDI #0C;
+            CALL SEROUT;    Clear the screen
+            CALL GNMSG;     ENTRY CAME FROM RESET, 
 ;                           DISPLAY RESET MESSAGE
 ;
 RES1:       CALL RPLC;      RESTORE ANY LEFTOVER BREAKPOINTS
@@ -306,7 +304,6 @@ SKIP:       CALL SCMIC;     ACCEPT A CHARACTER
             GHI RF;
             SMI #21
             BL SKIP;        IGNORE BLANKS AND OTHER INVALIDS
-;TODO: force to uppercase
 ;
 ;TODO: accept entire line, then pass entire line to correct handler.
 ;where/how to store? small line buffer in work area?

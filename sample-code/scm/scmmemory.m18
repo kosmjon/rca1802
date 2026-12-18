@@ -2,17 +2,53 @@
 ; ---- SCM DUMP, FILL and MOVE MEMORY
 ;
             INCLUDE "SCMUTIL.INC"
-            EXTRN SCMIN, SCMIC, SCMPC, SEROUT;
+            EXTRN SCMIN, SCMIC, SCMPC;
             PROC SCMMEMORY
 ;
 ; ---- SCM DUMP MEMORY
 ;
-            PUBLIC DUMP;
-DUMP:       @OMESS;
-            DB #0D,#0A,'Dump Memory Enter addr16,len16',#3A,#20,0;
-;   Note: mol1802 needs fix to allow literal : within string.                
+ADDR==R8
+ASCP==R7
 ;
-            RETN;
+            PUBLIC DUMP;
+DUMP:       @RDRANGE
+            @CRLF;
+.dloop:     @CHKEND
+            D=0? //.exit;
+            @CRLF
+            ADDR:ASCP;              Remember the line start for the ASCII column
+            @PADDR; 
+.hexloop:   @CHKEND
+            DF=0? //{@SPACE*2, //.hexchk}
+            (ADDR):D
+            @PHEX
+.hexchk:    ADDR.0:D
+            D&#0F:D
+            D=#0F? //.ascii;        16 bytes yet?
+            ADDR++;
+            D>>1:D
+            DF=0? //{ @SPACE };       A space after every second byte
+            //.hexloop
+;
+.ascii:     @SPACE
+            @LPAREN;
+            ASCP:ADDR;
+.asloop:    @CHKEND
+            DF=0? //{@SPACE, //.aschk}
+            (ADDR)-' ':D
+            D<#5F? //.asprn;        Printable if 0x20 <= c < 0x7F
+            '.':D ;                 Otherwise a dot
+            > ;                     Skip the reload below
+.asprn:     (ADDR):D
+            @SCMPC
+.aschk:     ADDR.0:D
+            ADDR++;
+            D&#0F:D
+            D<>#0F? //.asloop;
+            @RPAREN;
+            //.dloop;
+;
+.exit:      RETN;
 ;
 ; ---- SCM FILL MEMORY
 ;
@@ -24,23 +60,23 @@ DUMP:       @OMESS;
 ;
             PUBLIC FILL;
 FILL:       ;
-            @RDRANGE;           Get start,end into R8, R9
-            D<>0? //.exit;      Quit if bad input
+            @RDRANGE;               Get start,end into R8, R9
+            D<>0? //.exit;          Quit if bad input
 ;            
-.nxtch:     @SCMIC;             Ignore spaces get comma
+.nxtch:     @SCMIC;                 Ignore spaces get comma
             D? { ','://.byte ' '://.nxtch }
             1:D;
-            //.exit;            Bad input.
-.byte:      @RDBYTE;        
+            //.exit;                Bad input.
+.byte:      @RDBYTE;                Get byte to write
             ;;TODO: error check
-            D:RF.0;             Save byte
+            D:RF.0;                 Save byte
             while //{
-                RF.0:(R8);      Store byte (R8)
-                @CHKEND;         and loop while R8<R9
+                RF.0:(R8);          Store byte (R8)
+                @CHKEND;            and loop while R8<R9
                 D=0? //break;
                 R8++;
             }
-            0:D;                Return success code.
+            0:D;                    Return success code.
 .exit:      RETN;
 ;            
 ; ---- SCM MOVE MEMORY
@@ -50,6 +86,14 @@ MOVE:       @OMESS;
             DB #0D,#0A,'Move Memory Enter src16,dest16,len16',#3A,#20,0;
 ;
             RETN;
+;
+; ---- Print the address followed by ": " -------------------------------------
+PADDR:      ADDR.1:D
+            @PHEX
+            ADDR.0:D
+            @PHEX
+            @COLON
+            //SPACE
 ;
             ENDP
             END

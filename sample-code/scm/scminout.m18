@@ -16,9 +16,10 @@ PRTRDY  == EF1
 ;             D = Key code
 ;
 ;       BUGS: should just return char without echoing to screen or printer
+;       Or we should have separate entry points and/or flags to decide
+;       echo-none, echo-screen, echo-printer, echo-both
 ;
 SCMIC:  KEYRDY=0? /.;                   Wait for a keypress
-        RF.0:STK;
         KBD:(R2);                       INP 5 -> (R2) and D
         D:STK;
         D^'\r':D;
@@ -27,7 +28,6 @@ SCMIC:  KEYRDY=0? /.;                   Wait for a keypress
         D:STK;
         @SEROUT;
         STK:RF.1;
-        STK:RF.0;
 ;;        /SCMPC;                       Fall thru echo to printer and return
 ;
 ; ---- Output character to the printer
@@ -35,7 +35,7 @@ SCMIC:  KEYRDY=0? /.;                   Wait for a keypress
 ;
 SCMPC:  D:(R2);                         Char staged for OUT
         '\n'^(X):D;                      LF?
-        D=0? /.done;                     skip LF
+        D=0? /.done;                     If so, skip it
         PRTRDY=0? /.                    wait for the printer
         (R2):PRT;                        OUT 3, then put R2 back
 .done:  RF.1:D;                         return the char in D

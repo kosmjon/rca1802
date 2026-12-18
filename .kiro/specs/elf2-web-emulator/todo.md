@@ -6,3 +6,5 @@ Not sure if this is possible or not.
 Button to key in LBR to 8000
 
 Button to remove all breakpoints at once
+
+Debugger Disassembler default-on option to assume SEP R4 is SCRT CALL and following two bytes are address.

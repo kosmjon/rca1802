@@ -125,7 +125,7 @@ BSRXSTOP    BDF     BSRXBIT
 ;
 ; ------------------------------------------------------------- SEROUT
 ;   Serial Output
-;       ENTRY:
+;       ENTRY: D is byte to send
 ;       EXIT:
 ;       USES: RC,RE,RF
 ;

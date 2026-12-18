@@ -18,10 +18,12 @@ OMESS:      (R6++):D;            GET CHAR
 ;
 ; ---- Output CRLF and other chars
 ;
-            PUBLIC CRLF, LFEED, LPAREN, RPAREN, COLON, SPACE, EQUAL
+            PUBLIC CRLF, LFEED, FFEED, LPAREN, RPAREN, COLON, SPACE, EQUAL
 CRLF:       '\r':D
             @SCMPC
 LFEED:      '\n':D;                 Line feed
+            >>
+FFEED:      #0C:D;                  Form feed / page eject.
             >>
 LPAREN:     '(':D;
             >>
@@ -136,6 +138,8 @@ RDADDR:     @RDBYTE
 ;           D=0 if all good, else bad input.
 ;           RD is destroyed.
 ;
+;TODO: start-end or start#len converted to start-end
+;
             PUBLIC RDRANGE;
 RDRANGE:    @RDADDR
             RD:R8;              Accept start address into R8
@@ -149,11 +153,25 @@ RDRANGE:    @RDADDR
 ; ---- Check if R8 == R9 ------------------------------------------------
 ;
 ;   ENTRY:  R8,R9 contain addresses
-;   EXIT:   D=0 if R8==R9, else D=1
+;   EXIT:   D=0 if R8>=R9, DF=0 if R8>R9, else D=1 if R8<R9
 ;           (R2) is destroyed
 ;
             PUBLIC CHKEND;
-CHKEND:     R9.1:(R2)
+CHKEND:     R9.0:(R2)
+            R8.0:D
+            SD
+            STXD
+            R9.1:(R2)
+            R8.1:D
+            SDB
+            D:(R2++)
+            DF=0? {0:D, //.exit};   R8 > R9
+            OR
+            D=0? //.exit        R8==R9
+            1:D;                R8 < R9
+.exit:      RETN;
+;
+CHKENDX:    R9.1:(R2)
             R8.1^(X):D;         XOR to compare high bytes
             D<>0? //.done;
             R9.0:(R2)

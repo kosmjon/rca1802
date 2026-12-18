@@ -152,7 +152,7 @@ CHKEND: LIMIT.1:(R2)
         D<>0? /.done
         LIMIT.0:(R2)
         ADDR.0^(X):D
-        D=0? //MLOOP
+        D=0? //MLOOP;                   Bad!!!
 .done:  RETN
 ;
 ; ---- Print the address followed by ": " -------------------------------------

@@ -86,7 +86,7 @@ REXAM:      R7,R8:STK;              Save work registers.
                 @SPACE;
                 R9++;
                 R9.0:D;
-                D=#10? break;    
+                D=#10? //break;    
             } 
 ;
 ; ---- Now Print D=, DF=, XP=, Q=

@@ -44,6 +44,11 @@ test CHKEND both bytes differ
     given  R8=#1234, R9=#4321
     expect D != 0
 
+test CHKEND R8 > R9
+    call   CHKEND
+    given  R8=#1235, R9=#1234
+    expect D=0
+
 test CHKEND leaves R8 and R9 alone
     call   CHKEND
     given  R8=#00FF, R9=#0100
