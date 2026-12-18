@@ -1,7 +1,9 @@
 ;
 ; ---- SCM DUMP, FILL and MOVE MEMORY
 ;
+            INCLUDE "../include/macros.inc"
             INCLUDE "SCMUTIL.INC"
+;
             EXTRN SCMIN, SCMIC, SCMPC;
             PROC SCMMEMORY
 ;
@@ -78,14 +80,65 @@ FILL:       ;
             }
             0:D;                    Return success code.
 .exit:      RETN;
-;            
-; ---- SCM MOVE MEMORY
 ;
+; ==============================================================================
+; MOVE: Overlap-safe 16-bit block memory move
+;   Entry: R8 = Source address (SRC)
+;          R9 = Destination address (DST)
+;          RD = Byte count (LEN)
+;   Exit:  R8, R9, RD modified; D, DF modified; X = 2 preserved
+;          D=0 if all good
+;         D=1 if bad input or 0-length given
+;
+;   BUGS: Must enter length as 4 hex digits
+; ==============================================================================
             PUBLIC MOVE;
-MOVE:       @OMESS;
-            DB #0D,#0A,'Move Memory Enter src16,dest16,len16',#3A,#20,0;
+MOVE:
+            @RDRANGE;               src,dest into R8,R9
+.nxtch:     @SCMIC;                 Ignore spaces get comma
+            D? { ','://.len ' '://.nxtch }
+.bad:       1:D;
+            //.exit;                Bad input.
+.len:       @RDADDR;                Actually 16-bit length into RD
+            RD.0:D;
+            D<>0? //.chk
+            RD.1:D
+            D=0? //.bad;            0 length is bad input
 ;
-            RETN;
+.chk:       @CHKEND;
+            DF=0? //.backset        R8>R9 must copy in reverse.
+            D=0? //.exit;           R8=R9 nothing to do
+;
+; ---- Simple forward move
+.fwd:       (R8++):(R9++);
+            RD--;
+            RD.0:D
+            D<>0? //.fwd;
+            RD.1:D
+            D<>0? //.fwd;
+            //.exit;
+;
+; ------------------------------------------------------------------------------
+; Backward Copy Setup: Advance R8 and R9 to (Base + LEN - 1)
+; ------------------------------------------------------------------------------
+.backset:   ;
+            RD--;                   Offset = LEN - 1 (safe because LEN >= 1)
+            ADD16M R8, RD;          R8 = R8 + RD
+            ADD16M R9, RD;          R9 = R9 + RD
+            RD++;                   Restore RD = LEN for loop counter
+;
+; ------------------------------------------------------------------------------
+; Backward Loop: Copy high-to-low using DEC
+; ------------------------------------------------------------------------------
+.back:      (R8--):D:(R9--);          Src to dest and dec both
+            RD--;
+            RD.0:D
+            D<>0? //.back;     Loop until count is 0.
+            RD.1:D
+            D<>0? //.back;
+            //.exit;
+;
+.exit:      RETN;
 ;
 ; ---- Print the address followed by ": " -------------------------------------
 PADDR:      ADDR.1:D

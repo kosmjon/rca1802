@@ -88,6 +88,20 @@ ADD16I  MACRO   REG, N
         PHI     REG
         ENDM
 ;
+; ADD16M REG1, REG2     reg1 = reg1 + reg2
+ADD16M  MACRO   REG1, REG2
+        GLO     REG2
+        STR     R2
+        GLO     REG1
+        ADD
+        PLO     REG1
+        GHI     REG2
+        STR     R2
+        GHI     REG1
+        ADC
+        PHI     REG1
+        ENDM
+;
 ; SUB16I reg, n       reg = reg - n (n 0-255), borrowing from the high byte
 ;                       GLO reg / SMI n / PLO reg / GHI reg / SMBI 0 / PHI reg
 SUB16I  MACRO   REG, N
