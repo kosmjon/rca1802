@@ -163,6 +163,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "dap-core"
+version = "0.1.0"
+dependencies = [
+ "elf2",
+ "serde_json",
+]
+
+[[package]]
+name = "dap1802"
+version = "0.1.0"
+dependencies = [
+ "asm1802",
+ "dap-core",
+ "elf2",
+ "serde_json",
+]
+
+[[package]]
 name = "digest"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -205,6 +223,7 @@ name = "elf2-wasm"
 version = "0.1.0"
 dependencies = [
  "asm1802",
+ "dap-core",
  "elf2",
  "mol1802",
  "serde",

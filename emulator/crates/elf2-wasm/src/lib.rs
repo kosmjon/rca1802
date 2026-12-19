@@ -10,6 +10,9 @@ use elf2::{Config, Event, Machine, StopReason, Switch};
 use serde_json::json;
 use wasm_bindgen::prelude::*;
 
+#[cfg(feature = "dap")]
+mod dap;
+
 /// Emulator version string.
 #[wasm_bindgen]
 pub fn version() -> String {
@@ -346,6 +349,8 @@ pub struct Emulator {
     m: Machine,
     events: Vec<u32>,
     last_stop_breakpoint: Option<u16>,
+    #[cfg(feature = "dap")]
+    dap: dap::State,
 }
 
 #[wasm_bindgen]
@@ -359,6 +364,8 @@ impl Emulator {
             m,
             events: Vec::with_capacity(256),
             last_stop_breakpoint: None,
+            #[cfg(feature = "dap")]
+            dap: dap::State::default(),
         })
     }
 

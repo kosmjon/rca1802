@@ -28,11 +28,21 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+      - name: Test the debug adapter feature
+        run: cargo test -p elf2-wasm --features dap
       - name: Check core builds for wasm32 (no_std)
         run: cargo build -p cdp1802 --target wasm32-unknown-unknown
       - name: Install wasm-pack
         run: cargo install wasm-pack --locked
       - name: Wasm smoke tests (Node.js)
         run: wasm-pack test --node crates/elf2-wasm
+      - name: Wasm smoke tests with the debug adapter (Node.js)
+        run: wasm-pack test --node crates/elf2-wasm --features dap
       - name: Wasm release build
         run: wasm-pack build crates/elf2-wasm --target web --release --out-dir ../../web/pkg
+      - name: Wasm build with the debug adapter
+        run: wasm-pack build crates/elf2-wasm --target web --release --out-dir ../../web/pkg-dap -- --features dap
+      - name: Worker tests, with and without the debug adapter (Node.js)
+        run: node web/test/dap-worker.mjs
+      - name: VS Code extension launch-file tests (Node.js)
+        run: node --test ../extensions/rca1802-debug/test/launch-files.test.js

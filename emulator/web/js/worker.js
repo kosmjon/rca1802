@@ -23,6 +23,13 @@
 //   {type: 'save-range', start, end, format}   reply {type: 'download', ...}
 //   {type: 'continue'}                     resume after a breakpoint
 //   {type: 'get-text', id}                 reply {type: 'text', id, text}
+//   VS Code debugging (only from the VS Code webview; needs the "dap" wasm build):
+//   {type: 'dap-attach', config?, roms?}   fresh machine, debug session on; reply 'dap-attached'
+//   {type: 'dap-launch', request, launch, machine?, fast?}  DAP launch request plus file contents;
+//                                          machine {config, roms} rebuilds the machine first
+//   {type: 'dap-request', request}         any other DAP request
+//   {type: 'dap-detach'}                   back to the machine saved before; reply 'dap-detached'
+//   replies: {type: 'dap-messages', messages} (DAP responses and events), 'dap-unavailable'
 //
 // Messages to the page:
 //   {type: 'ready', version, cps, restored}
@@ -37,6 +44,7 @@
 // keys a module worker by its full URL, so a new version fetches it all fresh.
 import init, { Emulator, version, assemble_files, assemble_files_from } from '../pkg/elf2_wasm.js';
 import { openDb, getAllRoms, getRom, putRom, deleteRom, getState, putState, deleteState, sha256Hex, hex4 } from './storage.js';
+import { DAP_BLOCKED, DAP_EXPLAIN, DAP_BLOCKED_MESSAGE } from './dap-guard.js';
 
 const SLICE = 20000;          // max cycles per run() call
 const MAX_CATCH_UP_MS = 50;   // never try to catch up more than this after a stall
@@ -107,6 +115,7 @@ function sendUpdate() {
     stoppedAt,
     paused,
     debug: debugInfo(state),
+    dap: dapAttached ? { running: emu.dap_running() } : null,
     cps,
     rate,
   }, transfer);
@@ -165,7 +174,9 @@ function runCycles(n) {
 function loop() {
   const now = performance.now();
   try {
-    if (stoppedAt < 0 && !paused) {
+    if (dapAttached) {
+      dapRun(now);
+    } else if (stoppedAt < 0 && !paused) {
       if (maxSpeed) {
         const end = now + 12;
         while (performance.now() < end && stoppedAt < 0 && !paused) runCycles(SLICE);
@@ -184,7 +195,7 @@ function loop() {
       lastPost = now;
       sendUpdate();
     }
-    if (now - lastSave >= AUTOSAVE_MS) {
+    if (!dapAttached && now - lastSave >= AUTOSAVE_MS) {
       lastSave = now;
       saveSnapshot();
     }
@@ -366,6 +377,137 @@ async function powerOn(useSnapshot) {
   return restored;
 }
 
+// ------------------------------------------------------------------ VS Code debugging
+// Dormant unless the page forwards 'dap-attach', which only the VS Code webview
+// does (see dap-bridge.js). While attached, VS Code owns run control and
+// breakpoints through the debug session inside the wasm Emulator, and the web
+// debugger and the messages that would replace the machine are ignored (see
+// dap-guard.js). The machine is a fresh power-on one, and the snapshot saved
+// before debugging is left alone and restored on detach. Design:
+// .kiro/specs/elf2-web-emulator/vscode-webview-debug.md
+let dapAttached = false;
+let dapSavedConfig = null;
+let dapSavedSpeed = null;
+
+// Events from the session's steps reach the screen, printer and serial monitor,
+// and the messages it queued go to VS Code.
+function dapFlush() {
+  for (const e of emu.events()) noteEvent(e);
+  const messages = JSON.parse(emu.dap_take_messages());
+  if (messages.length) post({ type: 'dap-messages', messages });
+}
+
+function dapFailure(request, command, e) {
+  post({
+    type: 'dap-messages',
+    messages: [{ type: 'response', request_seq: request && request.seq, success: false, command, message: errorText(e) }],
+  });
+}
+
+// A fresh power-on machine for the session: `machine.config` (a configuration JSON)
+// and `machine.roms` ([{name, base, bytes}]) replace the saved ones for its length.
+async function dapBuildMachine(machine) {
+  try {
+    if (machine && machine.config !== undefined) {
+      new Emulator(machine.config).free(); // validate first
+      if (dapSavedConfig === null) dapSavedConfig = config;
+      config = machine.config;
+    }
+    await powerOn(false);
+    for (const r of (machine && machine.roms) || []) emu.load_rom(r.name, parseAddr(r.base), r.bytes);
+  } catch (e) {
+    if (dapSavedConfig !== null) { config = dapSavedConfig; dapSavedConfig = null; }
+    throw e;
+  }
+  // The web debugger is off: its breakpoints stay in `breakpoints`, out of the machine.
+  for (const a of breakpoints) emu.set_breakpoint(a, false);
+  emu.dap_attach();
+  paused = false;
+  stoppedAt = -1;
+  debugOpen = false;
+}
+
+async function dapAttach(m) {
+  if (typeof emu.dap_attach !== 'function') {
+    post({ type: 'dap-unavailable', msg: 'This build of the emulator has no debug adapter (build with build-web-dap.cmd).' });
+    return;
+  }
+  if (dapAttached) await dapDetach(); // a new session replaces a stale one
+  try {
+    await dapBuildMachine(m);
+  } catch (e) {
+    post({ type: 'error', msg: `Could not start the debug session: ${errorText(e)}` });
+    return;
+  }
+  dapAttached = true;
+  post({ type: 'dap-attached' });
+}
+async function dapDetach() {
+  if (!dapAttached) return;
+  emu.dap_detach();
+  dapAttached = false;
+  if (dapSavedConfig !== null) { config = dapSavedConfig; dapSavedConfig = null; }
+  if (dapSavedSpeed !== null) { maxSpeed = dapSavedSpeed; dapSavedSpeed = null; }
+  paused = false;
+  stoppedAt = -1;
+  await powerOn(true); // back to the machine saved before debugging; re-applies web breakpoints
+  lastSave = performance.now();
+  post({ type: 'dap-detached' });
+}
+
+// `m.request` is the DAP launch request, `m.launch` the file contents. Optional:
+// `m.machine` ({config, roms}) rebuilds the machine for this program, and `m.fast`
+// runs at max speed for the session.
+async function dapLaunch(m) {
+  if (!dapAttached) return;
+  try {
+    if (m.fast !== undefined) {
+      if (dapSavedSpeed === null) dapSavedSpeed = maxSpeed;
+      maxSpeed = !!m.fast;
+    }
+    if (m.machine && (m.machine.config !== undefined || (m.machine.roms || []).length)) {
+      emu.dap_detach();
+      await dapBuildMachine(m.machine);
+    }
+    emu.dap_launch(JSON.stringify(m.request), JSON.stringify(m.launch));
+  } catch (e) {
+    dapFailure(m.request, 'launch', e);
+    return;
+  }
+  dapFlush();
+}
+async function dapRequest(m) {
+  if (!dapAttached) return;
+  let alive;
+  try {
+    alive = emu.dap_request(JSON.stringify(m.request));
+  } catch (e) {
+    dapFailure(m.request, m.request && m.request.command, e);
+    return;
+  }
+  dapFlush();
+  if (!alive) await dapDetach(); // the client disconnected
+}
+
+// One pass of the run loop while attached: run the session's CPU for the time
+// that has passed (or about 12 ms at max speed), the same pacing as normal runs.
+function dapRun(now) {
+  if (!emu.dap_running()) return;
+  const tick = (budget) => {
+    const spent = emu.dap_tick(budget);
+    dapFlush();
+    totalCycles += spent;
+    rateCycles += spent;
+    releaseInIfDue();
+  };
+  if (maxSpeed) {
+    const end = now + 12;
+    while (performance.now() < end && emu.dap_running()) tick(SLICE);
+  } else {
+    tick(Math.round(Math.min(now - last, MAX_CATCH_UP_MS) * cps / 1000));
+  }
+}
+
 // ------------------------------------------------------------------ messages
 function parseAddr(s) {
   const v = parseInt(String(s).replace(/^0x/i, ''), 16);
@@ -420,8 +562,16 @@ function saveRange(m) {
 }
 
 async function handle(m) {
+  if (dapAttached && DAP_BLOCKED.has(m.type)) {
+    if (DAP_EXPLAIN.has(m.type)) post({ type: 'error', msg: DAP_BLOCKED_MESSAGE });
+    return;
+  }
   switch (m.type) {
     case 'switch': emu.set_switch(m.sw, m.on); pixieDirty = true; break;
+    case 'dap-attach': await dapAttach(m); break;
+    case 'dap-detach': await dapDetach(); break;
+    case 'dap-launch': await dapLaunch(m); break;
+    case 'dap-request': await dapRequest(m); break;
     case 'in': pressIn(m.down); break;
     case 'hex': emu.hex_key(m.nibble); break;
     case 'key':
@@ -510,7 +660,10 @@ async function handle(m) {
       post({ type: 'loaded', msg: 'Power cycled: fresh machine with the enabled ROMs.' });
       break;
     }
-    case 'save-now': lastSave = performance.now(); await saveSnapshot(); break;
+    case 'save-now':
+      // Not while debugging: the saved machine is the one from before the session.
+      if (!dapAttached) { lastSave = performance.now(); await saveSnapshot(); }
+      break;
     case 'save-range': saveRange(m); break;
     case 'get-text': post({ type: 'text', id: m.id, text: emu.vid1_text() }); break;
     case 'assemble': {

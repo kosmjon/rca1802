@@ -15,6 +15,12 @@ mol1802 = { workspace = true }
 wasm-bindgen = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+dap-core = { workspace = true, optional = true }
+
+[features]
+# Debug Adapter Protocol session, for debugging from VS Code. Off by default, so the
+# normal web build is unchanged.
+dap = ["dep:dap-core"]
 
 [dev-dependencies]
 wasm-bindgen-test = "0.3"

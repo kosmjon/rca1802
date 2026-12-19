@@ -11,6 +11,7 @@ import { PixieScreen } from './pixie.js';
 import { Vid1Terminal, keyToCode } from './terminal.js';
 import { hex4 } from './storage.js';
 import { Debugger } from './debugger.js';
+import { setupDapBridge } from './dap-bridge.js';
 
 // Cache-busting build version, taken from this script's own ?v=... (stamped
 // into index.html at build time). The worker is loaded from a versioned URL so
@@ -22,7 +23,11 @@ const CONFIG_KEY = 'elf2.config';
 const params = new URLSearchParams(location.search);
 
 const status = document.getElementById('status');
-const worker = new Worker(new URL('./worker.js' + V, import.meta.url), { type: 'module' });
+// A page that cannot load the module worker by URL (the VS Code webview) provides
+// its own factory; every other page uses the worker file next to this script.
+const worker = window.elf2CreateWorker
+  ? window.elf2CreateWorker()
+  : new Worker(new URL('./worker.js' + V, import.meta.url), { type: 'module' });
 const send = (msg, transfer) => worker.postMessage(msg, transfer || []);
 
 const panel = new FrontPanel(send);
@@ -52,7 +57,9 @@ let textRequests = 0;
 const textWaiters = new Map();
 
 function setStatus(text, error = false) {
+  if (status.textContent === text && status.classList.contains('error') === error) return;
   status.textContent = text;
+  status.title = text; // the header may cut a long status short
   status.classList.toggle('error', error);
 }
 
@@ -75,6 +82,7 @@ worker.onmessage = (ev) => {
         ? 'Resumed the machine saved on your last visit.'
         : 'Fresh machine.';
       afterReady();
+      if (dapBridge) dapBridge.workerReady();
       break;
     case 'update': latest = m; break;
     case 'loaded': message(m.msg); break;
@@ -85,6 +93,12 @@ worker.onmessage = (ev) => {
       else localStorage.setItem(CONFIG_KEY, m.config);
       break;
     case 'download': download(m.name, m.data, m.mime); break;
+    case 'dap-attached':
+    case 'dap-detached':
+    case 'dap-unavailable':
+    case 'dap-messages':
+      if (dapBridge) dapBridge.fromWorker(m);
+      break;
     case 'text':
     case 'reply': {
       const done = textWaiters.get(m.id);
@@ -96,6 +110,9 @@ worker.onmessage = (ev) => {
   }
 };
 worker.onerror = (e) => setStatus(`worker failed: ${e.message}`, true);
+
+// Null (and nothing else here runs) unless the page is inside a VS Code webview.
+const dapBridge = setupDapBridge({ send, setStatus });
 
 let romsShown = null;
 function showRoms(json) {
@@ -125,9 +142,10 @@ function frame() {
       warn.textContent = `The CPU is running at ${hex4(u.state.pc)}, where there is no RAM or ROM (every byte reads FF). `
         + (JSON.parse(u.roms).length ? 'Check the ROM address.' : 'No ROM is loaded: choose the ROM file, tick "as ROM", and click Load.');
     }
-    if (u.stoppedAt >= 0) setStatus(`breakpoint at ${hex4(u.stoppedAt)}`);
+    if (u.dap) setStatus(`debugging in VS Code · ${u.dap.running ? 'running' : 'stopped'}`);
+    else if (u.stoppedAt >= 0) setStatus(`breakpoint at ${hex4(u.stoppedAt)}`);
     else if (u.paused) setStatus('stopped (debugger)');
-    else if (/^(breakpoint|stopped)/.test(status.textContent)) setStatus(readyText);
+    else if (/^(breakpoint|stopped|debugging)/.test(status.textContent)) setStatus(readyText);
   }
   requestAnimationFrame(frame);
 }
@@ -410,6 +428,11 @@ $('save-range').addEventListener('click', () => send({
 }));
 
 function download(name, data, mime) {
+  // The VS Code webview cannot download; its host provides a way to save instead.
+  if (window.elf2Download) {
+    window.elf2Download(name, data, mime);
+    return;
+  }
   const url = URL.createObjectURL(new Blob([data], { type: mime }));
   const a = document.createElement('a');
   a.href = url;
@@ -623,7 +646,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pagehide', () => send({ type: 'save-now' }));
 
 // For the browser console and automated tests.
-window.elf2 = { send, panel, pixie, term, debug };
+window.elf2 = { send, panel, pixie, term, debug, dap: dapBridge };
 
 // The starting configuration: a config saved in this browser (from the config
 // panel) wins; otherwise the project default from `config/default.json`;

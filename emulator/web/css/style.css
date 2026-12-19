@@ -23,7 +23,16 @@ header, footer { padding: 8px 16px; display: flex; gap: 16px; align-items: cente
 header h1 { font-size: 18px; margin: 0; }
 footer { font-size: 12px; }
 .dim { color: var(--dim); }
-.status { padding: 2px 8px; border-radius: 4px; background: var(--edge); }
+/* The status and speed texts change while running. Keep them on one line, and let
+   the status take the leftover width (cut with an ellipsis; the full text is its
+   tooltip), so a change in either never re-wraps the header and moves the page. */
+header { flex-wrap: nowrap; }
+header > * { white-space: nowrap; flex: none; }
+.status {
+  padding: 2px 8px; border-radius: 4px; background: var(--edge);
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
+#speed { min-width: 9ch; font-variant-numeric: tabular-nums; }
 .status.error { background: #7a1f1f; }
 #file-msg.error { color: #ff8a80; font-weight: 600; }
 .warning { background: #5a3a00; color: #ffd27a; padding: 6px 10px; border-radius: 4px; margin: 6px 0; }
@@ -134,10 +143,19 @@ h2 { font-size: 14px; margin: 0 0 8px; }
   font: bold 16px ui-monospace, monospace; cursor: pointer;
 }
 .keypad button:active, .keypad button.pressed { background: #b9b4a6; }
-.switches { display: grid; grid-template-columns: 72px; gap: 8px; align-content: start; }
-.switch { background: #444; color: #ddd; font-size: 13px; }
+/* RUN LOAD / IN MP: a 2x2 block beside the hex display, the same height as it.
+   The buttons are three quarters of the keypad key size. */
+.switches {
+  display: grid; grid-template-columns: repeat(2, 60px); grid-auto-rows: 34px;
+  gap: 8px 10px; align-content: center; align-self: center;
+}
+.switch, .in-button { height: auto; border-radius: 5px; }
+.switch { background: #444; color: #ddd; font-size: 11px; }
 .switch.on { background: #c43c2c; color: #fff; }
-.in-button { background: #2f6fbe; color: #fff; font-size: 13px; }
+.in-button { background: #2f6fbe; color: #fff; font-size: 11px; }
+/* While VS Code debugs, it owns RUN, LOAD and MP (see js/dap-bridge.js). They keep
+   their space, so IN stays where it is and nothing around it moves. */
+body.dap-attached .switch { visibility: hidden; }
 .in-button.pressed { background: #1c4a82; }
 
 canvas.pixie {

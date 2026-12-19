@@ -1,0 +1,112 @@
+# RCA 1802 Source-Level Debugger
+
+Debug 1802 assembly in VS Code / Kiro using the Elf II emulator. The extension
+starts `dap1802` (in `emulator/crates/dap1802`), a Debug Adapter Protocol server
+built on the same `elf2` machine model as the web emulator.
+
+## Where the program runs
+
+`"target"` in the launch configuration chooses:
+
+- **`"webview"` (default):** the web emulator, in a panel beside the editor. You get
+  the VID-1 screen and keyboard, printer, Pixie display and front panel while you
+  debug. The panel can be moved, resized or opened in its own window (*Move Editor
+  into New Window*). While a session runs, the web emulator's own debugger, load and
+  ROM panels are switched off; VS Code does run control, breakpoints, and register
+  and memory edits. The panel stays open when the session ends, as a normal emulator.
+- **`"standalone"`:** the `dap1802` adapter, with no window. Terminal output goes to
+  the Debug Console, and a console line starting with `>` is typed into the terminal.
+  Use it for headless runs and scripts.
+
+## Install
+
+1. Build the web emulator with the debug adapter, then the extension's page bundle:
+   - `emulator\build-web-dap.cmd`
+   - `npm install` and `npm run build` in this folder (writes `dist/webview`)
+2. For `"standalone"`: `cargo build --release -p dap1802` in `emulator/`. The extension
+   looks for `emulator/target/release/dap1802` (then `debug`) in the workspace, then on
+   `PATH`. Set `rca1802.adapterPath` to override.
+3. Install the extension: `npx @vscode/vsce package` in this folder, then
+   *Extensions: Install from VSIX...*. Or run it from source with
+   *Developer: Install Extension from Location...*.
+
+Rebuild step 1 whenever the web emulator or the debug core changes.
+## Launch configuration
+
+```jsonc
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "rca1802",
+      "request": "launch",
+      "name": "Debug 1802 program",
+      "program": "${workspaceFolder}/build/main.hex",
+      "listings": ["${workspaceFolder}/build/*.lst"],
+      "symbols": ["${workspaceFolder}/build/main.sym"],
+      "config": "${workspaceFolder}/emulator/config/default.json",
+      "cwd": "${workspaceFolder}",
+      "stopOnEntry": true
+    }
+  ]
+}
+```
+
+| Attribute | Meaning |
+|---|---|
+| `target` | `"webview"` (default) or `"standalone"`; see above. |
+| `program` | `.hex` file, or a flat `.bin` (then `loadAddress` is required). |
+| `listings` | Assembler listings (`asm1802 -l`). A file, a folder, or a pattern like `build/*.lst`. Default: `program` with `.lst`. |
+| `symbols` | Linker `.sym` files (`NAME ADDR`, hex). Default: `program` with `.sym`. |
+| `config` | Emulator configuration JSON. Default: the stock Elf II. |
+| `roms` | ROM images, each a path or `{ "file": ..., "base": "F000" }`. |
+| `entry` | Hex address or symbol to start at; `LBR entry` is keyed in at 0000. Default: the lowest loaded address, unless that is 0000. `"none"` leaves 0000 alone. |
+| `stopOnEntry` | Stop before the first instruction (default true). |
+| `scrt` | The program uses SCRT (`SEP R4` + address to call, `SEP R5` to return); default true. |
+| `fast` | Run unthrottled instead of at the emulated clock rate. |
+| `cwd` | Folder that relative file names in the listings are relative to. |
+
+## What it does
+
+- **Breakpoints** by clicking the margin of an `.asm` file (plaintext, `asm` or
+  `m18` language). A breakpoint is verified when a loaded listing has code on
+  that line. Function breakpoints accept a label or hex address.
+- **Stepping.** *Step Over* runs a `SEP R4` call to its return. *Step Into*
+  stops at the callee's first instruction, skipping the SCRT call routine.
+  *Step Out* runs to the return of the current routine. The stepping
+  granularity "instruction" (Disassembly view) steps one instruction.
+- **Call stack.** Callers are recovered from the SCRT convention: R6 holds the
+  return address and the caller's R6 values are on the R2 stack. A frame is
+  only shown when the byte three before the return address is `SEP R4` (D4),
+  so a routine that keeps other data on the stack may show a shorter stack.
+- **Variables.** The Registers scope shows D, DF, Q, IE, P, X, T and R0-RF
+  (with `<label+offset>` for code addresses). Values are editable; R0-RF have
+  a memory reference, so *View Binary Data* opens VS Code's hex editor on the
+  emulator's memory.
+- **Registers & Memory view** in the Run and Debug sidebar (and *RCA 1802:
+  Open Registers & Memory in Editor*). Enter an address expression (`PC`, `R2`,
+  a label, `0x0100`, `MAIN+10`, `@@R3`). Click a register to follow it.
+  Double-click a register or byte to edit it. Values that changed since the
+  last stop are highlighted.
+- **Debug console.** Expressions work in the Watch panel, hover and console:
+  registers, labels, hex numbers, `+`/`-`, `@addr` (byte) and `@@addr` (word,
+  big-endian). Bare numbers are hex. A console line starting with `>` is typed
+  into the VID-1 terminal (`>PRINT 1+1`). Characters the program sends to the
+  terminal appear in the Debug Console.
+- **Disassembly view** (*Open Disassembly View*) with source line markers.
+
+## Listings from relocatable (PROC) modules
+
+An object-mode listing has module-relative addresses. Pass the linker's `.sym`
+file in `symbols`; each `PROC name` line is moved to the address of `name`.
+A `PROC` that is not in any symbol file is reported in the Debug Console and
+left unmapped.
+
+## Limits
+
+- Only the source file the assembler read is shown. For code written in
+  MOL1802, the debugger shows the generated `.asm`, not the `.m18` file.
+- Breakpoints, stepping and the call stack are by address. Overlapping or
+  stale listings for the same addresses give the first match.
+- Interrupts, DMA and IDL are emulated, but a step does not distinguish an
+  interrupt entry from a normal instruction.

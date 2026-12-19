@@ -32,7 +32,11 @@ VID-1 serial terminal, and includes a debugger.
 | `emulator/crates/dis1802` | Disassembler: labels branch/call targets, separates code from data, reassembles through `asm1802` |
 | `emulator/crates/mol1802` | MOL1802: a machine-oriented language that transpiles to `asm1802` source ([guide](emulator/crates/mol1802/GUIDE.md)) |
 | `emulator/crates/test1802` | Unit-test runner for subroutines: a small test language (`.t1802`), SCRT call rig, mocks for EXTRN routines, Rust hooks ([readme](emulator/crates/test1802/README.md)) |
+| `emulator/crates/dap-core` | The debug session (Debug Adapter Protocol), shared by the debugger's two targets |
+| `emulator/crates/dap1802` | Standalone debug adapter: runs a program with no window, for VS Code |
 | `emulator/web` | The static web front end (HTML, CSS, JS) |
+| `extensions/rca1802-debug` | VS Code extension: source-level debugger ([readme](extensions/rca1802-debug/README.md)) |
+| `extensions/asm-outline` | VS Code extension: outline, Go to Definition, Find All References and hover for `.asm` and `.m18` ([readme](extensions/asm-outline/README.md)) |
 | `sample-code/asm`, `sample-code/m18` | Example programs in assembly and MOL1802 |
 | `docs/scans` | Scanned 1802 listings and their transcriptions |
 | `cassette-loader` | Cassette-loading experiments and tools |
@@ -94,6 +98,70 @@ The language and its Rust hooks are described in the
 cd emulator
 cargo run -p elf2-cli -- --load program.hex --cycles 1000000 --screen
 ```
+
+## VS Code extensions
+
+Two extensions for VS Code (and VS Code-based editors such as Kiro) are in
+`extensions/`. Both install from a `.vsix` file: **Extensions** view, **...** menu,
+**Install from VSIX...**, then reload the window.
+
+### Source-level debugger (`rca1802-debug`)
+
+![Debugging the SCM monitor in VS Code: registers, call stack, the 1802 registers and memory view, and the source with the current line](Source-level-Debugger.png)
+
+Debug 1802 programs at the source level. The debugger reads the assembler's `.lst`
+listings and the linker's `.sym` file, so you can:
+
+- set breakpoints by clicking in the margin of the `.asm` source, or by label;
+- step a line or an instruction, step over an SCRT call (`CALL`, `SEP R4`), step
+  into it, or step out to the caller;
+- see the call stack (callers found through SCRT), the registers (editable), and
+  memory, in VS Code's views and in an extra **1802 Registers & Memory** view;
+- evaluate expressions such as `R2`, `MAIN+10` or `@@R3` in Watch and the Debug Console.
+
+A launch configuration names the `.hex` or `.bin` program, its listings and symbols,
+and the emulator configuration. `"target"` chooses where the program runs:
+
+- **`"webview"` (default):** the web emulator in a panel beside the editor, with the
+  VID-1 screen and keyboard, printer, Pixie display and front panel.
+- **`"standalone"`:** the `dap1802` adapter, with no window; terminal output goes to
+  the Debug Console.
+
+```jsonc
+{
+  "type": "rca1802",
+  "request": "launch",
+  "name": "SCM",
+  "program": "build/scm.hex",
+  "listings": ["build/*.lst"],
+  "symbols": ["build/scm.sym"],
+  "config": "${workspaceFolder}/emulator/config/enhvidmon.json",
+  "cwd": "${workspaceFolder}/sample-code/scm"
+}
+```
+
+To build it:
+
+```
+cd emulator
+build-web-dap.cmd                  # the web emulator with the debug adapter
+cargo build --release -p dap1802   # only needed for "target": "standalone"
+cd ..\extensions\rca1802-debug
+npm install
+npm run package                    # writes rca1802-debug-<version>.vsix
+```
+
+Setup, every launch attribute and the limits are in the
+[extension readme](extensions/rca1802-debug/README.md).
+
+### Assembly navigation (`asm-outline`)
+
+Outline and breadcrumbs, scoped Go to Definition (`F12`), Find All References
+(`Shift+F12`) and hover tooltips with each label's comment, for `.asm` and `.m18`
+files. A local label (`.loop`) resolves within its enclosing routine; global labels
+and constants are found across the workspace. A packaged `.vsix` is in the folder; to
+rebuild it, run `npx --yes @vscode/vsce package --allow-missing-repository` there. See
+its [readme](extensions/asm-outline/README.md).
 
 ## Publishing the web page (GitHub Pages)
 

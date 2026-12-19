@@ -1,0 +1,30 @@
+{
+    // Use IntelliSense to learn about possible attributes.
+    // Hover to view descriptions of existing attributes.
+    // For more information, visit: https://go.microsoft.com/fwlink/?linkid=830387
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "type": "rca1802",
+            "request": "launch",
+            "name": "SCM",
+            "program": "build/scm.hex",
+            "listings": ["build/*.lst"],
+            "symbols": ["build/scm.sym"],
+            "config": "${workspaceFolder}/emulator/config/enhvidmon.json",
+            "cwd": "${workspaceFolder}/sample-code/scm",
+            "stopOnEntry": true
+        },
+         {
+            "type": "rca1802",
+            "request": "launch",
+            "name": "FigForth",
+            "program": "FigForth.hex",
+            "listings": ["FigForth.lst"],
+            "symbols": [],
+            "config": "${workspaceFolder}/emulator/config/enhvidmon.json",
+            "cwd": "${workspaceFolder}/sample-code/asm",
+            "stopOnEntry": true
+        }
+    ]
+}

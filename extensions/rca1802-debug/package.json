@@ -1,0 +1,166 @@
+{
+  "name": "rca1802-debug",
+  "displayName": "RCA 1802 Source-Level Debugger",
+  "description": "Debug 1802 assembly in the Elf II emulator: breakpoints in the source margin, step over/into/out of SCRT calls, registers and memory views.",
+  "publisher": "local",
+  "version": "0.2.4",
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Debuggers"],
+  "main": "./extension.js",
+  "scripts": {
+    "build": "node build.js",
+    "package": "node build.js && npx --yes @vscode/vsce package --allow-missing-repository --skip-license",
+    "test:files": "node --test test/launch-files.test.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.0"
+  },
+  "activationEvents": ["onDebug", "onCommand:rca1802.openMemoryView", "onCommand:rca1802.showEmulator"],
+  "contributes": {
+    "breakpoints": [
+      { "language": "plaintext" },
+      { "language": "asm" },
+      { "language": "m18" }
+    ],
+    "debuggers": [
+      {
+        "type": "rca1802",
+        "label": "RCA 1802 (Elf II emulator)",
+        "languages": ["plaintext", "asm", "m18"],
+        "configurationAttributes": {
+          "launch": {
+            "required": ["program"],
+            "properties": {
+              "target": {
+                "type": "string",
+                "enum": ["webview", "standalone"],
+                "default": "webview",
+                "description": "Where the program runs. \"webview\": the web emulator in a panel beside the editor, with screen, keyboard, printer and front panel (default). \"standalone\": the dap1802 adapter, with no window (terminal output goes to the Debug Console)."
+              },
+              "program": {
+                "type": "string",
+                "description": "Program to load: an Intel HEX file, or a flat .bin (then set loadAddress).",
+                "default": "${workspaceFolder}/build/program.hex"
+              },
+              "loadAddress": {
+                "type": ["string", "number"],
+                "description": "Hex load address for a .bin program, e.g. \"0100\"."
+              },
+              "listings": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Assembler listings (.lst) giving source lines. Each entry is a file, a folder (all .lst in it) or a pattern such as build/*.lst. Default: the program's name with .lst."
+              },
+              "symbols": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Linker symbol files (.sym). Needed to place listings of relocatable (PROC) modules. Default: the program's name with .sym."
+              },
+              "config": {
+                "type": "string",
+                "description": "Emulator configuration JSON (as used by the web emulator and elf2-cli). Default: the stock Elf II."
+              },
+              "roms": {
+                "type": "array",
+                "description": "ROM images to load, e.g. a monitor. Each is a path, or { \"file\": path, \"base\": \"F000\" } (base is needed for .bin files).",
+                "items": {
+                  "anyOf": [
+                    { "type": "string" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "file": { "type": "string" },
+                        "base": { "type": ["string", "number"] }
+                      },
+                      "required": ["file"]
+                    }
+                  ]
+                }
+              },
+              "entry": {
+                "type": ["string", "number"],
+                "description": "Where to start: a hex address or a symbol. An LBR to it is keyed in at 0000. Default: the lowest loaded address when it is not 0000. Use \"none\" to leave 0000 alone (for example when a ROM boots the machine)."
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "default": true,
+                "description": "Stop at the first instruction."
+              },
+              "scrt": {
+                "type": "boolean",
+                "default": true,
+                "description": "Program uses the standard call and return technique (SEP R4 + address to call, SEP R5 to return). Enables Step Over/Into/Out of calls and caller frames."
+              },
+              "fast": {
+                "type": "boolean",
+                "default": false,
+                "description": "Run as fast as possible instead of at the emulated clock speed."
+              },
+              "cwd": {
+                "type": "string",
+                "description": "Folder that relative file names in the listings are relative to (normally where the assembler was run).",
+                "default": "${workspaceFolder}"
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "rca1802",
+            "request": "launch",
+            "name": "Debug 1802 program",
+            "program": "${workspaceFolder}/build/program.hex",
+            "cwd": "${workspaceFolder}",
+            "stopOnEntry": true
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "RCA 1802: Launch program",
+            "description": "Debug a .hex program with its .lst and .sym files",
+            "body": {
+              "type": "rca1802",
+              "request": "launch",
+              "name": "Debug 1802 program",
+              "program": "^\"\\${workspaceFolder}/build/${1:program}.hex\"",
+              "listings": ["^\"\\${workspaceFolder}/build/*.lst\""],
+              "symbols": ["^\"\\${workspaceFolder}/build/${1:program}.sym\""],
+              "cwd": "^\"\\${workspaceFolder}\"",
+              "stopOnEntry": true
+            }
+          }
+        ]
+      }
+    ],
+    "views": {
+      "debug": [
+        {
+          "type": "webview",
+          "id": "rca1802.state",
+          "name": "1802 Registers & Memory",
+          "when": "debugType == rca1802"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "rca1802.showEmulator",
+        "title": "RCA 1802: Show Emulator Panel"
+      },
+      {
+        "command": "rca1802.openMemoryView",
+        "title": "RCA 1802: Open Registers & Memory in Editor"
+      }
+    ],
+    "configuration": {
+      "title": "RCA 1802 Debugger",
+      "properties": {
+        "rca1802.adapterPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the dap1802 executable. Empty: look for emulator/target/release or debug in the workspace, then PATH."
+        }
+      }
+    }
+  }
+}
