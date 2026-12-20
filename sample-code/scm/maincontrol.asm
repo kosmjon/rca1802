@@ -293,6 +293,9 @@ NOTIMPL:    LDI 2;
 ; EXIT:  OPERATOR COMMANDS HAVE BEEN PROCESSED AND
 ;        MEMORY AND REGISTERS ARE MODIFIED AS REQUESTED.
 ;
+;FIXME: read line into a buffer until CR or bufsiz
+;parse cmd and params from the buffer
+;
 CMD:   ;    ENTRY
 ;
             CALL CRLF

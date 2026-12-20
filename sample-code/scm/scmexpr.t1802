@@ -1,0 +1,209 @@
+; Unit tests for scmutil.m18: CHKEND (compare R8 with R9) and RDRANGE ("start,end").
+; The keyboard routine SCMIC is mocked: each call returns the next byte of the input
+; line a case puts at #8000. The output routines are mocked and not used here.
+;
+; Run from sample-code/scm:  nmake   (or: test1802 scmutil.t1802)
+asm   scmexpr.asm
+keeps  R0 R1 R7 R9 RB RC RD RE 
+
+test Simple decimal
+    call   EVAL_LINE
+    given  mem[#8000]="1+1\x00", RA=#8000
+    expect DF=0, R8=2
+
+test Simple hex
+    call   EVAL_LINE
+    given  mem[#8000]="0xFF + 0x01\x00", RA=#8000
+    expect DF=0, R8=0x100
+
+test Simple hex + dec
+    call   EVAL_LINE
+    given  mem[#8000]="255 + 0x01\x00", RA=#8000
+    expect DF=0, R8=0x100
+
+test Basic subtraction
+    call   EVAL_LINE
+    given  mem[#8000]="255 - 55\x00", RA=#8000
+    expect DF=0, R8=200
+
+test Basic multiplication
+    call   EVAL_LINE
+    given  mem[#8000]="12 * 12\x00", RA=#8000
+    expect DF=0, R8=144
+
+test Basic division
+    call   EVAL_LINE
+    given  mem[#8000]="144 / 12\x00", RA=#8000
+    expect DF=0, R8=12
+;
+; ---- Precedence & Associativity
+;
+test Multiplication binding tighter than addition
+    call EVAL_LINE    
+    given  mem[#8000]="2 + 3 * 4\x00", RA=#8000
+    expect DF=0, R8=14
+
+test Precedence regardless of order
+    call EVAL_LINE    
+    given  mem[#8000]="2 * 3 + 4\x00", RA=#8000
+    expect DF=0, R8=10
+
+test Avoidance of right-associative bugs that yield 9
+    call EVAL_LINE    
+    given  mem[#8000]="10 - 3 - 2\x00", RA=#8000
+    expect DF=0, R8=5
+
+test Avoidance of right-associative bugs that yield 8
+    call EVAL_LINE    
+    given  mem[#8000]="24 / 6 / 2\x00", RA=#8000
+    expect DF=0, R8=2
+
+test Combined multi-level precedence
+    call EVAL_LINE    
+    given  mem[#8000]="20 - 12 / 4 + 3 * 2\x00", RA=#8000
+    expect DF=0, R8=23
+
+;test If modulo and integer division are supported
+;    call EVAL_LINE    
+;    given  mem[#8000]="17 % 5 + 10 / 3\x00", RA=#8000
+;    expect DF=0, R8=5
+;
+; ---- Parentheses & Nesting
+;
+test Overrideing standard precedence
+    call EVAL_LINE    
+    given  mem[#8000]="(2 + 3) * 4\x00", RA=#8000
+    expect DF=0, R8=20
+
+test Multi-level nesting
+    call EVAL_LINE    
+    given  mem[#8000]="2 * (3 + 4 * (5 - 2))\x00", RA=#8000
+    expect DF=0, R8=30
+
+test Deep recursion with a single terminal
+    call EVAL_LINE    
+    given  mem[#8000]="(((((42)))))\x00", RA=#8000
+    expect DF=0, R8=42
+
+test Adjacent parenthesized sub-expressions
+    call EVAL_LINE    
+    given  mem[#8000]="(10 + 2) * (8 - 3) / (2 + 1)\x00", RA=#8000
+    expect DF=0, R8=20    
+;
+; ---- Unary
+;
+test Leading unary minus
+    call EVAL_LINE    
+    given  mem[#8000]="-5 + 3\x00", RA=#8000
+    expect DF=0, R8=0xFFFE  ; -2
+
+test Unary minus immediately following a binary operator
+    call EVAL_LINE    
+    given  mem[#8000]="10 + -5\x00", RA=#8000
+    expect DF=0, R8=5   
+
+test Double minus without parentheses
+    call EVAL_LINE    
+    given  mem[#8000]="10 - -5\x00", RA=#8000
+    expect DF=0, R8=15   
+
+test Chained unary minus
+    call EVAL_LINE    
+    given  mem[#8000]="--5\x00", RA=#8000
+    expect DF=0, R8=5 
+
+test Unary minus applied to parenthesized groups
+    call EVAL_LINE    
+    given  mem[#8000]="-(3 + 4) * -2", RA=#8000
+    expect DF=0, R8=14
+
+test If unary plus is supported
+    call EVAL_LINE    
+    given  mem[#8000]="+5 * -+3\x00", RA=#8000
+    expect DF=0, R8=0xFFF1
+;
+; ---- Mixed Number Bases & Boundary Values
+;         
+test Mixing hex and decimal
+    call EVAL_LINE    
+    given  mem[#8000]="0x10 + 16\x00", RA=#8000
+    expect DF=0, R8=32
+
+test Uppercase/lowercase hex digits A-F/a-f
+    call EVAL_LINE    
+    given  mem[#8000]="0xFF - 0x0F + 1\x00", RA=#8000
+    expect DF=0, R8=241
+
+test 16-bit signed overflow boundary
+    call EVAL_LINE    
+    given  mem[#8000]="0x7FFF + 1\x00", RA=#8000
+    expect DF=0, R8=32768
+
+test Max 16-bit unsigned boundary
+    call EVAL_LINE    
+    given  mem[#8000]="0xFFFF\x00", RA=#8000
+    expect DF=0, R8=0xFFFF;  aka -1    
+
+test Zero handling across bases
+    call EVAL_LINE    
+    given  mem[#8000]="0 + 0x0\x00", RA=#8000
+    expect DF=0, R8=0
+;
+; ---- Whitespace & Formatting Edge Cases
+;
+test Leading and trailing spaces/tabs
+    call EVAL_LINE    
+    given  mem[#8000]="     7   \x00", RA=#8000
+    expect DF=0, R8=7
+
+test Zero whitespace between tokens
+    call EVAL_LINE    
+    given  mem[#8000]="1+2*3-4/2\x00", RA=#8000
+    expect DF=0, R8=5
+
+test Heavy irregular spacing
+    call EVAL_LINE    
+    given  mem[#8000]="(  10   +   20  )   *   2\x00", RA=#8000
+    expect DF=0, R8=60
+;
+; ---- Malformed Expressions (Expected Syntax Errors)
+;
+test Whitespace only
+    call EVAL_LINE    
+    given  mem[#8000]="\x00", RA=#8000
+    expect DF=1
+
+test Unbalanced Parentheses
+    call EVAL_LINE    
+    given  mem[#8000]="(1 + 2\x00", RA=#8000
+    expect DF=1
+
+test Dangling Binary Operators
+    call EVAL_LINE    
+    given  mem[#8000]="1 + \x00", RA=#8000
+    expect DF=1
+
+test Consecutive Binary Operators    
+    call EVAL_LINE    
+    given  mem[#8000]="1 + * 2\x00", RA=#8000
+    expect DF=1
+
+test Missing Operators (Implicit Multiplication)   
+    call EVAL_LINE    
+    given  mem[#8000]="2 (3 + 4)\x00", RA=#8000
+    expect DF=1
+    
+test Trailing garbage
+    call EVAL_LINE    
+    given  mem[#8000]="1 + 2 3\x00", RA=#8000
+    expect DF=1
+
+test Invalid Literals
+    call EVAL_LINE    
+    given  mem[#8000]="xG1\x00", RA=#8000
+    expect DF=1
+    
+test Runtime Math Errors (divide by 0)
+    call EVAL_LINE    
+    given  mem[#8000]="10 / 0\x00", RA=#8000
+    expect DF=1

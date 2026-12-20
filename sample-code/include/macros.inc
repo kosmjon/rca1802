@@ -153,6 +153,7 @@ PUSH    MACRO   REG
         STXD
         ENDM
 ;
+; POP one register
 ; POP reg             pop reg (the reverse of PUSH). Pops in the reverse
 ;                     order of the pushes, as usual.
 ;                       IRX / LDXA / PLO reg / LDX / PHI reg
@@ -166,17 +167,43 @@ POP     MACRO   REG
         PHI     REG
         ENDM
 ;
-; POPA reg             pop reg and advance R2 because we have more to pop.
+; POPF reg             pop reg and advance R2 because we have more to pop.
 ;                       saves the extra IRXs if just POP was used N times in a row.
-; POPA RA  
-; POPA R9
-; POP  R8 
+; POPF RA  
+; POPM R9
+; POPL R8 
 ;
-POPA    MACRO REG
+POPF    MACRO REG
         IRX
         LDXA
         PLO     REG
         LDXA
+        PHI     REG
+        ENDM
+;
+; POPM reg             pop reg without pre-inc and advance R2 because we have more to pop.
+;                       
+; POPF RA  
+; POPM R9
+; POPL R8 
+;
+POPM    MACRO REG
+        LDXA
+        PLO     REG
+        LDXA
+        PHI     REG
+        ENDM
+;
+; POPL reg             pop reg without pre-inc but do not advance R2 because we are done.
+;                      
+; POPF RA  
+; POPM R9
+; POPL R8 
+;
+POPL    MACRO REG
+        LDXA
+        PLO     REG
+        LDX
         PHI     REG
         ENDM
 ;

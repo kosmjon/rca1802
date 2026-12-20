@@ -15,7 +15,7 @@
             "cwd": "${workspaceFolder}/sample-code/scm",
             "stopOnEntry": true
         },
-         {
+        {
             "type": "rca1802",
             "request": "launch",
             "name": "FigForth",
@@ -24,6 +24,18 @@
             "symbols": [],
             "config": "${workspaceFolder}/emulator/config/enhvidmon.json",
             "cwd": "${workspaceFolder}/sample-code/asm",
+            "stopOnEntry": true
+        },
+        {
+            "type": "rca1802",
+            "request": "launch",
+            "name": "Selected .hex file",
+            "target": "standalone",
+            "program": "${file}",
+            "listings": ["${fileBasenameNoExtension}.lst"],
+            "symbols": [],
+            "config": "${workspaceFolder}/emulator/config/enhvidmon.json",
+            "cwd": "${fileDirname}",
             "stopOnEntry": true
         }
     ]
