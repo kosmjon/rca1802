@@ -176,13 +176,16 @@ TERM_LOOP:
         LDN     RA
         SMI     '/'
         BZ      TERM_OP
+        LDN     RA
+        SMI     '%'
+        BZ      TERM_OP
 
         ADI     0               ; Clear DF=0 and return R8
 TERM_RET:
         RETN
 ;
 TERM_OP:
-        LDA     RA              ; Consume '*' or '/'
+        LDA     RA              ; Consume '*', '/' or '%'
         STXD                    ; Push operator
         GHI     R8              ; Push left-hand R8
         STXD
@@ -205,15 +208,28 @@ TERM_OP:
         LDX                     ; Pop operator into D
 ;
         SMI     '*'
-        BNZ     TERM_DIV
+        BZ     TERM_MUL;
+        LDX
+        SMI     '/';
+        BZ      TERM_DIV;
 ;
-        CALL MUL16;             ; R8 = R8 * R9 (16-bit multiply)
+;       Must be Modulo
+        CALL DIV16              ; R8 = R8 / R9, R9 = R8 % R9
+        BDF     TERM_RET        ; Propagate divide-by-zero error
+        GHI     R9              ; Move remainder RF -> R8
+        PHI     R8
+        GLO     R9
+        PLO     R8
         BR      TERM_LOOP
 ;
 TERM_DIV:
         CALL DIV16;             ; R8 = R8 / R9 (16-bit divide, sets DF=1 if R9==0)
         BDF     TERM_RET        ; Propagate divide-by-zero error
         BR      TERM_LOOP
+;
+TERM_MUL:
+        CALL MUL16;             ; R8 = R8 * R9 (16-bit multiply)
+        BR TERM_LOOP;        
 ;
 ; ==============================================================================
 ; FACTOR: Evaluates '(' EXPR ')' | '-' FACTOR | '+' FACTOR | NUMBER
@@ -559,7 +575,7 @@ PARSE_NUM:
 ;
         LDN     RA              ; Peek at first character
         SMI     '$'
-        BZ      PN_PREFIX_HEX   ; Starts with '$' -> Hexadecimal
+        LBZ      PN_PREFIX_HEX   ; Starts with '$' -> Hexadecimal
 ;
         LDN     RA
         SMI     '0'
