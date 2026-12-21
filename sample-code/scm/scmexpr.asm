@@ -368,10 +368,11 @@ MUL_NO_ADD:
         RETN
 ;
 ; ==============================================================================
-; DIV16: 16-bit Signed Divide (R8 = R8 / R9, truncates toward zero)
+; DIV16: 16-bit Signed Divide & Modulo (truncates toward zero)
 ; Input:  R8 = Dividend, R9 = Divisor
-; Output: R8 = Quotient, DF = 0 (OK) or DF = 1 (Divide by Zero)
-; Uses:   RF (Remainder), RB (preserved on stack)
+; Output: R8 = Quotient (R8 / R9), R9 = Remainder (R8 % R9)
+;         DF = 0 (OK) or DF = 1 (Divide by Zero)
+; Uses:   RF (Remainder scratch), RB (preserved on stack)
 ; ==============================================================================
         IFNDEF TEST
         PUBLIC DIV16
@@ -394,12 +395,23 @@ DIV_NONZERO:
         GLO     RB
         STXD
 ;
-        ; Compute sign flag in RB.1: bit 7 = (R8.1 ^ R9.1) & $80
+        ; Compute sign flags in RB.1:
+        ;   Bit 7 ($80) = Quotient sign  (R8.1 ^ R9.1)
+        ;   Bit 6 ($40) = Remainder sign (R8.1, same sign as dividend)
+        GHI     R8
+        ANI     $80
+        SHR                     ; Shift dividend sign into bit 6 ($40)
+        PHI     RB              ; Save remainder sign in RB.1 bit 6
+;
         GHI     R8
         STR     R2
         GHI     R9
         XOR
-        PHI     RB              ; Save result sign in RB.1
+        ANI     $80             ; Isolate quotient sign in bit 7 ($80)
+        STR     R2
+        GHI     RB
+        OR
+        PHI     RB              ; RB.1 now holds both sign flags
 ;
         ; Make dividend (R8) positive if negative
         GHI     R8
@@ -477,10 +489,10 @@ DIV_NEXT:
         GLO     RB
         BNZ     DIV_LOOP
 ;
-        ; Apply result sign from RB.1 (bit 7)
+        ; Apply quotient sign from RB.1 (bit 7)
         GHI     RB
-        SHL                     ; Result sign -> DF
-        BNF     DIV_DONE
+        SHL                     ; Bit 7 (quotient sign) -> DF
+        BNF     DIV_REM_SIGN
 ;
         GLO     R8              ; Negate quotient: R8 = 0 - R8
         SDI     0
@@ -489,7 +501,27 @@ DIV_NEXT:
         SDBI    0
         PHI     R8
 ;
-DIV_DONE:
+DIV_REM_SIGN:
+        ; Apply remainder sign from RB.1 (bit 6)
+        GHI     RB
+        SHL                     ; Bit 7 -> DF
+        SHL                     ; Bit 6 (remainder sign) -> DF
+        BNF     DIV_MOVE_REM
+;
+        GLO     RF              ; Negate remainder: RF = 0 - RF
+        SDI     0
+        PLO     RF
+        GHI     RF
+        SDBI    0
+        PHI     RF
+;
+DIV_MOVE_REM:
+        ; Move final signed remainder from RF into R9
+        GHI     RF
+        PHI     R9
+        GLO     RF
+        PLO     R9
+;
         IRX                     ; Restore caller's RB from R2 stack
         LDXA
         PLO     RB

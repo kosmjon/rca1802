@@ -7,6 +7,11 @@ Ideally should ignore colons inside quotes.
 
 ## Recognize X register as RX
 
+We already do in some cases but using (X) should it be (RX) instead or stay (X)
+
+    R8.0+(X):R8.0  Works now  GLO R8 ADD PLO R9
+    But how to represent ADC ?  +(X)+DF ?  And SDB subtratct with borrow
+
 ++RX            IRX
 (++RX):D        IRX LDX
 (++RX++):D      IRX LDXA
@@ -18,7 +23,7 @@ D can be replaced with a Rn.0 or Rn.1 or can be chained via D
 
 (++RX++):R0.1  or (++RX++):D:R0.1
 
-STK is synonym for RX when X=2 and being used as a stack.
+STK is synonym for RX when X=2 and being used as a stack? Good idea or no?
 
 ++STK           IRX
 (++STK):D       IRX LDX
@@ -91,12 +96,30 @@ and sometimes we may need to bump R2 before the out.
 and of course we should be able to both pre-incr and post-decr:
     (++R2--):PORT(6)    INC R2  OUT 6  DEC R2
 ;
+Avoid extra SEX xx on Port out; assume user knows what they are doing.
 
-Miscellaneous
+## Immediate Add/subtract
+
+    (RA):D-'*':D;    // throws an error now.  Should generate LDN RA    SMI '*'
+
+## Comparisons 
+D='-'? /JUMP   works
+
+(RA)='-'? //FACTOR_NEG  throws error;  should gen LDN RA  XRI #2D (or SMI #2D)  LBZ FACTOR_NEG
+
+## Miscellaneous
 
     R2-- and R2++ works to decrement and increment
     but --R2 and ++R2 do not, but should
+
+    (RA++):STK  give an error but should generate  LDA RA   STXD
+    (RA++):D:STK   also fails but should work
+    currently I have to use two lines:  (RA++):D   and D:STK  yuk!
 ;
-Review these in detail before doing any impl and make sure we are not breaking anything.
+Review these in detail before doing any impl and make sure we are not breaking anything major.
+We can breaking things e.g., changing (X) to (RX) and I will update all my .m18 files.
+We can consider MOOL1802 unreleased as of now with its syntax still able to be changed to make
+worthwhile improvements.
+
 Before making changes we need to build a test fixture of several working .m18 files to make sure
 that nothing breaks (unless we discuss it first.)

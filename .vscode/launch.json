@@ -29,6 +29,18 @@
         {
             "type": "rca1802",
             "request": "launch",
+            "name": "scmexpr.asm",
+            "target": "standalone",
+            "program": "scmexpr.hex",
+            "listings": ["scmexpr.lst"],
+            "symbols": [],
+            "config": "${workspaceFolder}/emulator/config/enhvidmon.json",
+            "cwd": "${workspaceFolder}/sample-code/scm",
+            "stopOnEntry": true
+        },
+        {
+            "type": "rca1802",
+            "request": "launch",
             "name": "Selected .hex file",
             "target": "standalone",
             "program": "${file}",

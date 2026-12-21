@@ -63,10 +63,10 @@ test Combined multi-level precedence
     given  mem[#8000]="20 - 12 / 4 + 3 * 2\x00", RA=#8000
     expect DF=0, R8=23
 
-;test If modulo and integer division are supported
-;    call EVAL_LINE    
-;    given  mem[#8000]="17 % 5 + 10 / 3\x00", RA=#8000
-;    expect DF=0, R8=5
+test If modulo and integer division are supported
+    call EVAL_LINE    
+    given  mem[#8000]="17 % 5 + 10 / 3\x00", RA=#8000
+    expect DF=0, R8=5
 ;
 ; ---- Parentheses & Nesting
 ;
