@@ -19,7 +19,7 @@
 ;
 ; Memory (fits in 1K):
 ;   0000-  code and the spinner glyphs
-;   02FF   stack top (grows down)
+;   02FF   stack bottom (grows down)
 ;   0300   REARM: re-arm countdown, set by the ISR, counted by the main loop
 ;   0301   SPIN:  spinner frame counter
 ;   0380-03FF  VBUF: 16 rows x 8 bytes. It must END on a page boundary: the

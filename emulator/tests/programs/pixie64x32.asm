@@ -16,7 +16,7 @@
 0004    B3               PHI  R3
 0005    F8 16            LDI  16            ; ISR address
 0007    A1               PLO  R1
-0008    F8 FF            LDI  FF            ; stack top
+0008    F8 FF            LDI  FF            ; stack bottom
 000A    A2               PLO  R2
 000B    F8 10            LDI  10            ; main
 000D    A3               PLO  R3

@@ -32,6 +32,18 @@ cargo run -p asm1802 -- program.asm --bin        # program.bin
 cargo run -p asm1802 -- module.asm --obj         # module.obj (Link/02)
 ```
 
+## `IF` conditions
+`IF` reads constants from `EQU` lines defined earlier (including in included
+files), so `IF (MODE = YES) AND (START <> 0)` works. In an `IF`, a single `=`
+means `==`, `<>` means `!=`, and `AND`/`OR`/`NOT`/`EQ`/`NE` are accepted. `&&`,
+`||` and `!` work in every expression. `ELSEIF <condition>` is supported.
+A condition that depends on a label's value (e.g. `(HIGH A) <> (HIGH B)`) is
+assumed false at first and re-checked after layout, for up to 5 rounds.
+`$` is not allowed in an `IF`.
+
+An operand ends at the first space outside parentheses, so write `DW (Ca - 5)`,
+not `DW Ca - 5`; the latter silently becomes `DW Ca`.
+
 ## Object mode (`--obj` / `-r`)
 
 Without `--obj`, `asm1802` behaves exactly as it always has: the output is

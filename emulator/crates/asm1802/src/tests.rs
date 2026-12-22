@@ -779,7 +779,11 @@ fn if_nests_and_a_false_branch_is_not_evaluated() {
 fn if_errors() {
     let cases = [
         ("  IF\n  ENDIF\n", "missing expression"),
-        ("  IF FOO\n  ENDIF\n", "constant expression"),
+        ("  IF FOO\n  ENDIF\n", "`FOO` is not defined"),
+        ("  IF $ = 0\n  ENDIF\n", "cannot use `$`"),
+        ("  ELSEIF 1\n", "ELSEIF without IF"),
+        ("  IF 1\n  ELSE\n  ELSEIF 1\n  ENDIF\n", "ELSEIF after ELSE"),
+        ("  IF 0\n  ELSEIF\n  ENDIF\n", "ELSEIF needs a condition"),
         ("  IF 1\n", "missing ENDIF"),
     ];
     for (src, want) in cases {
@@ -789,6 +793,177 @@ fn if_errors() {
             "{src:?}: wanted {want:?}, got {errs:?}"
         );
     }
+}
+
+#[test]
+fn if_reads_constants_defined_earlier() {
+    // The configuration idiom: EQUs at the top select what is assembled.
+    let src = "\
+ram_elf     EQU 1
+rom_ram_elf EQU 2
+memory_model EQU ram_elf
+uart_type   EQU 1
+yes         EQU 1
+lbr_at_zero EQU yes
+START_OF_ROM EQU $0000
+  IF memory_model = ram_elf
+  DB 1
+  ENDIF
+  IF memory_model = rom_ram_elf
+  DB 2
+  ENDIF
+  IF (lbr_at_zero = yes) and (START_OF_ROM <> $0000)
+  DB 3
+  ENDIF
+  IF (uart_type = 1) AND NOT (memory_model eq 2)
+  DB 4
+  ENDIF
+  IF uart_type = 2 or memory_model ne 1
+  DB 5
+  ELSE
+  DB 6
+  ENDIF
+";
+    let a = asm(src);
+    assert_eq!(bytes_at(&a, 0, 3), vec![1, 4, 6]);
+    assert_eq!(a.byte(3), None);
+}
+
+#[test]
+fn if_constants_follow_the_live_branches_only() {
+    // START_OF_ROM is set in whichever branch is taken, as the memory-model
+    // blocks of a configurable source do.
+    let src = "\
+model EQU 2
+  IF model = 1
+BASE  EQU $1000
+  ENDIF
+  IF model = 2
+BASE  EQU $2000
+  ENDIF
+  IF BASE = $2000
+  DB 7
+  ENDIF
+";
+    let a = asm(src);
+    assert_eq!(a.byte(0), Some(7));
+    assert_eq!(sym(&a, "BASE"), 0x2000);
+}
+
+#[test]
+fn if_constants_come_from_included_files() {
+    let mut load = |req: &str, _from: &str| match req {
+        "cfg.inc" => Ok(("cfg.inc".to_string(), "mode EQU 3\n".to_string())),
+        _ => Err("no such file".to_string()),
+    };
+    let a = assemble_with(
+        "main.asm",
+        "  INCLUDE \"cfg.inc\"\n  IF mode = 3\n  DB 9\n  ENDIF\n",
+        &[],
+        &mut load,
+    );
+    assert!(a.ok(), "{:?}", a.errors);
+    assert_eq!(a.byte(0), Some(9));
+}
+
+#[test]
+fn if_with_an_equ_that_is_not_constant_waits_for_layout() {
+    // `HERE EQU $` is not a constant when the text is read, but it has a value
+    // after assembling. It is still correct to use it in an IF.
+    let a = asm("  ORG $0100\n  NOP\nHERE EQU $\n  IF HERE = $0101\n  DB 5\n  ENDIF\n");
+    assert_eq!(a.byte(0x100), Some(0xC4));
+    assert_eq!(a.byte(0x101), Some(5));
+}
+
+#[test]
+fn elseif_chains() {
+    let chain = |n: i32| {
+        let a = asm(&format!(
+            "n EQU {n}\n  IF n = 1\n  DB 10\n  ELSEIF n = 2\n  DB 20\n  ELSEIF n = 3 ; comment\n  DB 30\n  ELSE\n  DB 40\n  ENDIF\n  DB 99\n"
+        ));
+        bytes_at(&a, 0, 2)
+    };
+    assert_eq!(chain(1), vec![10, 99]);
+    assert_eq!(chain(2), vec![20, 99]);
+    assert_eq!(chain(3), vec![30, 99]);
+    assert_eq!(chain(4), vec![40, 99]);
+    // Only the first true branch is kept, even if a later one is true too.
+    let a = asm("  IF 1\n  DB 1\n  ELSEIF 1\n  DB 2\n  ELSE\n  DB 3\n  ENDIF\n");
+    assert_eq!(a.byte(0), Some(1));
+    assert_eq!(a.byte(1), None);
+    // A chain inside a branch that is not kept is not evaluated at all.
+    let a = asm("  IF 0\n  IF 1\n  DB 1\n  ELSEIF NOSUCH\n  DB 2\n  ENDIF\n  ELSE\n  DB 3\n  ENDIF\n");
+    assert_eq!(a.byte(0), Some(3));
+}
+
+#[test]
+fn if_word_operators_leave_strings_and_numbers_alone() {
+    // A character that looks like an operator or a word is just a character.
+    let a = asm("  IF 'a' = 97 and '=' = 61\n  DB 1\n  ENDIF\n  IF \"o\" ne 0\n  DB 2\n  ENDIF\n");
+    assert_eq!(bytes_at(&a, 0, 2), vec![1, 2]);
+    // `<=`, `>=`, `!=` and `==` are not rewritten.
+    let a = asm("  IF 1 <= 2 && 2 >= 2 && 1 != 2 && 3 == 3\n  DB 1\n  ENDIF\n");
+    assert_eq!(a.byte(0), Some(1));
+}
+
+#[test]
+fn logical_operators_in_any_expression() {
+    let a = asm("X EQU (1&&0)+2*(1||0)+4*!0+8*!5\n  DB X\n");
+    assert_eq!(a.byte(0), Some(6)); // 0 + 2 + 4 + 0
+    // `&` and `|` are still bitwise, and `&&` is not read as two of them.
+    let a = asm("  DB 6&3,6|1,1&&2,0||0,5!=4\n");
+    assert_eq!(bytes_at(&a, 0, 5), vec![2, 7, 1, 0, 1]);
+}
+
+#[test]
+fn if_on_a_label_value_is_decided_after_layout() {
+    // False: both labels are on page 01.
+    let a = asm("  ORG $0100\nSTART: NOP\n  IF (HIGH LATER) <> (HIGH START)\n  DB $EE\n  ENDIF\nLATER: NOP\n");
+    assert_eq!(a.byte(0x101), Some(0xC4));
+    assert_eq!(a.byte(0x102), None);
+    // True: LATER is on the next page, so the guarded byte is assembled (and
+    // LATER moves by one, which does not change the answer).
+    let a = asm("  ORG $01F0\nSTART: NOP\n  IF (HIGH LATER) <> (HIGH START)\n  DB $EE\n  ENDIF\n  DS $20\nLATER: NOP\n");
+    assert_eq!(a.byte(0x1F1), Some(0xEE));
+    assert_eq!(sym(&a, "LATER"), 0x1F2 + 0x20);
+}
+
+#[test]
+fn if_on_a_label_value_that_never_settles_is_an_error() {
+    // Assuming false puts L at $FF, which makes the condition true; assuming
+    // true puts L at $100, which makes it false.
+    let errs = errors("  ORG $00FF\n  IF L = $00FF\n  DB 0\n  ENDIF\nL: NOP\n");
+    assert!(
+        errs.iter().any(|e| e.contains("did not settle")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn if_on_a_label_in_a_macro_is_decided_per_use() {
+    // The same macro line, used twice: only the use whose two labels are on
+    // different pages keeps its byte.
+    let src = "\
+CHK     MACRO   A, B
+        IF (HIGH A) <> (HIGH B)
+        DB $EE
+        ENDIF
+        ENDM
+        ORG $0100
+P1:     NOP
+P2:     NOP
+        CHK P1, P2
+        ORG $0200
+Q1:     NOP
+        ORG $0300
+Q2:     NOP
+        CHK Q1, Q2
+";
+    let a = asm(src);
+    // The first use is on one page: nothing. The second keeps its byte at the
+    // end of the code after Q2.
+    assert_eq!(a.byte(0x102), None);
+    assert_eq!(a.byte(0x301), Some(0xEE));
 }
 
 /// A macro that picks its code from its parameters, as in a stack-frame

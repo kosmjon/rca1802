@@ -5,6 +5,8 @@
 //! | Operator | Meaning |
 //! |---|---|
 //! | `LOW x`, `HIGH x` | low / high byte of everything that follows |
+//! | `\|\|` | logical or: 1 if either side is non-zero, else 0 |
+//! | `&&` | logical and: 1 if both sides are non-zero, else 0 |
 //! | `==`, `!=`, `<`, `<=`, `>`, `>=` | comparison: 1 if true, else 0 (signed) |
 //! | `\|` | bitwise or |
 //! | `^` | bitwise exclusive or |
@@ -12,7 +14,7 @@
 //! | `<<`, `>>` | shifts |
 //! | `+`, `-` | add, subtract |
 //! | `*`, `/`, `%` | multiply, divide, remainder |
-//! | `-x`, `+x`, `~x` | negate, plus, complement |
+//! | `-x`, `+x`, `~x`, `!x` | negate, plus, complement, logical not (1 if `x` is 0, else 0) |
 //!
 //! Primaries: numbers (`12`, `0x0F`, `0FH`, `#0F`, `$0F`, `0b1010`),
 //! characters (`'A'`, `"A"`, `''''`), `$` or `*` for the current location,
@@ -185,7 +187,41 @@ impl Parser<'_> {
     }
 
     fn expr(&mut self) -> Result<Term, String> {
-        self.compare()
+        self.logic_or()
+    }
+
+    /// Consume the single-character operator `op`, but not the first half of a
+    /// doubled one (`&` of `&&`, `|` of `||`).
+    fn eat_single(&mut self, op: u8) -> bool {
+        self.skip_ws();
+        if self.peek() == Some(op) && self.peek2() != Some(op) {
+            self.pos += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn logic_or(&mut self) -> Result<Term, String> {
+        let mut v = self.logic_and()?;
+        while self.eat("||") {
+            let a = self.need_abs(v, "||")?;
+            let r = self.logic_and()?;
+            let b = self.need_abs(r, "||")?;
+            v = Term::abs(i64::from(a != 0 || b != 0));
+        }
+        Ok(v)
+    }
+
+    fn logic_and(&mut self) -> Result<Term, String> {
+        let mut v = self.compare()?;
+        while self.eat("&&") {
+            let a = self.need_abs(v, "&&")?;
+            let r = self.compare()?;
+            let b = self.need_abs(r, "&&")?;
+            v = Term::abs(i64::from(a != 0 && b != 0));
+        }
+        Ok(v)
     }
 
     /// Require a term to be absolute; relocatable values are only valid as
@@ -227,7 +263,7 @@ impl Parser<'_> {
 
     fn or(&mut self) -> Result<Term, String> {
         let mut v = self.xor()?;
-        while self.eat("|") {
+        while self.eat_single(b'|') {
             let a = self.need_abs(v, "|")?;
             let r = self.xor()?;
             let b = self.need_abs(r, "|")?;
@@ -249,7 +285,7 @@ impl Parser<'_> {
 
     fn and(&mut self) -> Result<Term, String> {
         let mut v = self.shift()?;
-        while self.eat("&") {
+        while self.eat_single(b'&') {
             let a = self.need_abs(v, "&")?;
             let r = self.shift()?;
             let b = self.need_abs(r, "&")?;
@@ -421,6 +457,13 @@ impl Parser<'_> {
                 let t = self.unary()?;
                 let v = self.need_abs(t, "~")?;
                 Ok(Term::abs(!v))
+            }
+            // `!x`, but not the `!` of `!=` (which can only follow a value).
+            Some(b'!') if self.peek2() != Some(b'=') => {
+                self.pos += 1;
+                let t = self.unary()?;
+                let v = self.need_abs(t, "!")?;
+                Ok(Term::abs(i64::from(v == 0)))
             }
             _ => self.primary(),
         }

@@ -59,7 +59,7 @@ BSNX        EQU     (BSCPB-40)/4
 ;
 ;   ENTRY: D = byte to send
 ;   EXIT: byte has been sent
-;   USES: D, DF, and RF.1, byte below stack bottom
+;   USES: D, DF, and RF.1, byte below stack top
 ;           
 ; RF.1 holds the byte and is shifted right once per bit. DF carries the bit to
 ; send next: it starts as 0 (the start bit), then the data bits, and, because
@@ -173,7 +173,7 @@ RXS:        SMI     1
 ;
 ;   ENTRY: EF3 is bit-banged serial "port"
 ;   EXIT: DF = 1 if EF3 was asserted at 12 samples one bit apart
-;   USES: D, DF, byte below stack bottom
+;   USES: D, DF, byte below stack top
 ;-----------------------------------------------------------------------
 ;
             PUBLIC SERBRK

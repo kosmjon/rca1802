@@ -9,7 +9,7 @@
 ;   USES:  D,R7,R8,R9,RA,RB.0,RF
 ;
             INCLUDE "SCMUTIL.INC"
-            EXTRN SCMPN, SCMPC;
+            EXTRN SCMPN, SCMPC, STARTEND
 ;
 OPPTR==RA
 ;
@@ -18,12 +18,15 @@ OPPTR==RA
 ;
 DISASM:     ;
 ;
-            @RDRANGE;               Start and end into R8,R9
+            @STARTEND;              Start and end into R8,R9
+            DF=0? //MLOOP;          Bad input
+            RETN;
 ;
 ;*--- MAIN LOOP
 ;
 MLOOP:      @CHKEND;                check if done
             D<>0? //.go;
+            0:DF;
             RETN;
 ;
 .go:        @CRLF;                  SKIP A LINE
@@ -39,7 +42,7 @@ MLOOP:      @CHKEND;                check if done
             0:D;
             @SCMPN;                 Print it
             8:RB.0;                 Assume max 8 spaces.
-            (R8++):D:(R2);          and save at stack bottom
+            (R8++):D:(R2);          and save at stack top
 ;
 NEXT:       (RA++):D;               GET OP FROM TABLE
             SD;                     COMPARE THEM VIA SUB

@@ -152,6 +152,38 @@
 //! value (if any, from a separate `EQU`) doesn't matter. Names given to
 //! [`assemble_with`] / [`assemble_file`] are defined from the start, as a
 //! command-line `-D` would be.
+//!
+//! ## `IF` conditions
+//!
+//! `IF expr` keeps the lines up to `ELSEIF expr`, `ELSE` or `ENDIF` when `expr`
+//! is non-zero. `ELSEIF expr` is the next test of the same chain (any number of
+//! them, before the `ELSE`).
+//!
+//! The condition is an ordinary expression with these additions, which only
+//! apply inside `IF` and `ELSEIF`:
+//!
+//! - a single `=` means `==`, and `<>` means `!=`;
+//! - `AND`, `OR`, `NOT`, `EQ` and `NE` are words for `&&`, `||`, `!`, `==` and
+//!   `!=` (in any case). `&&`, `||` and `!` work in every expression; they bind
+//!   looser than a comparison, so `a = 1 and b <> 2` needs no parentheses.
+//!
+//! Names in the condition are the constants (`NAME EQU value`) defined earlier
+//! in the live part of the source, including in `INCLUDE`d files, so an `EQU`
+//! block at the top can select which parts of the program are assembled:
+//!
+//! ```text
+//! uart_type   EQU 1             ; 1 = software, 2 = hardware
+//!             IF uart_type = 2 OR NOT (clock <> 4)
+//! ```
+//!
+//! A condition that uses a label or an `EQU` that depends on one (an address,
+//! as in `IF HIGH here <> HIGH there`) can't be decided until the program has
+//! been laid out. Such an `IF` is assumed false at first; after assembling, it
+//! is evaluated with the final symbol values, and if that gives another answer
+//! the program is assembled again with it, until the answers stop changing
+//! (five rounds at most). A name that is still undefined then is an error, and
+//! so is a condition that never settles. `$` (the current location) is not
+//! allowed in a condition.
 
 mod expr;
 mod macros;
@@ -174,6 +206,8 @@ use obj::Record;
 use opcodes::Kind;
 
 const MAX_PASSES: usize = 20;
+/// Rounds of assembling to settle `IF`s that depend on label values.
+const MAX_IF_ROUNDS: usize = 5;
 const LISTING_BYTES_PER_LINE: usize = 4;
 
 /// An error tied to a source line (1-based; 0 means the whole file).
@@ -467,35 +501,90 @@ pub fn assemble_with_opts(
     load: &mut Loader,
     opts: &Options,
 ) -> Assembly {
-    let mut files = vec![name.to_string()];
-    let mut lines = Vec::new();
-    let mut stack = vec![name.to_string()];
-    let mut defined: std::collections::HashSet<String> =
-        defines.iter().map(|d| d.to_ascii_uppercase()).collect();
-    let mut cond = Vec::new();
-    let mut mac = MacroState::default();
-    expand(
-        0,
-        source,
-        &mut files,
-        &mut stack,
-        load,
-        &mut lines,
-        &mut defined,
-        &mut cond,
-        &mut mac,
-        0,
-        None,
-    );
-    let mut asm = assemble_lines(&files, &lines, opts);
-    if !cond.is_empty() {
-        asm.errors.push(Diagnostic {
-            file: files[0].clone(),
-            line: 0,
-            message: format!("{} unterminated IFDEF/IFNDEF (missing ENDIF)", cond.len()),
-        });
+    // An `IF` that depends on a label's value can only be decided after the
+    // program has been laid out: assemble with a guess, check the guess against
+    // the finished symbols, and go round again if it was wrong.
+    let mut decided: std::collections::HashMap<IfKey, bool> = std::collections::HashMap::new();
+    for round in 1..=MAX_IF_ROUNDS {
+        let mut files = vec![name.to_string()];
+        let mut lines = Vec::new();
+        let mut stack = vec![name.to_string()];
+        let mut defined: std::collections::HashSet<String> =
+            defines.iter().map(|d| d.to_ascii_uppercase()).collect();
+        let mut cond = Vec::new();
+        let mut mac = MacroState {
+            decided: decided.clone(),
+            ..MacroState::default()
+        };
+        expand(
+            0,
+            source,
+            &mut files,
+            &mut stack,
+            load,
+            &mut lines,
+            &mut defined,
+            &mut cond,
+            &mut mac,
+            0,
+            None,
+        );
+        let mut asm = assemble_lines(&files, &lines, opts);
+        if !cond.is_empty() {
+            asm.errors.push(Diagnostic {
+                file: files[0].clone(),
+                line: 0,
+                message: format!("{} unterminated IFDEF/IFNDEF (missing ENDIF)", cond.len()),
+            });
+        }
+        if mac.deferred.is_empty() {
+            return asm;
+        }
+
+        let table: std::collections::HashMap<String, i64> = asm
+            .symbols
+            .iter()
+            .map(|s| (s.name.to_ascii_uppercase(), s.value))
+            .collect();
+        let syms = ConstSymbols(&table);
+        let mut changed = false;
+        let mut problems = Vec::new();
+        for d in &mac.deferred {
+            match eval(&d.expr, 0, &syms) {
+                Ok(v) => match v.undefined {
+                    None => {
+                        let now = v.value != 0;
+                        changed |= now != d.assumed;
+                        decided.insert(d.key.clone(), now);
+                    }
+                    Some(n) => problems.push(Diagnostic {
+                        file: d.file.clone(),
+                        line: d.line,
+                        message: format!("IF: `{n}` is not defined"),
+                    }),
+                },
+                Err(e) => problems.push(Diagnostic {
+                    file: d.file.clone(),
+                    line: d.line,
+                    message: format!("IF: {e}"),
+                }),
+            }
+        }
+        if !changed || round == MAX_IF_ROUNDS {
+            if changed {
+                problems.push(Diagnostic {
+                    file: files[0].clone(),
+                    line: 0,
+                    message: format!(
+                        "conditions that depend on label values did not settle after {MAX_IF_ROUNDS} rounds"
+                    ),
+                });
+            }
+            asm.errors.extend(problems);
+            return asm;
+        }
     }
-    asm
+    unreachable!("the last round returns")
 }
 
 /// One line of the program after includes are expanded.
@@ -512,6 +601,9 @@ struct CondFrame {
     /// Whether this frame's current branch (considered alone) is kept.
     taking: bool,
     seen_else: bool,
+    /// Whether any branch of this frame has been kept so far (so a later
+    /// `ELSEIF` or `ELSE` is not).
+    done: bool,
 }
 
 /// The deepest nesting of macro calls and `REPT` blocks.
@@ -521,6 +613,21 @@ const MAX_GENERATED_LINES: usize = 1_000_000;
 /// The most iterations one `REPT` may ask for.
 const MAX_REPT_COUNT: i64 = 0x10000;
 
+/// Which `IF`: file name, line, and how many deferred `IF`s came from that line
+/// before this one (a macro or `REPT` body repeats a line).
+type IfKey = (String, usize, usize);
+
+/// An `IF` whose condition needs symbol values that are not known yet.
+struct Deferred {
+    key: IfKey,
+    /// The condition, with the `IF` word forms already rewritten.
+    expr: String,
+    /// What this round of expansion assumed.
+    assumed: bool,
+    file: String,
+    line: usize,
+}
+
 /// Macro definitions and expansion bookkeeping, shared across all files.
 #[derive(Default)]
 struct MacroState {
@@ -529,6 +636,15 @@ struct MacroState {
     next_id: usize,
     /// Lines generated so far.
     generated: usize,
+    /// `NAME EQU value` lines met so far in live code whose value is a constant
+    /// (names upper-case). `IF` conditions read these.
+    consts: std::collections::HashMap<String, i64>,
+    /// Deferred `IF`s met so far on each (file, line).
+    seen: std::collections::HashMap<(String, usize), usize>,
+    /// The answers for deferred `IF`s found by the previous round.
+    decided: std::collections::HashMap<IfKey, bool>,
+    /// The deferred `IF`s of this round.
+    deferred: Vec<Deferred>,
 }
 
 impl MacroState {
@@ -655,15 +771,168 @@ fn rept_count(text: &str) -> Result<usize, String> {
     Ok(v.value as usize)
 }
 
-/// The truth of an `IF` condition (non-zero is true). Like a `REPT` count,
-/// it is evaluated during expansion, so it can't use symbols.
-fn if_value(text: &str) -> Result<bool, String> {
-    let v = eval(text, 0, &NoSymbols).map_err(|e| format!("IF: {e}"))?;
-    match v.undefined {
-        Some(name) => Err(format!(
-            "IF needs a constant expression (`{name}` is not known yet; use IFDEF to test a name)"
-        )),
-        None => Ok(v.value != 0),
+/// Constants (`NAME EQU value`) as the symbol table of an expression. Names
+/// are looked up in upper case.
+struct ConstSymbols<'a>(&'a std::collections::HashMap<String, i64>);
+
+impl Symbols for ConstSymbols<'_> {
+    fn lookup(&self, name: &str) -> Option<i64> {
+        self.0.get(&name.to_ascii_uppercase()).copied()
+    }
+}
+
+/// The condition of an `IF`, in the expression syntax: a single `=` is `==`,
+/// `<>` is `!=`, and `AND`, `OR`, `NOT`, `EQ`, `NE` (any case) are `&&`, `||`,
+/// `!`, `==`, `!=`. Quoted characters and strings are left alone.
+fn rewrite_if(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        match c {
+            b'\'' | b'"' => {
+                // A quoted run, copied as it is (`''''` and `'x'` both work).
+                out.push(c as char);
+                i += 1;
+                while i < b.len() {
+                    out.push(b[i] as char);
+                    i += 1;
+                    if b[i - 1] == c {
+                        break;
+                    }
+                }
+            }
+            b'<' if b.get(i + 1) == Some(&b'>') => {
+                out.push_str("!=");
+                i += 2;
+            }
+            b'=' => {
+                let prev = out.trim_end().chars().last();
+                if b.get(i + 1) == Some(&b'=') {
+                    out.push_str("==");
+                    i += 2;
+                } else if matches!(prev, Some('<' | '>' | '!' | '=')) {
+                    out.push('=');
+                    i += 1;
+                } else {
+                    out.push_str("==");
+                    i += 1;
+                }
+            }
+            _ if is_symbol_char(c) || c == b'$' || c == b'#' => {
+                // A word or a number: `$FC00`, `0FH`, `NAME`.
+                let start = i;
+                while i < b.len() && (is_symbol_char(b[i]) || b[i] == b'$' || b[i] == b'#') {
+                    i += 1;
+                }
+                let word = &text[start..i];
+                out.push_str(&match word.to_ascii_uppercase().as_str() {
+                    "AND" => "&&".to_string(),
+                    "OR" => "||".to_string(),
+                    "NOT" => "!".to_string(),
+                    "EQ" => "==".to_string(),
+                    "NE" => "!=".to_string(),
+                    _ => word.to_string(),
+                });
+                // Keep a word operator apart from what follows it.
+                if matches!(word.to_ascii_uppercase().as_str(), "AND" | "OR" | "NOT" | "EQ" | "NE")
+                {
+                    out.push(' ');
+                }
+            }
+            _ => {
+                out.push(c as char);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// How an `IF` condition turned out when the text was expanded.
+enum IfValue {
+    Known(bool),
+    /// It uses a name that has no value yet (a label, or an `EQU` that depends
+    /// on one). Carries the rewritten condition for the next round.
+    Later(String),
+}
+
+/// Evaluate an `IF` / `ELSEIF` condition against the constants seen so far.
+fn if_value(
+    text: &str,
+    consts: &std::collections::HashMap<String, i64>,
+) -> Result<IfValue, String> {
+    let text = rewrite_if(text);
+    let syms = ConstSymbols(consts);
+    let a = eval(&text, 0, &syms).map_err(|e| format!("IF: {e}"))?;
+    let b = eval(&text, 1, &syms).map_err(|e| format!("IF: {e}"))?;
+    if a.value != b.value {
+        return Err("IF: a condition cannot use `$` (the current location)".into());
+    }
+    if a.undefined.is_some() {
+        return Ok(IfValue::Later(text));
+    }
+    Ok(IfValue::Known(a.value != 0))
+}
+
+/// The value of an `EQU` expression if it is a constant now: no unknown names, and
+/// not dependent on `$`.
+fn const_value(text: &str, consts: &std::collections::HashMap<String, i64>) -> Option<i64> {
+    let syms = ConstSymbols(consts);
+    let a = eval(text, 0, &syms).ok()?;
+    let b = eval(text, 1, &syms).ok()?;
+    let plain = matches!(a.reloc, Reloc::Absolute) && matches!(b.reloc, Reloc::Absolute);
+    (plain && a.undefined.is_none() && b.undefined.is_none() && a.value == b.value)
+        .then_some(a.value)
+}
+
+impl MacroState {
+    /// Record `NAME EQU value` if `text` is one with a constant value. A later
+    /// `EQU` of the same name that is not constant forgets the old value.
+    fn note_equ(&mut self, text: &str) {
+        let Some(f) = macros::fields(text) else {
+            return;
+        };
+        let Some(label) = f.label else { return };
+        if !f.word.eq_ignore_ascii_case("EQU") {
+            return;
+        }
+        let name = label.trim_end_matches(':').to_ascii_uppercase();
+        if !macros::is_name(&name) {
+            return;
+        }
+        match const_value(macros::strip_comment(f.rest).trim(), &self.consts) {
+            Some(v) => {
+                self.consts.insert(name, v);
+            }
+            None => {
+                self.consts.remove(&name);
+            }
+        }
+    }
+
+    /// Decide an `IF` / `ELSEIF` at `line` of `file`. A condition that has to wait
+    /// for symbol values is taken as the previous round decided it (false the
+    /// first time) and recorded for [`assemble_with_opts`] to check.
+    fn decide_if(&mut self, file: &str, line: usize, expr: &str) -> Result<bool, String> {
+        match if_value(expr, &self.consts)? {
+            IfValue::Known(v) => Ok(v),
+            IfValue::Later(expr) => {
+                let n = self.seen.entry((file.to_string(), line)).or_insert(0);
+                let key = (file.to_string(), line, *n);
+                *n += 1;
+                let assumed = self.decided.get(&key).copied().unwrap_or(false);
+                self.deferred.push(Deferred {
+                    key,
+                    expr,
+                    assumed,
+                    file: file.to_string(),
+                    line,
+                });
+                Ok(assumed)
+            }
+        }
     }
 }
 
@@ -672,6 +941,8 @@ enum CondLine<'a> {
     Define(&'a str),
     /// `IF expr`: the expression text.
     If(&'a str),
+    /// `ELSEIF expr`.
+    ElseIf(&'a str),
     IfDef(&'a str),
     IfNDef(&'a str),
     Else,
@@ -700,6 +971,7 @@ fn cond_line(text: &str) -> Option<CondLine<'_>> {
     match up.as_str() {
         "DEFINE" if name_ok => Some(CondLine::Define(arg)),
         "IF" => Some(CondLine::If(macros::strip_comment(rest).trim())),
+        "ELSEIF" => Some(CondLine::ElseIf(macros::strip_comment(rest).trim())),
         "IFDEF" if name_ok => Some(CondLine::IfDef(arg)),
         "IFNDEF" if name_ok => Some(CondLine::IfNDef(arg)),
         "ELSE" => Some(CondLine::Else),
@@ -814,7 +1086,7 @@ fn expand(
                 // hold anything.
                 let mut taking = false;
                 if active {
-                    match if_value(expr) {
+                    match mac.decide_if(&files[file], line, expr) {
                         Ok(v) => taking = v,
                         Err(e) => out.push(note_line(file, line, text, Some(e))),
                     }
@@ -822,7 +1094,39 @@ fn expand(
                 cond.push(CondFrame {
                     taking,
                     seen_else: false,
+                    done: taking,
                 });
+                continue;
+            }
+            Some(CondLine::ElseIf(expr)) => {
+                let n = cond.len();
+                let parent_live = n > 0 && cond[..n - 1].iter().all(|f| f.taking);
+                let problem = match cond.last() {
+                    None => Some("ELSEIF without IF"),
+                    Some(f) if f.seen_else => Some("ELSEIF after ELSE"),
+                    Some(_) if expr.is_empty() => Some("ELSEIF needs a condition"),
+                    Some(_) => None,
+                };
+                if let Some(msg) = problem {
+                    out.push(SrcLine {
+                        file,
+                        line,
+                        text: text.to_string(),
+                        error: Some(msg.into()),
+                    });
+                } else if let Some(f) = cond.last_mut() {
+                    // Evaluated only if nothing before it in the chain was kept and
+                    // the whole chain is live.
+                    let mut taking = false;
+                    if parent_live && !f.done {
+                        match mac.decide_if(&files[file], line, expr) {
+                            Ok(v) => taking = v,
+                            Err(e) => out.push(note_line(file, line, text, Some(e))),
+                        }
+                    }
+                    f.taking = taking;
+                    f.done |= taking;
+                }
                 continue;
             }
             Some(CondLine::IfDef(name)) => {
@@ -830,6 +1134,7 @@ fn expand(
                 cond.push(CondFrame {
                     taking,
                     seen_else: false,
+                    done: taking,
                 });
                 continue;
             }
@@ -838,13 +1143,15 @@ fn expand(
                 cond.push(CondFrame {
                     taking,
                     seen_else: false,
+                    done: taking,
                 });
                 continue;
             }
             Some(CondLine::Else) => {
                 match cond.last_mut() {
                     Some(f) if !f.seen_else => {
-                        f.taking = !f.taking;
+                        f.taking = !f.done;
+                        f.done = true;
                         f.seen_else = true;
                     }
                     Some(_) => out.push(SrcLine {
@@ -878,6 +1185,7 @@ fn expand(
         if !active {
             continue;
         }
+        mac.note_equ(text);
 
         if let Some(f) = macros::fields(text) {
             let found = mac.defs.get(&f.word.to_ascii_uppercase()).cloned();
