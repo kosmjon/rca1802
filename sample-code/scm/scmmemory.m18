@@ -4,19 +4,64 @@
             INCLUDE "../include/macros.inc"
             INCLUDE "SCMUTIL.INC"
 ;
-            EXTRN SCMIN, SCMIC, SCMPC;
+            EXTRN SCMIN, SCMIC, SCMPC, EVAL_DELIM, EVAL_LINE
             PROC SCMMEMORY
 ;
+;
+; ---- Get start end addresses
+;
+;   ENTRY: RA points to command buffer
+;   EXIT:  DF=1 indicates bad input.
+;          If DF=0 R8 is start and R9 is end
+;          RA points to delimiter that ended parsing.            
+;
+            PUBLIC STARTEND
+STARTEND:   ;
+            @EVAL_DELIM 2, ':', '#'; Starting address into R8
+            DF=1? //.exit
+            (RA++):D;               Load delim and skip past it.            RA++
+            D,R8:STK;               Save delim and start addr
+            @EVAL_DELIM 2, ',', 0;  Ending address into R9
+            R8:R9;
+            STK:R8,D;
+            DF=1? //.exit;          Bad input?
+;
+            D=':'? //.good;         R9 is ending address
+;
+            R9.0:(R2);              R9 is length, check if 0
+            R9.1:D
+            D^(X):D
+            D<>0? //.cvt
+            1:DF;
+            //.exit;
+;
+.cvt:       R9--;                   Convert R9 from length to ending address
+            R9.0:(R2);
+            R8.0:D
+            D+(X):R9.0;             R9 = R8 + (len - 1)
+            R9.1:(R2)
+            R8.1:D
+            ADC
+            D:R9.1;
+; 
+.good:      0:DF;
+.exit:      RETN;
+;
 ; ---- SCM DUMP MEMORY
+;
+;   ENTRY:  RA points to command line
+;   EXIT: DF=0 data dumped, else bad input or other error.
 ;
 ADDR==R8
 ASCP==R7
 ;
             PUBLIC DUMP;
-DUMP:       @RDRANGE
+DUMP:       @STARTEND;              Start and end addresses into R8,R9
+            DF=1? //.exit
+;
             @CRLF;
 .dloop:     @CHKEND
-            D=0? //.exit;
+            D=0? //.good;
             @CRLF
             ADDR:ASCP;              Remember the line start for the ASCII column
             @PADDR; 
@@ -29,7 +74,7 @@ DUMP:       @RDRANGE
             D=#0F? //.ascii;        16 bytes yet?
             ADDR++;
             D>>1:D
-            DF=0? //{ @SPACE };       A space after every second byte
+            DF=0? //{ @SPACE };     A space after every second byte
             //.hexloop
 ;
 .ascii:     @SPACE
@@ -50,6 +95,9 @@ DUMP:       @RDRANGE
             @RPAREN;
             //.dloop;
 ;
+.bad:       1:DF;
+            >>
+.good:      0:DF;
 .exit:      RETN;
 ;
 ; ---- SCM FILL MEMORY
@@ -61,51 +109,67 @@ DUMP:       @RDRANGE
 ;               R8,R9,RD,RF.0 destroyed.
 ;
             PUBLIC FILL;
-FILL:       ;
-            @RDRANGE;               Get start,end into R8, R9
-            D<>0? //.exit;          Quit if bad input
-;            
-.nxtch:     @SCMIC;                 Ignore spaces get comma
-            D? { ','://.byte ' '://.nxtch }
-            1:D;
-            //.exit;                Bad input.
-.byte:      @RDBYTE;                Get byte to write
-            ;;TODO: error check
-            D:RF.0;                 Save byte
+FILL:       @STARTEND;              Start and end into R8,R9
+            DF=1? //.exit
+;     
+            (RA++):D;               Skip past comma, error if none.
+            D<>','? //.bad;
+;
+            R8:STK;
+            @EVAL_LINE;             Read fill byte
+            R8.0:D
+            D&0xFF:RF.0;
+            STK:R8;
+            DF=1? //.exit;
+;
             while //{
                 RF.0:(R8);          Store byte (R8)
                 @CHKEND;            and loop while R8<R9
-                D=0? //break;
+                D=0? //.good;
                 R8++;
             }
-            0:D;                    Return success code.
+;
+.bad        1:DF;
+            >>            
+.good:      0:DF;                    Return success code.
 .exit:      RETN;
 ;
 ; ==============================================================================
 ; MOVE: Overlap-safe 16-bit block memory move
-;   Entry: R8 = Source address (SRC)
-;          R9 = Destination address (DST)
-;          RD = Byte count (LEN)
+;   src,dest,len
+;   Entry: RA points to command line
 ;   Exit:  R8, R9, RD modified; D, DF modified; X = 2 preserved
-;          D=0 if all good
-;         D=1 if bad input or 0-length given
-;
-;   BUGS: Must enter length as 4 hex digits
+;          DF=0 if all good
+;          DF=1 if bad input or 0-length given
 ; ==============================================================================
             PUBLIC MOVE;
-MOVE:
-            @RDRANGE;               src,dest into R8,R9
-.nxtch:     @SCMIC;                 Ignore spaces get comma
-            D? { ','://.len ' '://.nxtch }
-.bad:       1:D;
-            //.exit;                Bad input.
-.len:       @RDADDR;                Actually 16-bit length into RD
-            RD.0:D;
-            D<>0? //.chk
-            RD.1:D
-            D=0? //.bad;            0 length is bad input
+MOVE:       @EVAL_DELIM 1, ',';     Get source address
+            DF=1? //.exit;
+            R8:RD;                  Into RD
+            RA++;                   Skip past ,
+            @EVAL_DELIM 1, ',';     Get destination address
+            DF=1? //.exit;
+            R8:R9;                  Into R9
+            RA++;                   Skip past comma
+            @EVAL_LINE;             Get length into 
+            DF=1? //.exit;
 ;
-.chk:       @CHKEND;
+            R8.0:D;
+            D<>0? //.chk
+            R8.1:D
+            D=0? //.bad;            0-length is bad input
+;
+.chk:       R8.0:(R2);              Swap RD and R8
+            RD.0:D:R8.0;
+            (R2):RD.0;
+            R8.1:(R2);
+            RD.1:D:R8.1;
+            (R2):RD.1;
+;
+;;            0:DF;
+;;testing     RETN
+;
+            @CHKEND;
             DF=0? //.backset        R8>R9 must copy in reverse.
             D=0? //.exit;           R8=R9 nothing to do
 ;
@@ -116,7 +180,7 @@ MOVE:
             D<>0? //.fwd;
             RD.1:D
             D<>0? //.fwd;
-            //.exit;
+            //.good;
 ;
 ; ------------------------------------------------------------------------------
 ; Backward Copy Setup: Advance R8 and R9 to (Base + LEN - 1)
@@ -130,14 +194,17 @@ MOVE:
 ; ------------------------------------------------------------------------------
 ; Backward Loop: Copy high-to-low using DEC
 ; ------------------------------------------------------------------------------
-.back:      (R8--):D:(R9--);          Src to dest and dec both
+.back:      (R8--):D:(R9--);        Src to dest and dec both
             RD--;
             RD.0:D
-            D<>0? //.back;     Loop until count is 0.
+            D<>0? //.back;          Loop until count is 0.
             RD.1:D
             D<>0? //.back;
-            //.exit;
+            //.good;
 ;
+.bad:       1:DF;
+            >>
+.good:      0:DF;
 .exit:      RETN;
 ;
 ; ---- Print the address followed by ": " -------------------------------------

@@ -6,7 +6,7 @@
 ;
             EXTRN SCMIC, SCMPC, GNMSG, SCMPN, SEROUT;
             EXTRN DUMP, FILL, MOVE, SCMLOCATE, REXAM 
-            EXTRN DISASM, SCMHELP
+            EXTRN DISASM, SCMHELP, SKIP_WS
 ;
             INCLUDE "../include/macros.inc"
             INCLUDE "SCMWORK.INC"
@@ -34,7 +34,8 @@ BPRES:      LDI HIGH RESET
 ;
 ;*--- RETURN TO USER PROGRAM AFTER BREAKPOINT
 ;
-            LDI LOW SAVREG
+;FIXME: normal POP
+            LDI LOW SYSSTK; FIXME: use correct address with SYSSTK
             PLO R2;         POINT R2 TO START OF REGSAV AREA
             LDXA
             PHI RF
@@ -55,6 +56,7 @@ BPRES:      LDI HIGH RESET
             PLO R1;         RESTORE R1
 ;
 ;*--- REGISTER RESTORE LOOP R3-RD
+;FIXME: normal pop, no loop, no self-mod code
 ;
             LDI #B3;        PHI R3
             PLO RE;         START WITH R3
@@ -185,7 +187,7 @@ RESET:      PTR R4, SCALL;  INIT SCRT REGISTERS
             PLO R7;         BRKA NOT 0000 COPY TO R7
             INC R7;         INC FOR CHECK AGAINST PC
 ;
-            LDI LOW SAVREG3;
+            LDI LOW SYSSTK; FIXME: use correct address within SYSSTK
             PLO RE;
             LDA RE;
             GHI R7
@@ -284,11 +286,37 @@ NOTIMPL:    LDI 2;
             CALL GNMSG;
             RETN;
 ;
+; Get command from user until they hit CR or buffer becomes full.
+;
+;   EXIT: CMDLINE points to command line data ending with 0.
+;         D=0 all good, else buffer full before user hit CR.
+;   USES: D, RA, RF.0
+;
+GETCMD:     LDI LOW CMDBUFLEN;
+            PLO RF;
+            PTR RA, CMDLINE;
+GCLOOP:     CALL SCMIC;             Get char from user
+            CALL TOUPPER;            to uppercase
+            STR RA;                 Tentative store into buffer
+            SMI #0D;                
+            BNZ GCCHKLEN;           Not CR check length
+            STR RA;                 CR store 0 and good exit
+            BR GCDONE;
+GCCHKLEN:   GLO RF;                 Decrement count
+            SMI 1;
+            PLO RF;
+            INC RA;                 Inc bufptr    
+            BNZ GCLOOP;             Count exhausted, error exit.
+;
+            ADI 1;                  D<>0 indicates error
+GCDONE:     RETN;
+;
 ;*-------------------------------------------------*
 ; SYSTEM MONITOR: PROCESS OPERATOR COMMANDS
 ;
-; ENTRY: USER PROGRAM REGISTERS
-;        HAVE BEEN SAVED TO SAVREG AREA IN PAGE 98.
+; ENTRY: USER PROGRAM REGISTERS include user's R2
+;        stack pointer have been saved to this monitors
+;        private stack area.
 ;
 ; EXIT:  OPERATOR COMMANDS HAVE BEEN PROCESSED AND
 ;        MEMORY AND REGISTERS ARE MODIFIED AS REQUESTED.
@@ -300,13 +328,16 @@ CMD:   ;    ENTRY
 ;
             CALL CRLF
             LDI #2E
-            CALL SCMPC;     PROMPT OPERATOR AND
-SKIP:       CALL SCMIC;     ACCEPT A CHARACTER
-            CALL TOUPPER;    and upcase it.
+            CALL SCMPC;         PROMPT OPERATOR AND
+            CALL GETCMD;        ACCEPT command line
+            BNZ CMDE;
 ;
-            GHI RF;
-            SMI #21
-            BL SKIP;        IGNORE BLANKS AND OTHER INVALIDS
+            PTR RA, CMDLINE;
+            CALL SKIP_WS;
+            LDA RA             
+            BZ CMDE;            Cmdline was all whitespace.
+;
+            PHI RF;             Save the command letter.
 ;
 ;TODO: accept entire line, then pass entire line to correct handler.
 ;where/how to store? small line buffer in work area?
@@ -337,7 +368,7 @@ MATCH:      INC RD
             LDA RD
             PLO R6;         MATCH FOUND, LOAD ROUTINE ADDR TO R6
 ;
-            GHI RD
+            LDI HIGH CMDR;
             STXD
             LDI LOW CMDR
             STXD;           PLACE COMMAND RETURN ADDR TO STACK

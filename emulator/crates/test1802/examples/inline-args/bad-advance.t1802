@@ -1,0 +1,8 @@
+; EXPECTED TO FAIL: TAKEBAD does not step R6 past its second inline byte. The runner
+; must say so (crates/test1802/tests/inline_args.rs checks the message).
+asm inline.asm
+
+test a routine that leaves R6 short of the end of its inline data
+    call   TAKEBAD
+    inline 7, 8
+    expect R7 == 7

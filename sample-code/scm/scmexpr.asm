@@ -36,42 +36,102 @@ RESET:      PTR R2, STACK-1
 ;
 MAIN:       PTR RA, LINE;
             CALL EVAL_LINE;
-            BNF DONE;
+            LBNF DONE;
             SEQ;
 DONE:       IDL;            
 ;
             INCLUDE "../asm/scrt.asm"
             ENDIF
+            IFNDEF TEST
+            PROC SCMEXPRESSION
+            ENDIF
+;
+;   EVAL until allowed delimiter found.
+;
+;   Input:  RA = pointer to null-terminated ASCII expression
+;           R6 points to a count and list of delimter chars e.g., DB 2,':#'
+;   Output: R8 = 16-bit signed/unsigned result
+;           D = 0 (Success) or D <> 0 (Syntax or math error)
+;
+            IFNDEF TEST
+            PUBLIC EVAL_DELIM, EVAL_LINE
+            ENDIF
+;
+;   eval until :# expect : or # else error
+EVAL_DELIM: PUSH RB;
+            MOV16 RB, R6
+            LDA R6
+            STR R2
+            GLO R6
+            ADD
+            PLO R6
+            GHI R6
+            ADCI 0
+            PHI R6
+            LDA RB
+            PLO RF
+            CALL EVAL_COMMON;
+            POP RB;
+            RETN;
+;
+;   eval until 0
+;
+EVAL_LINE:  PUSH RB;
+            PTR RB, ZERO;
+            LDI 1
+            PLO RF;
+            CALL EVAL_COMMON;
+            POP RB;
+            RETN;
 ;
 ; ==============================================================================
 ; EVAL_LINE: Top-level entry point for expression evaluation
 ; Input:  RA = pointer to null-terminated ASCII expression
+;         RB points to ending delimiter chars
+;         RF.0 is count of delimiter chars
 ; Output: R8 = 16-bit signed/unsigned result
 ;         D = 0 (Success) or D <> 0 (Syntax or math error)
 ; ==============================================================================
-            IFNDEF TEST
-            PUBLIC EVAL_LINE
-            ENDIF
-EVAL_LINE:
+EVAL_COMMON:
             PUSH R9;
             PUSH RE;
             CALL EXPR
-            BDF     EVAL_FAIL       ; Syntax or math error inside expression
+            LBDF EVAL_POP;           Syntax or math error inside expression
 ;
-            CALL SKIP_WS
+            CALL SKIP_WS;
 ;
-            LDN     RA              ; Must be at null terminator (0x00)
-            BNZ     EVAL_FAIL       ; Extra unmatched ')' or trailing junk
-;
-            ADI 0;                  ; DF = 0 (Success, result in R8)\
-            BR EVAL_POP;
-;
-EVAL_FAIL:  LDI $FF
-            ADI 1;                  DF=1 indicates math or parse error.
+            LDN     RA;             Must be at ending delimiter #:,0
+            CALL ISEND;             DF=0 if ok, else error
 ;
 EVAL_POP:   POPF RE;
             POPL R9;
             RETN;                   D<>0 Error
+;
+; Are we pointing at one of the allowed ending delimiters.
+;   ENTRY:  RF.1 has the current char
+;           RF.0 has the count of delimiters           
+;           RB points to a list of delimiters 0 is an allowed delimiter
+;   EXIT:   DF=0 if all good, else error
+;   USES:   RB
+ISEND:
+MLOOP:
+            LDA     RB              ; (RB++):D:(R2)
+            STR     R2              ; Store at TOS (doesn't change R2)
+            GHI     RF              ; Reload target char
+            XOR                     ; Compare with *RB
+            LBZ     MATCH_OK        ; If 0, they match
+;
+            GLO RF
+            SMI 1
+            PLO RF;
+            LBNZ MLOOP;
+;
+            SMI     0               ; No match: sub 0 never borrows DF=1
+            RETN
+;
+MATCH_OK:
+            ADI     0               ; Match: add 0 never carries DF = 0
+            RETN
 ;
 ; ==============================================================================
 ; EXPR: Evaluates TERM { ('+' | '-') TERM }
@@ -80,17 +140,17 @@ EVAL_POP:   POPF RE;
 ; ==============================================================================
 EXPR:
         CALL TERM;              Parse first TERM into R8
-        BDF     EXPR_RET        ; Propagate error
+        LBDF     EXPR_RET        ; Propagate error
 
 EXPR_LOOP:
         CALL SKIP_WS
 
         LDN     RA              ; Peek at next char
         SMI     '+'
-        BZ      EXPR_OP
+        LBZ      EXPR_OP
         LDN     RA
         SMI     '-'
-        BZ      EXPR_OP
+        LBZ      EXPR_OP
 
         ADI     0               ; Not '+' or '-': clear DF=0 and return R8
 EXPR_RET:
@@ -105,7 +165,7 @@ EXPR_OP:
         STXD
 ;
         CALL    TERM;           Parse first TERM into R8
-        BDF     EXPR_POP_ERR    ; Clean up stack if TERM failed
+        LBDF     EXPR_POP_ERR    ; Clean up stack if TERM failed
 
         ; Move right-hand result to R9, restore left-hand result to R8, pop op
         GHI     R8
@@ -121,7 +181,7 @@ EXPR_OP:
         LDX                     ; Pop operator into D (leave R2 pointing at free slot)
 
         SMI     '+'
-        BNZ     EXPR_SUB
+        LBNZ     EXPR_SUB
 
         ; R8 = R8 + R9
         GLO     R9
@@ -134,7 +194,7 @@ EXPR_OP:
         GHI     R8
         ADC
         PHI     R8
-        BR      EXPR_LOOP
+        LBR      EXPR_LOOP
 ;
 EXPR_SUB:
         ; R8 = R8 - R9
@@ -148,7 +208,7 @@ EXPR_SUB:
         GHI     R8
         SMB
         PHI     R8
-        BR      EXPR_LOOP
+        LBR      EXPR_LOOP
 ;
 EXPR_POP_ERR:
         IRX                     ; Discard 3 pushed bytes (LO, HI, OP)
@@ -165,20 +225,20 @@ EXPR_POP_ERR:
 ; ==============================================================================
 TERM:
         CALL    FACTOR          ; Parse first FACTOR into R8
-        BDF     TERM_RET
+        LBDF     TERM_RET
 
 TERM_LOOP:
         CALL    SKIP_WS
 
         LDN     RA              ; Peek at next char
         SMI     '*'
-        BZ      TERM_OP
+        LBZ      TERM_OP
         LDN     RA
         SMI     '/'
-        BZ      TERM_OP
+        LBZ      TERM_OP
         LDN     RA
         SMI     '%'
-        BZ      TERM_OP
+        LBZ      TERM_OP
 
         ADI     0               ; Clear DF=0 and return R8
 TERM_RET:
@@ -193,7 +253,7 @@ TERM_OP:
         STXD
 ;
         CALL FACTOR;            ; Evaluate right-hand FACTOR into R8
-        BDF     EXPR_POP_ERR    ; Reuse stack cleanup + DF=1 error exit
+        LBDF     EXPR_POP_ERR    ; Reuse stack cleanup + DF=1 error exit
 ;
         GHI     R8              ; Move right-hand operand to R9
         PHI     R9
@@ -208,28 +268,28 @@ TERM_OP:
         LDX                     ; Pop operator into D
 ;
         SMI     '*'
-        BZ     TERM_MUL;
+        LBZ     TERM_MUL;
         LDX
         SMI     '/';
-        BZ      TERM_DIV;
+        LBZ      TERM_DIV;
 ;
 ;       Must be Modulo
         CALL DIV16              ; R8 = R8 / R9, R9 = R8 % R9
-        BDF     TERM_RET        ; Propagate divide-by-zero error
+        LBDF     TERM_RET        ; Propagate divide-by-zero error
         GHI     R9              ; Move remainder RF -> R8
         PHI     R8
         GLO     R9
         PLO     R8
-        BR      TERM_LOOP
+        LBR      TERM_LOOP
 ;
 TERM_DIV:
         CALL DIV16;             ; R8 = R8 / R9 (16-bit divide, sets DF=1 if R9==0)
-        BDF     TERM_RET        ; Propagate divide-by-zero error
-        BR      TERM_LOOP
+        LBDF     TERM_RET        ; Propagate divide-by-zero error
+        LBR      TERM_LOOP
 ;
 TERM_MUL:
         CALL MUL16;             ; R8 = R8 * R9 (16-bit multiply)
-        BR TERM_LOOP;        
+        LBR TERM_LOOP;        
 ;
 ; ==============================================================================
 ; FACTOR: Evaluates '(' EXPR ')' | '-' FACTOR | '+' FACTOR | NUMBER
@@ -383,7 +443,7 @@ DIV16:
         STR     R2
         GLO     R9
         OR
-        BNZ     DIV_NONZERO
+        LBNZ     DIV_NONZERO
 ;
         LDI     $FF
         ADI     1               ; Force DF = 1 (Divide by zero error)
@@ -416,7 +476,7 @@ DIV_NONZERO:
         ; Make dividend (R8) positive if negative
         GHI     R8
         SHL                     ; Sign bit -> DF
-        BNF     DIV_CHK_R9
+        LBNF     DIV_CHK_R9
         GLO     R8
         SDI     0
         PLO     R8
@@ -428,7 +488,7 @@ DIV_CHK_R9:
         ; Make divisor (R9) positive if negative
         GHI     R9
         SHL                     ; Sign bit -> DF
-        BNF     DIV_START
+        LBNF     DIV_START
         GLO     R9
         SDI     0
         PLO     R9
@@ -470,7 +530,7 @@ DIV_LOOP:
         STR     R2
         GHI     RF
         SMB                     ; D = RF.1 - R9.1 - borrow, sets DF=1 if RF >= R9
-        BDF     DIV_FIT
+        LBDF     DIV_FIT
 ;
         ; Borrow occurred (RF < R9): restore low byte of RF
         GLO     R9
@@ -478,7 +538,7 @@ DIV_LOOP:
         GLO     RF
         ADD
         PLO     RF
-        BR      DIV_NEXT
+        LBR      DIV_NEXT
 ;
 DIV_FIT:
         PHI     RF              ; Commit high byte of remainder (RF = RF - R9)
@@ -487,12 +547,12 @@ DIV_FIT:
 DIV_NEXT:
         DEC     RB              ; Decrement loop counter (RB.0)
         GLO     RB
-        BNZ     DIV_LOOP
+        LBNZ     DIV_LOOP
 ;
         ; Apply quotient sign from RB.1 (bit 7)
         GHI     RB
         SHL                     ; Bit 7 (quotient sign) -> DF
-        BNF     DIV_REM_SIGN
+        LBNF     DIV_REM_SIGN
 ;
         GLO     R8              ; Negate quotient: R8 = 0 - R8
         SDI     0
@@ -506,7 +566,7 @@ DIV_REM_SIGN:
         GHI     RB
         SHL                     ; Bit 7 -> DF
         SHL                     ; Bit 6 (remainder sign) -> DF
-        BNF     DIV_MOVE_REM
+        LBNF     DIV_MOVE_REM
 ;
         GLO     RF              ; Negate remainder: RF = 0 - RF
         SDI     0
@@ -537,17 +597,20 @@ DIV_MOVE_REM:
 ; Output:  RA = pointer to first non-whitespace character
 ; Uses:    D
 ; ==============================================================================
+        IFNDEF TEST
+        PUBLIC SKIP_WS
+        ENDIF
 SKIP_WS:
         LDN     RA              ; Peek at current character
         SMI     ' '
-        BZ      SKIP_NEXT
+        LBZ      SKIP_NEXT
         LDN     RA
         SMI     $09             ; Tab character
-        BNZ     SKIP_DONE
+        LBNZ     SKIP_DONE
 ;
 SKIP_NEXT:
         INC     RA
-        BR      SKIP_WS
+        LBR      SKIP_WS
 ;
 SKIP_DONE:
         RETN              ; Return
@@ -618,7 +681,7 @@ PARSE_NUM:
         LDN     RA
         ANI     $DF             ; Fold 'x' -> 'X'
         SMI     'X'
-        BZ      PN_PREFIX_HEX   ; Was '0x' or '0X' -> Hexadecimal
+        LBZ      PN_PREFIX_HEX   ; Was '0x' or '0X' -> Hexadecimal
 ;
         ; Just a leading '0' in a decimal number (e.g., "0" or "012")
         DEC     RA              ; Back up to '0' so PN_DEC_LOOP counts it
@@ -739,7 +802,7 @@ PN_DEC_LOOP:
 ; --- Validate that at least 1 digit was parsed ---
 PN_CHECK_COUNT:
         GHI     RE              ; Check digit counter
-        BZ      PN_ERR          ; 0 digits (e.g., lone "$", "0x", or "@") -> Error!
+        LBZ      PN_ERR          ; 0 digits (e.g., lone "$", "0x", or "@") -> Error!
 ;
         ADI     0               ; Clear DF = 0 (Success)
         RETN
@@ -752,9 +815,16 @@ PN_ERR:
 ;Empty Prefixes & Trailing Characters:** `RF.1` counts valid digits *after* consuming `$` or `0x`/`0X`, so lone prefixes (`"10 + $"`) fail with `DF = 1`. Unexpected trailing characters (like `"12AB"` without a hex prefix or unmatched `")"`) stop `PARSE_NUM`/`EXPR` and are caught by `EVAL_LINE`.
 ;Unsigned Division Option:** `DIV16` performs signed division (truncating toward zero) to support unary `-`. For unsigned address arithmetic above `$7FFF` (e.g., `$C000 / 2`), branch directly to `DIV_START` with `RB.1 = 0` after verifying `R9 != 0`.
 ;
+RANGE:  DB ':#';
+COMMA:  DB ',';
+ZERO:   DB 0;
+;
+        IFNDEF TEST
+        ENDP
+        ENDIF
         IFDEF TEST
 ;
-LINE:   DB "0xFF + 0x01", 0;
+LINE:   DB "($1000 + 10 - 10)#$f", 0;
 ;
         DS 32;
 STACK:  ;

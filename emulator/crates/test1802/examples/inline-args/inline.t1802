@@ -1,0 +1,37 @@
+; Routines with inline arguments (see inline.asm). `inline` puts bytes after the call
+; address. The routine must step R6 past all of them; the rig then returns to its IDL.
+asm inline.asm
+
+test two inline bytes are read
+    call   TAKE2
+    inline #34, #12
+    expect R7 == #1234
+
+test the same routine with other bytes
+    call   TAKE2
+    inline 1 2
+    expect R7 == #0201
+
+test a string and its zero terminator
+    call   TAKESTR
+    inline "Hello", 0
+    expect R7 == 5
+
+; A string on the right of `mem[a]=` compares that many bytes, not one.
+test memory compared with a string
+    call   TAKESTR
+    inline "Hello", 0
+    expect mem[#FFE3]="Hello", mem[#FFE3]=="Hello" 0, mem[#FFE3]='H' 'e'
+
+test an empty string
+    call   TAKESTR
+    inline 0
+    expect R7 == 0
+
+; The case also checks R2 and the stack, as for every case, so a routine that
+; unbalances the stack while reading its arguments is still caught.
+test the stack stays balanced with inline arguments
+    call   TAKE2
+    inline 9, 9
+    keeps  R2
+    expect R7 == #0909

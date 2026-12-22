@@ -1,0 +1,58 @@
+asm scmmemory.m18
+asm scmexpr.asm
+asm scmutil.m18
+
+mock SCMIC
+    feed D <- bytes(#8000, 32)
+mock SCMPC
+    capture D -> out
+
+test basic dump start#length
+    call   DUMP
+    given  RA=#8000, mem[#8000]="$1000#4"
+    given mem[#1000]="ABCD"
+    expect DF=0, out="\r\n\r\n1000: 4142 4344                               (ABCD            )"
+
+test basic dump start:end
+    call   DUMP
+    given  RA=#8000, mem[#8000]="$1000:$1003"
+    given mem[#1000]="ABCD"
+    expect DF=0, out="\r\n\r\n1000: 4142 4344                               (ABCD            )"
+
+test STARTEND : 0
+    call STARTEND
+    given  RA=#8000, mem[#8000]="$1000:$1003" 0
+    expect DF=0, R8=0x1000, R9=0x1003, mem[RA]=0
+
+test STARTEND # ,
+    call STARTEND
+    given  RA=#8000, mem[#8000]="$1000 # (2+2)*2 ,"
+    expect DF=0, R8=0x1000, R9=0x1007, mem[RA]=','
+
+test STARTEND 0-length
+    call STARTEND
+    given  RA=#8000, mem[#8000]="$1000 # (2+2)*2 - 8 ,"
+    expect DF=1
+
+test simple FILL
+    call FILL
+    given  RA=#8000, mem[#8000]="$1000 # 6 , $55"
+    given mem[#1000]="ABCDEFGH"
+    expect DF=0, mem[#1000]=0x55 0x55 0x55 0x55 0x55 0x55 "GH"
+
+test forward move
+    call MOVE
+    given RA=#8000, mem[#8000]="$1000,$2000,(1+2)*2"
+;    expect DF=0, R8=0x1000, R9=0x2000, RD=6
+    given mem[#1000]="ABCDEFGH"
+    given mem[#2000]="IJKLMNOP"
+    expect DF=0, mem[#2000]="ABCDEFOP"
+
+test backward move (no overlap)
+    call MOVE
+    given RA=#8000, mem[#8000]="$2000,$1000,(1+2)*2"
+;    expect DF=0, R8=0x1000, R9=0x2000, RD=6
+    given mem[#1000]="ABCDEFGH"
+    given mem[#2000]="IJKLMNOP"
+    expect DF=0, mem[#1000]="IJKLMNGH"
+    

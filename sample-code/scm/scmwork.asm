@@ -9,30 +9,13 @@
             PROCALIGN PAGE
             PROC SCMWORKAREA
             PUBLIC SCMWORK, SYSSTK, BRKA, BRKB, NMODE;
-            PUBLIC SAVREG, SAVREG0, SAVREG1, SAVREG2, SAVREG3;
+            PUBLIC CMDLINE, CMDBUFLEN;
 ;            
 SCMWORK:    ;256-byte aligned SCM Work Area
 ;
-SAVREG2:    DW 0;
-SAVMARK:    DB 0;
-SAVDATA:    DB 0;
-SAVFLAG:    DB 0;
-SAVREG0:    DW 0;
-SAVREG1:    DW 0
-SAVREG3:    DW 0
-SAVREG4:    DW 0
-SAVREG5:    DW 0
-SAVREG6:    DW 0
-SAVREG7:    DW 0
-SAVREG8:    DW 0
-SAVREG9:    DW 0
-SAVREGA:    DW 0
-SAVREGB:    DW 0
-SAVREGC:    DW 0
-SAVREGD:    DW 0
-SAVREGE:    DW 0
-SAVREGF:    DW 0;
-SAVREG:     ;
+CMDLINE:    DS 32;       Buffer to receive user command string
+CMDLINEE;
+CMDBUFLEN:  EQU CMDLINEE-CMDLINE;
 ;
 BRKA:       DW 0;               Address where breakpoint was placed
 BRKB:       DB 0;               Original code byte that was replaced with SEP R0

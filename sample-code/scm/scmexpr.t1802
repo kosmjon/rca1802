@@ -166,6 +166,26 @@ test Heavy irregular spacing
     given  mem[#8000]="(  10   +   20  )   *   2\x00", RA=#8000
     expect DF=0, R8=60
 ;
+; ---- SCM Monitor-style commands
+;
+test Address start followed by hash
+    call EVAL_DELIM
+    inline 2, ":#"
+    given  mem[#8000]=" ($1000 + 10 -10)#$f\x00", RA=#8000
+    expect DF=0, R8=0x1000, mem[RA]='#'
+
+test Address start followed by colon
+    call EVAL_DELIM
+    inline 2, "#:"
+    given  mem[#8000]=" ($1000 + 10 -10):$f\x00", RA=#8000
+    expect DF=0, R8=0x1000, mem[RA]=':'
+
+test Single address plus comma
+    call EVAL_DELIM
+    inline 1, ','    
+    given  mem[#8000]=" ($1000 + 10 -10),$f\x00", RA=#8000
+    expect DF=0, R8=0x1000, mem[RA]=','
+;
 ; ---- Malformed Expressions (Expected Syntax Errors)
 ;
 test Whitespace only

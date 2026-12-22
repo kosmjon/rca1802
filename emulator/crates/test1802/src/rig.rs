@@ -1,6 +1,6 @@
 //! The rig: RAM, the SCRT routines, the CPU loop, mocks and the checks of one case.
 
-use crate::eval::{eval, parse_reg, regs_mentioned, Env, Expr, Part, Val};
+use crate::eval::{eval, parse_reg, regs_mentioned, Env, Expr, Part, SymEnv, Val};
 use crate::lang::{Action, Clause, KeepItem, Keeps, Mock, Spanned};
 use cdp1802::{Bus, Cpu, CpuState, Signals};
 use std::collections::{BTreeMap, HashMap};
@@ -16,8 +16,10 @@ pub const DEFAULT_STACK: u16 = 0xFEF0;
 pub const SENTINEL: u8 = 0xAA;
 /// The SCRT routines live here: call at FF01 (R4), return after it (R5).
 pub const SCRT_BASE: u16 = 0xFF00;
-/// The driver the case runs from: `SEP R4 / DW target / IDL`.
+/// The driver the case runs from: `SEP R4 / DW target / [inline bytes] / IDL`.
 pub const DRIVER: u16 = 0xFFE0;
+/// Most inline argument bytes a case can have: the driver must end by FFFF.
+pub const MAX_INLINE: usize = 0x10000 - (DRIVER as usize + 4);
 
 /// Which standard call and return technique the rig provides. R3 is the program
 /// counter of called code, R4 the call routine, R5 the return routine, R6 the link.
@@ -422,6 +424,8 @@ pub struct Plan {
 pub struct Case<'a> {
     pub target: &'a str,
     pub given: &'a [Spanned<Clause>],
+    /// Bytes after the call address, which the routine must step R6 past.
+    pub inline: &'a [Expr],
     /// Values for the table or `forall` variables, set after `given`.
     pub inputs: Vec<(&'a Expr, i64)>,
     /// The case is skipped when this is false before the call.
@@ -511,8 +515,31 @@ pub fn run_case(plan: &Plan, hooks: &mut Hooks, case: &Case<'_>) -> Outcome {
     for a in STACK_LO..=STACK_HI {
         mem[usize::from(a)] = SENTINEL;
     }
+    let mut inline: Vec<u8> = Vec::new();
+    for e in case.inline {
+        match eval(e, &SymEnv(&plan.syms)).map(|v| match v {
+            Val::Int(n) => vec![n as u8],
+            Val::Bytes(b) => b,
+        }) {
+            Ok(b) => inline.extend(b),
+            Err(e) => return fail(format!("inline: {e}")),
+        }
+    }
+    if inline.len() > MAX_INLINE {
+        return fail(format!(
+            "inline: {} bytes is too many (at most {MAX_INLINE})",
+            inline.len()
+        ));
+    }
+    // SEP R4, the address, the inline bytes, then IDL: a routine that steps R6 past
+    // the inline bytes returns to the IDL.
     let d = usize::from(DRIVER);
-    mem[d..d + 4].copy_from_slice(&[0xD4, (target >> 8) as u8, target as u8, 0x00]);
+    mem[d..d + 3].copy_from_slice(&[0xD4, (target >> 8) as u8, target as u8]);
+    mem[d + 3..d + 3 + inline.len()].copy_from_slice(&inline);
+    mem[d + 3 + inline.len()] = 0x00;
+    let n = inline.len() as u16;
+    let inline_start = DRIVER + 3;
+    let done = DRIVER + 4 + n;
     let mut ram = Ram {
         mem,
         io: Vec::new(),
@@ -580,6 +607,14 @@ pub fn run_case(plan: &Plan, hooks: &mut Hooks, case: &Case<'_>) -> Outcome {
                 plan.limit, p, st.cpu.r[p]
             ));
         }
+        if n > 0 && st.cpu.p == 3 && (inline_start..inline_start + n).contains(&st.cpu.r[3]) {
+            // The routine returned to a byte of its inline data: it would run the data
+            // as code. Say what happened instead.
+            let k = st.cpu.r[3] - inline_start;
+            return fail(format!(
+                "returned into the inline data: R6 was advanced {k} of {n} bytes (the routine must step R6 past all of them)"
+            ));
+        }
         if st.cpu.p == 3 {
             if let Some(&mi) = plan.mock_addr.get(&st.cpu.r[3]) {
                 let m = &plan.mocks[mi];
@@ -590,7 +625,7 @@ pub fn run_case(plan: &Plan, hooks: &mut Hooks, case: &Case<'_>) -> Outcome {
         }
         st.cpu.step(&mut st.ram);
     }
-    if !(st.cpu.p == 3 && st.cpu.r[3] == DRIVER + 4) {
+    if !(st.cpu.p == 3 && st.cpu.r[3] == done) {
         let p = usize::from(st.cpu.p);
         return fail(format!(
             "stopped at an IDL (P = R{:X}, PC = #{:04X}) instead of returning",

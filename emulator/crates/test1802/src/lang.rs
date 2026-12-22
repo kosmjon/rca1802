@@ -269,6 +269,9 @@ pub struct Block {
     pub line: usize,
     pub kind: Kind,
     pub given: Vec<Spanned<Clause>>,
+    /// `inline A, B ...`: bytes placed after the call address; the routine must
+    /// advance R6 past them (the SCRT inline-argument convention).
+    pub inline: Vec<Expr>,
     pub expect: Vec<Spanned<Clause>>,
     pub keeps: Option<Keeps>,
 }
@@ -535,7 +538,11 @@ impl<'a> P<'a> {
                 addr,
             } = &**l
             {
-                if matches!(self.peek(), Some(Tok::Num(_) | Tok::Str(_))) {
+                // More values follow, or the one value is a string: compare that many
+                // bytes of memory, not just the byte at `addr`.
+                if matches!(self.peek(), Some(Tok::Num(_) | Tok::Str(_)))
+                    || matches!(**r, Expr::Str(_))
+                {
                     let mut items = vec![(**r).clone()];
                     while matches!(self.peek(), Some(Tok::Num(_) | Tok::Str(_))) {
                         items.push(self.expr()?);
@@ -925,7 +932,7 @@ pub fn parse(path: &Path, text: &str) -> Result<Script, String> {
                     .push(new_block(format!("forall {target}"), line_no, kind));
                 cur = Cur::Block;
             }
-            "call" | "given" | "expect" | "cols" if matches!(cur, Cur::Block) => {
+            "call" | "given" | "expect" | "cols" | "inline" if matches!(cur, Cur::Block) => {
                 let Some(b) = s.blocks.last_mut() else {
                     continue;
                 };
@@ -936,6 +943,18 @@ pub fn parse(path: &Path, text: &str) -> Result<Script, String> {
                         match &mut b.kind {
                             Kind::Test { target } => *target = Some(t),
                             _ => return Err(at("call is only for test blocks".into())),
+                        }
+                    }
+                    "inline" => {
+                        while !p.at_end() {
+                            while p.eat(",") {}
+                            if p.at_end() {
+                                break;
+                            }
+                            b.inline.push(p.expr().map_err(at)?);
+                        }
+                        if b.inline.is_empty() {
+                            return Err(at("inline needs one or more bytes or strings".into()));
                         }
                     }
                     "given" => {
@@ -1021,6 +1040,7 @@ fn new_block(name: String, line: usize, kind: Kind) -> Block {
         line,
         kind,
         given: Vec::new(),
+        inline: Vec::new(),
         expect: Vec::new(),
         keeps: None,
     }

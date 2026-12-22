@@ -139,6 +139,7 @@ impl Runner {
                 let case = Case {
                     target: target.as_deref().unwrap_or(""),
                     given: &b.given,
+                    inline: &b.inline,
                     inputs: Vec::new(),
                     filter: None,
                     expect: &b.expect,
@@ -190,6 +191,7 @@ impl Runner {
                     let case = Case {
                         target,
                         given: &b.given,
+                        inline: &b.inline,
                         inputs: ins.iter().zip(iv).map(|((_, e), v)| (e, v)).collect(),
                         filter: None,
                         expect: &b.expect,
@@ -241,6 +243,7 @@ impl Runner {
                     let case = Case {
                         target,
                         given: &b.given,
+                        inline: &b.inline,
                         inputs: vars.iter().zip(tuple).map(|((_, e), v)| (e, *v)).collect(),
                         filter: filter.as_ref(),
                         expect: &b.expect,

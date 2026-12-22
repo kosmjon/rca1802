@@ -23,7 +23,9 @@ Generated files go to `build/` next to the test file (`t1802_*`).
 
 - P = R3, X = R2 = the stack (first free byte; default `#FEF0`), IE as after reset.
 - R4 = SCRT call, R5 = SCRT return, R6 = link. The routine is entered by a real
-  SCRT call from a 4-byte driver, so `RETN` and nested `CALL`s work.
+  SCRT call from a small driver (`SEP R4 / DW target / IDL`, with `inline` bytes
+  before the `IDL`), so `RETN` and nested `CALL`s work, and R6 points at the inline
+  bytes, if any.
   `scrt rf` (default) is the project's SCRT (`checkers/scrt.asm`): D survives a
   call and RF.1 is the scratch register. `scrt classic` uses only R4-R6 and
   does not keep D.
@@ -96,13 +98,35 @@ to the variable's width), `random(N)`, `values(a, b, ...)`, `range(lo, hi)`.
 Edges and values are combined across the variables; `random(N)` adds N random
 tuples. `where` leaves cases out. At most 10 failures are printed per block.
 
+### Inline arguments
+
+A routine that takes arguments in the bytes after its `CALL` (read through R6, which
+the routine steps past) is tested with `inline`:
+
+```
+test two inline bytes are read
+    call   TAKE2
+    inline #34, #12             ; bytes after the call address; numbers and strings
+    expect R7 == #1234
+```
+
+`inline` works in `test`, `table` and `forall` blocks (the same bytes for every case).
+The rig's driver is `SEP R4 / DW target / <inline bytes> / IDL`. The routine must leave
+R6 pointing at the `IDL`, that is, advance it by exactly the number of inline bytes. If
+it returns to a byte of the data instead, the case fails with "returned into the inline
+data: R6 was advanced k of n bytes" rather than running the data as code. At most 28
+inline bytes. Inline bytes are fixed per block; to vary them, use one block per value.
+An example is in `examples/inline-args`. (For a *mocked* routine, `skip N` does the
+same job: it steps R6 past N inline bytes.)
+
 ### Expressions
 
 Numbers, strings, `R0`-`RF`, `R8.0`, `R8.1`, `D`, `DF`, `Q`, linked symbols
 (`GNMULT`), `mem[a]`, `mem16[a]`, `bytes(a, n)`, `cycles`, `calls.NAME`, stream
 names. Operators with Rust's precedence: `* / % + - << >> & ^ | == != < <= > >= && ||`,
 unary `- ~ !`. In `expect`, a single `=` means `==`.
-`mem[a]=1 2 3` in `expect` compares three bytes.
+`mem[a]=1 2 3` in `expect` compares three bytes, and `mem[a]="text"` compares the
+bytes of the string (as in `given mem[a]="text"`).
 
 ### What every case checks
 

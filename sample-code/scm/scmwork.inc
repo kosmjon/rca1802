@@ -7,6 +7,5 @@
 ; must not end with END, which would end the including module.
 ;
             EXTRN SCMWORK, SYSSTK;
-            EXTRN SAVREG, SAVREG0, SAVREG1, SAVREG2, SAVREG3;
-            EXTRN BRKA, BRKB, NMODE;
+            EXTRN CMDLINE, CMDBUFLEN, BRKA, BRKB, NMODE;
 ;
