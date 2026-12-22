@@ -4,8 +4,22 @@
             INCLUDE "SCMWORK.INC"
             INCLUDE "SCMUTIL.INC"
 ;
-            EXTRN SCMPC, SCMPN
+            EXTRN SCMPC, SCMPN, EVAL_LINE
             PROC SCMREXAM
+;
+; ---- Calculate Values
+;   ENTRY: RA points to 0-terminated expression to evaluate
+;   EXIT: DF=1 if bad syntax, else answer has been printed
+;    
+            PUBLIC CALC;
+CALC:       ;
+            @EVAL_LINE;             Answer into R8
+            DF=1? //.exit;
+            R8:R7;
+            3:D;
+            @SCMPN;                 Print it and return
+            0:DF;
+.exit:      RETN;
 ;            
 ; ---- Examine Registers
 ;  

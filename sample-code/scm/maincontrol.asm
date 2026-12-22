@@ -5,7 +5,7 @@
 ; SYSTEM MONITOR:  MAIN CONTROL ENTRY, EXIT
 ;
             EXTRN SCMIC, SCMPC, GNMSG, SCMPN, SEROUT;
-            EXTRN DUMP, FILL, MOVE, SCMLOCATE, REXAM 
+            EXTRN DUMP, FILL, MOVE, SCMLOCATE, REXAM, CALC 
             EXTRN DISASM, SCMHELP, SKIP_WS
 ;
             INCLUDE "../include/macros.inc"
@@ -279,7 +279,6 @@ TRACE:      ;
 SUBM:       ;
 READ:       ;
 GOTO:       ;
-CALC:       ;
 ;
 NOTIMPL:    LDI 2;
             PLO R1
@@ -376,8 +375,8 @@ MATCH:      INC RD
             LDI #00;        SET D=00
 OUT:        RETN;           AND JUMP TO EXTERNAL ROUTINE
 ;
-CMDR:       BZ CMD;         NORMAL COMPLETION GET ANOTHER
-            SHR
+CMDR:       BNF CMD;        NORMAL COMPLETION GET ANOTHER
+            SMI #55;        Special return value
             BZ OUT;         EXIT TO USER PROGRAM
 ;
 CMDE:       LDI '*';
