@@ -7,12 +7,14 @@
 
 use crate::config::{Config, RomSlot};
 use crate::error::{ConfigError, MachineError};
-use crate::event::{Event, RunResult, StopReason};
+use crate::blockstore::BlockStore;
+use crate::event::{Event, MediaDevice, RunResult, StopReason};
 use crate::keypad::{HexDisplay, HexKeypad};
 use crate::memory::{sha256_hex, MemoryMap};
 use crate::panel::{FrontPanel, Switch};
 use crate::parallel::{Cassette, Cdp1852Ports};
 use crate::pixie::{Cdp1861, FRAME_BYTES};
+use crate::ports::{Dev, PortTable};
 use crate::serial::{BitBangSerial, TxOutput};
 use crate::vid1::Vid1Terminal;
 use cdp1802::{Bus, Cpu, CpuState, Signals};
@@ -57,12 +59,16 @@ pub struct System {
     pub(crate) timer: Option<crate::timer::VirtualTimer>,
     /// EF line (1-4) the parallel keyboard strobes, when fitted.
     pub(crate) pkeyboard_ef: u8,
-    /// Port (1-7) the parallel keyboard is read from with `INP`, when fitted.
-    pub(crate) pkeyboard_port: u8,
     /// EF line (1-4) the printer "ready" drives, when fitted.
     pub(crate) printer_ef: u8,
-    /// Port (1-7) the printer is written to with `OUT`, when fitted.
-    pub(crate) printer_port: u8,
+    /// Which device answers each `INP`/`OUT` port.
+    pub(crate) ports: PortTable,
+    /// Port expander, if fitted.
+    pub(crate) expander: Option<crate::expander::Expander>,
+    /// Console UART, if fitted.
+    pub(crate) uart: Option<crate::uart::Uart>,
+    /// Report every INP/OUT as an Event::Io (for the CLI's --trace-io).
+    pub(crate) trace_io: bool,
     /// Machine cycles elapsed (same count as `Cpu::cycles`, kept here for peripherals).
     pub(crate) cycle: u64,
 }
@@ -83,6 +89,9 @@ impl System {
 
     /// /CLEAR: reset peripherals that are wired to it.
     fn reset_peripherals(&mut self) {
+        if self.mem.bank_reset() {
+            self.events.push(Event::BankChanged(0));
+        }
         if let Some(p) = &mut self.pixie {
             p.reset();
         }
@@ -91,6 +100,12 @@ impl System {
         }
         if let Some(t) = &mut self.timer {
             t.reset();
+        }
+        if let Some(e) = &mut self.expander {
+            e.reset();
+        }
+        if let Some(u) = &mut self.uart {
+            u.reset();
         }
     }
 }
@@ -125,61 +140,108 @@ impl Bus for System {
     }
 
     fn out(&mut self, port: u8, val: u8) {
-        // Timer and printer sit on configurable ports, checked first.
-        if let Some(t) = &mut self.timer {
-            if port == t.config().port {
-                t.out(val);
-                return;
+        let dev = self.ports.out.get(usize::from(port)).copied();
+        match dev.unwrap_or(Dev::None) {
+            Dev::Timer => {
+                if let Some(t) = &mut self.timer {
+                    t.out(val);
+                }
             }
-        }
-        // The printer sits on a configurable port (default 3).
-        if self.printer.is_some() && port == self.printer_port {
-            // EF is sampled during execute; the printer accepts on this cycle.
-            let cycle = self.cycle + 1;
-            if let Some(p) = &mut self.printer {
-                p.write(val, cycle);
+            Dev::Printer => {
+                // EF is sampled during execute; the printer accepts on this cycle.
+                let cycle = self.cycle + 1;
+                if let Some(p) = &mut self.printer {
+                    p.write(val, cycle);
+                }
+                self.events.push(Event::PrinterChar(val));
             }
-            self.events.push(Event::PrinterChar(val));
-            return;
-        }
-        match port {
-            1 => self.pixie_switch(false),
-            4 => self.show(val),
-            7 => {
+            Dev::PixieSwitch => self.pixie_switch(false),
+            Dev::Keypad => self.show(val),
+            Dev::Parallel => {
                 if let Some(p) = &mut self.parallel {
                     p.cpu_write(val);
                 }
             }
-            _ => {}
+            Dev::UartData => {
+                let cycle = self.cycle + 1;
+                if let Some(u) = &mut self.uart {
+                    u.data_out(cycle);
+                    if let Some(v) = &mut self.vid1 {
+                        v.put(val);
+                    }
+                    self.events.push(Event::TermChar(val));
+                }
+            }
+            Dev::UartStatus => {
+                if let Some(u) = &mut self.uart {
+                    u.control_out(val);
+                }
+            }
+            Dev::ExpSelect => {
+                if let Some(e) = &mut self.expander {
+                    e.select(val);
+                }
+            }
+            Dev::ExpA => {
+                if let Some(e) = &mut self.expander {
+                    e.a_out(val);
+                }
+            }
+            Dev::ExpB => {
+                if let Some(e) = &mut self.expander {
+                    e.b_out(val);
+                }
+            }
+            Dev::Bank => {
+                if self.mem.bank_write(val) {
+                    self.events.push(Event::BankChanged(self.mem.bank()));
+                }
+            }
+            Dev::PKeyboard | Dev::None => {}
+        }
+        if self.trace_io {
+            self.events.push(Event::Io {
+                port,
+                value: val,
+                write: true,
+                device: dev.unwrap_or(Dev::None).name(),
+            });
         }
     }
 
     fn inp(&mut self, port: u8) -> u8 {
-        // Timer and parallel keyboard sit on configurable ports, checked before
-        // the fixed-port devices.
-        if let Some(t) = &mut self.timer {
-            if port == t.config().port {
-                return t.inp();
-            }
-        }
-        if let Some(k) = &mut self.pkeyboard {
-            if port == self.pkeyboard_port {
-                return k.read();
-            }
-        }
-        match port {
-            1 => {
+        let floating = self.config.unmapped_read;
+        let dev = self.ports.inp.get(usize::from(port)).copied();
+        let value = match dev.unwrap_or(Dev::None) {
+            Dev::Timer => self.timer.as_mut().map_or(floating, |t| t.inp()),
+            Dev::PKeyboard => self.pkeyboard.as_mut().map_or(floating, |k| k.read()),
+            Dev::PixieSwitch => {
                 // The 1861 does not drive the data bus.
                 self.pixie_switch(true);
-                self.config.unmapped_read
+                floating
             }
-            4 => self.keypad.byte(),
-            7 => match &mut self.parallel {
-                Some(p) => p.cpu_read(),
-                None => self.config.unmapped_read,
-            },
-            _ => self.config.unmapped_read,
+            Dev::Keypad => self.keypad.byte(),
+            Dev::Parallel => self.parallel.as_mut().map_or(floating, |p| p.cpu_read()),
+            Dev::UartData => self.uart.as_mut().map_or(floating, |u| u.data_in()),
+            Dev::UartStatus => {
+                let cycle = self.cycle + 1;
+                self.uart.as_mut().map_or(floating, |u| u.status_in(cycle))
+            }
+            Dev::ExpSelect => self.expander.as_ref().map_or(floating, |e| e.group()),
+            Dev::ExpA => self.expander.as_mut().map_or(floating, |e| e.a_in(floating)),
+            Dev::ExpB => self.expander.as_mut().map_or(floating, |e| e.b_in(floating)),
+            Dev::Bank => self.mem.bank_read(),
+            Dev::Printer | Dev::None => floating,
+        };
+        if self.trace_io {
+            self.events.push(Event::Io {
+                port,
+                value,
+                write: false,
+                device: dev.unwrap_or(Dev::None).name(),
+            });
         }
+        value
     }
 
     fn ef(&self, line: u8) -> bool {
@@ -214,6 +276,12 @@ impl Bus for System {
         if let Some(p) = &self.printer {
             if self.printer_ef == line {
                 level |= p.is_ready(self.cycle + 1);
+            }
+        }
+        // Console UART: a received byte is waiting.
+        if let Some(u) = &self.uart {
+            if u.rx_ef() == Some(line) && u.rx_ready() {
+                level = true;
             }
         }
         // Timer interrupt pending.
@@ -263,6 +331,9 @@ impl Bus for System {
         if let Some(t) = &self.timer {
             interrupt |= t.interrupt();
         }
+        if let Some(u) = &self.uart {
+            interrupt |= u.interrupt(self.cycle);
+        }
         Signals {
             dma_in: self.panel.dma_in_pending,
             dma_out,
@@ -296,6 +367,18 @@ impl Bus for System {
         if let Some(t) = &mut self.timer {
             t.tick(cycles);
         }
+        if let Some(e) = &mut self.expander {
+            e.tick(cycles);
+            for device in e.take_errors() {
+                self.events.push(Event::StoreError(device));
+            }
+            for device in e.take_activity() {
+                self.events.push(Event::DiskActivity(device));
+            }
+        }
+        if let Some(u) = &mut self.uart {
+            u.tick();
+        }
     }
 
     fn interrupt_ack(&mut self) {
@@ -310,6 +393,8 @@ pub struct Machine {
     pub(crate) sys: System,
     pub(crate) breakpoints: Vec<bool>,
     pub(crate) breakpoint_count: usize,
+    /// Breakpoints that stop only while the window shows this bank.
+    pub(crate) bp_banks: std::collections::HashMap<u16, u8>,
     /// Set after stopping at a breakpoint so the next run executes that instruction.
     pub(crate) resume_past_breakpoint: bool,
 }
@@ -318,7 +403,11 @@ impl Machine {
     /// A powered-on machine with all switches off (CPU held in reset).
     pub fn new(config: Config) -> Result<Machine, ConfigError> {
         config.validate()?;
-        let mem = MemoryMap::new(config.ram_size, config.unmapped_read);
+        let mem = MemoryMap::with_banking(
+            config.ram_size,
+            config.unmapped_read,
+            config.bank_switch.as_ref(),
+        );
         let config_pixie = config.pixie;
         let config_serial = config.serial;
         let config_vid1 = config.vid1.clone();
@@ -328,6 +417,9 @@ impl Machine {
         let config_printer = config.printer.clone();
         let config_timer = config.timer;
         let cycles_per_second = config.cycles_per_second();
+        let ports = PortTable::from_config(&config);
+        let config_expander = config.port_expander;
+        let config_uart = config.uart;
         let mut sys = System {
             config,
             mem,
@@ -350,13 +442,24 @@ impl Machine {
             printer: config_printer
                 .as_ref()
                 .map(|c| crate::printer::Printer::new(c, cycles_per_second)),
-            timer: config_timer.map(crate::timer::VirtualTimer::new),
+            timer: config_timer
+                .map(|c| crate::timer::VirtualTimer::with_cycles_per_second(c, cycles_per_second)),
             pkeyboard_ef: config_pkeyboard.map_or(0, |c| c.ef),
-            pkeyboard_port: config_pkeyboard.map_or(0, |c| c.port),
             printer_ef: config_printer.as_ref().map_or(0, |c| c.ef),
-            printer_port: config_printer.as_ref().map_or(0, |c| c.port),
+            ports,
+            expander: config_expander.map(|_| crate::expander::Expander::new()),
+            uart: config_uart.map(|c| crate::uart::Uart::new(c, cycles_per_second)),
+            trace_io: false,
             cycle: 0,
         };
+        if let (Some(ide), Some(e)) = (sys.config.ide, sys.expander.as_mut()) {
+            e.add(ide.group, Box::new(crate::ide::Ide::new()))
+                .expect("validated: the group is nonzero and unique");
+        }
+        if let (Some(sd), Some(e)) = (sys.config.sd_card, sys.expander.as_mut()) {
+            e.add(sd.group, Box::new(crate::spi::SpiSd::new(sd)))
+                .expect("validated: the group is nonzero and unique");
+        }
         let mut cpu = Cpu::new();
         cpu.reset(&mut sys);
         sys.q_changed = false;
@@ -365,6 +468,7 @@ impl Machine {
             sys,
             breakpoints: vec![false; 0x10000],
             breakpoint_count: 0,
+            bp_banks: std::collections::HashMap::new(),
             resume_past_breakpoint: false,
         })
     }
@@ -456,6 +560,143 @@ impl Machine {
         self.sys.mem.peek(addr, len)
     }
 
+    // ------------------------------------------------------------- disks
+
+    pub(crate) fn spi_sd(&mut self) -> Option<&mut crate::spi::SpiSd> {
+        let group = self.sys.config.sd_card?.group;
+        self.sys.expander.as_mut()?.find::<crate::spi::SpiSd>(group)
+    }
+
+    /// Report every INP and OUT as an Event::Io while this is on.
+    pub fn set_trace_io(&mut self, on: bool) {
+        self.sys.trace_io = on;
+    }
+
+    /// Insert an SD card. Works while the machine runs. The controller returns to
+    /// its power-on state. The result is a warning if the image was rounded down to
+    /// the size the card reports.
+    pub fn attach_sd(&mut self, store: Box<dyn BlockStore>) -> Result<Option<String>, MachineError> {
+        let sd = self
+            .spi_sd()
+            .ok_or_else(|| MachineError::Media("no sd_card is configured".into()))?;
+        let warning = sd.card_mut().attach(store).map_err(MachineError::Media)?;
+        sd.power_on();
+        self.sys.events.push(Event::MediaChanged {
+            device: MediaDevice::Sd,
+            present: true,
+        });
+        Ok(warning)
+    }
+
+    /// Remove the SD card, flushing its store first. Returns the store.
+    pub fn detach_sd(&mut self) -> Option<Box<dyn BlockStore>> {
+        let store = self.spi_sd()?.card_mut().detach()?;
+        self.sys.events.push(Event::MediaChanged {
+            device: MediaDevice::Sd,
+            present: false,
+        });
+        Some(store)
+    }
+
+    pub(crate) fn ide(&mut self) -> Option<&mut crate::ide::Ide> {
+        let group = self.sys.config.ide?.group;
+        self.sys.expander.as_mut()?.find::<crate::ide::Ide>(group)
+    }
+
+    /// Insert the IDE/CompactFlash drive's image. Works while the machine runs.
+    /// The controller is reset.
+    pub fn attach_ide(&mut self, store: Box<dyn BlockStore>) -> Result<(), MachineError> {
+        let ide = self
+            .ide()
+            .ok_or_else(|| MachineError::Media("no ide drive is configured".into()))?;
+        ide.attach(store);
+        self.sys.events.push(Event::MediaChanged {
+            device: MediaDevice::Ide,
+            present: true,
+        });
+        Ok(())
+    }
+
+    /// Remove the IDE drive's image, flushing it first. Returns the store.
+    pub fn detach_ide(&mut self) -> Option<Box<dyn BlockStore>> {
+        let store = self.ide()?.detach()?;
+        self.sys.events.push(Event::MediaChanged {
+            device: MediaDevice::Ide,
+            present: false,
+        });
+        Some(store)
+    }
+
+    /// An IDE image is inserted.
+    pub fn ide_present(&mut self) -> bool {
+        self.ide().is_some_and(|d| d.present())
+    }
+
+    /// An SD card is inserted.
+    pub fn sd_present(&mut self) -> bool {
+        self.spi_sd().is_some_and(|s| s.card().present())
+    }
+
+    /// Commands the SD card accepted with the SLOW bit clear before its
+    /// initialisation completed (real cards need 400 kHz or less until then).
+    pub fn sd_fast_init_cmds(&mut self) -> u32 {
+        self.spi_sd().map_or(0, |s| s.card().fast_init_cmds())
+    }
+
+    /// Read memory as the CPU would see it with bank N in the window, without
+    /// changing the bank latch. Common (0000-7FFF) is the same for every bank.
+    pub fn peek_bank(&self, bank: u8, addr: u16, len: usize) -> Vec<u8> {
+        self.sys.mem.peek_bank(bank, addr, len)
+    }
+
+    /// Write memory as the CPU would see it with bank N in the window, ignoring
+    /// memory protect, without changing the latch. Returns bytes stored.
+    pub fn poke_bank(&mut self, bank: u8, addr: u16, bytes: &[u8]) -> usize {
+        self.sys.mem.poke_bank(bank, addr, bytes)
+    }
+
+    /// The bank the window currently shows (0 without banked RAM).
+    pub fn bank(&self) -> u8 {
+        self.sys.mem.bank()
+    }
+
+    /// Size of physical memory in bytes: 64K, or `banks * 32K` with banked RAM.
+    pub fn phys_len(&self) -> usize {
+        self.sys.mem.phys_len()
+    }
+
+    /// Read physical memory (bank `n` of the window starts at `n * 8000h`).
+    /// Addresses past the end read as the floating-bus value.
+    pub fn peek_phys(&self, phys: usize, len: usize) -> Vec<u8> {
+        self.sys.mem.peek_phys(phys, len)
+    }
+
+    /// Write physical memory, ignoring memory protect. Returns bytes stored.
+    pub fn poke_phys(&mut self, phys: usize, bytes: &[u8]) -> usize {
+        self.sys.mem.poke_phys(phys, bytes)
+    }
+
+    /// Load `bytes` at CPU address `addr` as seen with `bank` in the window:
+    /// addresses below 8000 are the common RAM, the rest go to that bank. Returns
+    /// the bytes stored; 0 if the bank is not fitted.
+    pub fn load_bin_bank(&mut self, bank: u8, addr: u16, bytes: &[u8]) -> usize {
+        if !self.sys.mem.is_banked() {
+            return if bank == 0 {
+                self.sys.mem.poke(addr, bytes)
+            } else {
+                0
+            };
+        }
+        let mut stored = 0;
+        for (k, &b) in bytes.iter().enumerate() {
+            let a = addr.wrapping_add(k as u16);
+            if let Some(p) = self.sys.mem.phys_addr(bank, a) {
+                stored += self.sys.mem.poke_phys(p, &[b]);
+            }
+        }
+        stored
+    }
+
     /// Address has RAM or a ROM (otherwise it reads the floating-bus value).
     pub fn is_mapped(&self, addr: u16) -> bool {
         self.sys.mem.is_mapped(addr)
@@ -512,16 +753,34 @@ impl Machine {
         self.sys.pixie.as_ref().is_some_and(|p| p.is_on())
     }
 
-    /// A key typed at the VID-1 keyboard: queued for sending on the serial RX line.
+    /// A key typed at the terminal. With a console UART fitted it goes to the UART
+    /// receive path (all 8 bits); otherwise it is queued for sending on the
+    /// bit-banged serial RX line (7 bits).
     pub fn term_key(&mut self, ascii: u8) {
-        if let Some(s) = &mut self.sys.serial {
+        if let Some(u) = &mut self.sys.uart {
+            u.host_bytes(&[ascii]);
+        } else if let Some(s) = &mut self.sys.serial {
             s.send(ascii & 0x7F, 0);
+        }
+    }
+
+    /// Raw bytes typed at the terminal (UART only; the bit-banged serial is
+    /// text-based). Returns false if no UART is fitted.
+    pub fn term_bytes(&mut self, bytes: &[u8]) -> bool {
+        match &mut self.sys.uart {
+            Some(u) => {
+                u.host_bytes(bytes);
+                true
+            }
+            None => false,
         }
     }
 
     /// Text pasted into the terminal, sent with the configured pacing.
     pub fn term_paste(&mut self, text: &str) {
-        if let Some(s) = &mut self.sys.serial {
+        if let Some(u) = &mut self.sys.uart {
+            u.host_bytes(text.as_bytes());
+        } else if let Some(s) = &mut self.sys.serial {
             s.paste(text);
         }
     }
@@ -607,6 +866,7 @@ impl Machine {
     /// Characters still waiting to be sent to the Elf II.
     pub fn term_pending(&self) -> usize {
         self.sys.serial.as_ref().map_or(0, |s| s.rx_pending())
+            + self.sys.uart.as_ref().map_or(0, |u| u.rx_pending())
     }
 
     /// Hex key 0-F pressed.
@@ -633,7 +893,33 @@ impl Machine {
 
     // ------------------------------------------------------------- execution
 
+    /// Set or clear a breakpoint at a CPU address. Setting one removes any bank
+    /// condition it had.
     pub fn set_breakpoint(&mut self, addr: u16, on: bool) {
+        self.bp_banks.remove(&addr);
+        self.set_breakpoint_flag(addr, on);
+    }
+
+    /// Set a breakpoint that only stops while the window shows `bank`
+    /// (`None`: stop whatever the bank). Breakpoints stay keyed by CPU address.
+    pub fn set_breakpoint_bank(&mut self, addr: u16, bank: Option<u8>) {
+        match bank {
+            Some(b) => {
+                self.bp_banks.insert(addr, b);
+            }
+            None => {
+                self.bp_banks.remove(&addr);
+            }
+        }
+        self.set_breakpoint_flag(addr, true);
+    }
+
+    /// The bank condition of the breakpoint at `addr`, if it has one.
+    pub fn breakpoint_bank(&self, addr: u16) -> Option<u8> {
+        self.bp_banks.get(&addr).copied()
+    }
+
+    fn set_breakpoint_flag(&mut self, addr: u16, on: bool) {
         let b = &mut self.breakpoints[addr as usize];
         if *b != on {
             *b = on;
@@ -643,6 +929,12 @@ impl Machine {
                 self.breakpoint_count -= 1;
             }
         }
+    }
+
+    /// The breakpoint at `pc` has no bank condition, or the window shows that bank.
+    #[inline]
+    fn bank_condition_met(&self, pc: u16) -> bool {
+        self.bp_banks.is_empty() || self.bp_banks.get(&pc).is_none_or(|&b| b == self.sys.mem.bank())
     }
 
     /// Events produced by the last `run` or `step`.
@@ -659,7 +951,10 @@ impl Machine {
         while self.cpu.cycles - start < budget {
             if self.breakpoint_count > 0 && self.cpu.state == CpuState::Running {
                 let pc = self.cpu.r[self.cpu.p as usize];
-                if self.breakpoints[pc as usize] && !self.resume_past_breakpoint {
+                if self.breakpoints[pc as usize]
+                    && !self.resume_past_breakpoint
+                    && self.bank_condition_met(pc)
+                {
                     self.resume_past_breakpoint = true;
                     self.sys.events.push(Event::Breakpoint(pc));
                     stop = StopReason::Breakpoint(pc);

@@ -10,6 +10,9 @@ const $ = (id) => document.getElementById(id);
 // used here only to size a "page" for Page Up/Down.
 const DIS_LINES = 18;
 
+// Hex with at least digits digits (physical addresses are wider than 16 bits).
+const hexN = (v, digits) => v.toString(16).toUpperCase().padStart(digits, '0');
+const physDigits = (size) => Math.max(4, Math.ceil(Math.log2(size) / 4));
 function el(tag, cls, text) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -47,7 +50,8 @@ export class Debugger {
       send({ type: 'dis-at', follow: false, addr: $('dbg-dis-addr').value });
     });
     $('dbg-mem-go').addEventListener('click', () => send({ type: 'mem-at', addr: $('dbg-mem-addr').value }));
-    $('dbg-bp-add').addEventListener('click', () => send({ type: 'bp', addr: $('dbg-bp-addr').value, on: true }));
+    $('dbg-bp-add').addEventListener('click', () => send({ type: 'bp', addr: $('dbg-bp-addr').value, on: true, bank: $('dbg-bp-bank').value }));
+    $('dbg-mem-view').addEventListener('change', (e) => send({ type: 'mem-view', view: e.target.value }));
     $('dbg-serial-clear').addEventListener('click', () => send({ type: 'serial-clear' }));
 
     // Disassembly and memory are each a small window onto the full 64K
@@ -115,7 +119,26 @@ export class Debugger {
   // Moves the memory window by `bytes` (positive = toward higher addresses).
   scrollMem(bytes) {
     if (this.memStart === undefined || !bytes) return;
-    this.send({ type: 'mem-at', addr: hex4((this.memStart + bytes) & 0xFFFF) });
+    const size = this.physLen && this.memView === 'phys' ? this.physLen : 0x10000;
+    this.send({ type: 'mem-at', addr: hexN((this.memStart + bytes + size) % size, this.memView === 'phys' ? physDigits(size) : 4) });
+  }
+  // Fill the bank selectors once the machine's bank count is known (they stay
+  // hidden for a machine with no bank switch).
+  bankControls(banks) {
+    if (banks === this.banks) return;
+    this.banks = banks;
+    const view = $('dbg-mem-view');
+    const bp = $('dbg-bp-bank');
+    view.textContent = '';
+    bp.textContent = '';
+    view.hidden = bp.hidden = !banks;
+    if (!banks) return;
+    const opt = (value, text) => { const o = el('option', '', text); o.value = value; return o; };
+    view.append(opt('current', 'Current'));
+    for (let b = 0; b < banks; b++) view.append(opt(String(b), `Bank ${b}`));
+    view.append(opt('phys', 'Physical'));
+    bp.append(opt('', 'any bank'));
+    for (let b = 0; b < banks; b++) bp.append(opt(String(b), `bank ${b}`));
   }
 
   edit(label, current, apply) {
@@ -147,6 +170,11 @@ export class Debugger {
       }
     }
     this.regs = s.r;
+    this.bankControls(s.banks);
+    this.memView = d.memView;
+    this.physLen = d.physLen;
+    if (document.activeElement !== $('dbg-mem-view')) $('dbg-mem-view').value = String(d.memView);
+    $('dbg-bank-now').textContent = s.banks ? `window shows bank ${s.bank}` : '';
     [...regs.children].forEach((cell, i) => {
       cell.children[1].textContent = hex4(s.r[i]);
       const tags = [];
@@ -170,6 +198,7 @@ export class Debugger {
       field('Q', s.q ? 1 : 0), field('EF', s.ef.map((e, i) => (e ? i + 1 : '-')).join('')),
       field('cycles', s.cycles),
     );
+    if (s.banks) flags.append(field('Bank', s.bank));
 
     // Keep the scroll state current even when the DOM below doesn't need to be
     // rebuilt (the `key`/`memKey` guards below skip re-rendering when nothing
@@ -199,13 +228,14 @@ export class Debugger {
         );
         row.title = 'Click to set or clear a breakpoint';
         row.dataset.addr = l.addr;
-        row.addEventListener('click', () => this.send({ type: 'bp', addr: hex4(l.addr) }));
+        row.addEventListener('click', () => this.send({ type: 'bp', addr: hex4(l.addr), bank: $('dbg-bp-bank').value }));
         list.appendChild(row);
       }
       const bps = $('dbg-bps');
       bps.textContent = '';
       for (const a of d.breakpoints) {
-        const b = el('button', 'bp-chip', `${hex4(a)} ✕`);
+        const cond = d.bpBanks && d.bpBanks[a] !== undefined ? ` [bank ${d.bpBanks[a]}]` : '';
+        const b = el('button', 'bp-chip', `${hex4(a)}${cond} ✕`);
         b.title = 'Remove breakpoint';
         b.addEventListener('click', () => this.send({ type: 'bp', addr: hex4(a), on: false }));
         bps.appendChild(b);
@@ -214,28 +244,32 @@ export class Debugger {
     }
 
     // Memory.
-    const memKey = d.memStart + ':' + d.mem.join(',') + ':' + s.pc;
+    const phys = d.memView === 'phys';
+    const memSize = phys ? d.physLen : 0x10000;
+    const digits = phys ? physDigits(memSize) : 4;
+    const here = d.memView === 'current'; // PC and R(X) markers only mean something here
+    const memKey = d.memView + ':' + d.memStart + ':' + d.mem.join(',') + ':' + (here ? s.pc : '');
     if (memKey !== this.lastMem) {
       this.lastMem = memKey;
       const grid = $('dbg-mem');
       grid.textContent = '';
       for (let row = 0; row < 16; row++) {
-        const base = (d.memStart + row * 16) & 0xFFFF;
+        const base = (d.memStart + row * 16) % memSize;
         const line = el('div', 'mem-line');
-        line.appendChild(el('span', 'addr', hex4(base)));
+        line.appendChild(el('span', 'addr', hexN(base, digits)));
         let ascii = '';
         for (let k = 0; k < 16; k++) {
           const v = d.mem[row * 16 + k];
-          const a = (base + k) & 0xFFFF;
+          const a = (base + k) % memSize;
           const b = el('span', 'byte', hex2(v));
-          if (a === s.pc) b.classList.add('pc');
-          if (a === s.r[s.x]) b.classList.add('rx');
+          if (here && a === s.pc) b.classList.add('pc');
+          if (here && a === s.r[s.x]) b.classList.add('rx');
           b.dataset.addr = a;
-          b.addEventListener('click', () => this.edit(`memory ${hex4(a)}`, hex2(v), (val) => {
+          b.addEventListener('click', () => this.edit(`memory ${hexN(a, digits)}`, hex2(v), (val) => {
             // Accept one byte or several separated by spaces.
             const bytes = val.split(/[\s,]+/).map((t) => parseInt(t, 16));
             if (bytes.some((x) => !(x >= 0 && x <= 255))) return alert(`'${val}' is not hex bytes`);
-            this.send({ type: 'poke', addr: hex4(a), bytes });
+            this.send({ type: 'poke', addr: hexN(a, digits), bytes });
           }));
           line.appendChild(b);
           ascii += printable(v);

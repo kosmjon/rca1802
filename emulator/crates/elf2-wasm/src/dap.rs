@@ -11,7 +11,7 @@
 //! working while VS Code steps.
 
 use super::{err, pack, Emulator};
-use dap_core::{b64_decode, json_addr, path_key, Host, Launch, Program, Session};
+use dap_core::{b64_decode, json_addr, path_key, BankImage, Host, Launch, Program, Session};
 use elf2::Event;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -124,7 +124,38 @@ impl Emulator {
                 .and_then(|base| b64_decode(&b).map(|bytes| Program::Bin { base, bytes })),
             (None, None) => Err("launch data needs programHex or programBin".to_string()),
         };
-        let launch = program.map(|program| Launch {
+        // `bankImages`: [{ name, bank, programHex | programBin + loadAddress }].
+        let bank_images: Result<Vec<BankImage>, String> = l["bankImages"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .map(|img| {
+                let name = img["name"].as_str().unwrap_or("bank image").to_string();
+                let bank = img["bank"]
+                    .as_u64()
+                    .and_then(|b| u8::try_from(b).ok())
+                    .ok_or_else(|| format!("{name}: a bank image needs a bank number"))?;
+                let program = match (img["programHex"].as_str(), img["programBin"].as_str()) {
+                    (Some(h), _) => Program::Hex(h.to_string()),
+                    (None, Some(b)) => {
+                        let base = json_addr(&img["loadAddress"])
+                            .map_err(|_| format!("{name}: a .bin bank image needs loadAddress"))?;
+                        Program::Bin {
+                            base,
+                            bytes: b64_decode(b)?,
+                        }
+                    }
+                    (None, None) => return Err(format!("{name}: no image data")),
+                };
+                Ok(BankImage {
+                    name,
+                    bank,
+                    program,
+                })
+            })
+            .collect();
+        let program = program.and_then(|p| bank_images.map(|b| (p, b)));
+        let launch = program.map(|(program, bank_images)| Launch {
             program_name: text("programName").unwrap_or_else(|| "program".into()),
             program,
             symbols: l["symbols"]
@@ -153,6 +184,7 @@ impl Emulator {
             entry: l["entry"].clone(),
             scrt: l["scrt"].as_bool().unwrap_or(true),
             stop_on_entry: l["stopOnEntry"].as_bool().unwrap_or(true),
+            bank_images,
         });
         s.launch(&req, m, &WasmHost { events, files }, launch);
         Ok(())

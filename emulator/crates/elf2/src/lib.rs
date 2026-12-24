@@ -7,9 +7,12 @@
 pub use cdp1802;
 
 mod config;
+mod blockstore;
 mod error;
+mod expander;
 mod event;
 pub mod hexfile;
+mod ide;
 mod keypad;
 mod machine;
 mod memory;
@@ -17,21 +20,26 @@ mod panel;
 pub mod parallel;
 pub mod pixie;
 pub mod pkeyboard;
+mod ports;
+mod sdcard;
+mod spi;
 pub mod printer;
 pub mod serial;
 mod snapshot;
 pub mod timer;
+mod uart;
 pub mod vid1;
 
 pub use snapshot::{SNAPSHOT_MAGIC, SNAPSHOT_VERSION};
 
 pub use config::{
-    Config, ControlCode, ParallelKeyboardConfig, Parity, PixieConfig, PrinterAction, PrinterArgs,
+    BankSwitchConfig, Config, IdeConfig, PortExpanderConfig, SdCardConfig, UartConfig, ControlCode, ParallelKeyboardConfig, Parity, PixieConfig, PrinterAction, PrinterArgs,
     PrinterCode, PrinterConfig, RomSlot,
-    SerialConfig, TimerConfig, Vid1Action, Vid1Config, DEFAULT_CLOCK_HZ,
+    SerialConfig, TimerAck, TimerConfig, Vid1Action, Vid1Config, DEFAULT_CLOCK_HZ,
 };
 pub use error::{ConfigError, MachineError};
-pub use event::{Event, RunResult, StopReason};
+pub use blockstore::{BlockStore, MemStore, StoreError, BLOCK_SIZE};
+pub use event::{Event, MediaDevice, RunResult, StopReason};
 pub use keypad::{HexDisplay, HexKeypad};
 pub use machine::Machine;
 pub use memory::{sha256_hex, LoadedRom};
@@ -64,3 +72,33 @@ mod tests_files;
 
 #[cfg(test)]
 mod tests_giant;
+
+#[cfg(test)]
+mod tests_portmap;
+
+#[cfg(test)]
+mod tests_timer;
+
+#[cfg(test)]
+mod tests_bank;
+
+#[cfg(test)]
+mod tests_expander;
+
+#[cfg(test)]
+mod tests_uart;
+
+#[cfg(test)]
+mod tests_sd;
+
+#[cfg(test)]
+mod tests_ide;
+
+#[cfg(test)]
+mod tests_fuzix;
+
+#[cfg(test)]
+mod tests_snapshot2;
+
+#[cfg(test)]
+mod tests_observe;

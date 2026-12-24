@@ -1,0 +1,208 @@
+# config/def_timer.json
+INP 1: ret=FF pixie(off>1,on>1)
+INP 2: ret=FF
+INP 3: ret=FF
+INP 4: ret=5A
+INP 5: ret=FF
+INP 6: ret=EA timer_ack
+INP 7: ret=FF
+OUT 1: pixie(off>0,on>0)
+OUT 2: -
+OUT 3: printer=01,A5
+OUT 4: display=A5
+OUT 5: -
+OUT 6: timer_reload=01A5
+OUT 7: -
+
+# config/default.json
+INP 1: ret=FF pixie(off>1,on>1)
+INP 2: ret=FF
+INP 3: ret=FF
+INP 4: ret=5A
+INP 5: ret=FF
+INP 6: ret=FF
+INP 7: ret=FF
+OUT 1: pixie(off>0,on>0)
+OUT 2: -
+OUT 3: -
+OUT 4: display=A5
+OUT 5: -
+OUT 6: -
+OUT 7: -
+
+# config/disklessrom.json
+INP 1: ret=FF
+INP 2: ret=FF
+INP 3: ret=FF
+INP 4: ret=5A
+INP 5: ret=41 pkb_pop
+INP 6: ret=FF
+INP 7: ret=FF
+OUT 1: -
+OUT 2: -
+OUT 3: printer=01,A5
+OUT 4: display=A5
+OUT 5: -
+OUT 6: -
+OUT 7: -
+
+# config/disklessrom2.json
+INP 1: ret=FF
+INP 2: ret=FF
+INP 3: ret=FF
+INP 4: ret=5A
+INP 5: ret=FF
+INP 6: ret=FF
+INP 7: ret=FF
+OUT 1: -
+OUT 2: -
+OUT 3: printer=01,A5
+OUT 4: display=A5
+OUT 5: -
+OUT 6: -
+OUT 7: -
+
+# config/enhvidmon.json
+INP 1: ret=FF
+INP 2: ret=FF
+INP 3: ret=FF
+INP 4: ret=5A
+INP 5: ret=41 pkb_pop
+INP 6: ret=FF
+INP 7: ret=FF
+OUT 1: -
+OUT 2: -
+OUT 3: printer=01,A5
+OUT 4: display=A5
+OUT 5: -
+OUT 6: -
+OUT 7: -
+
+# config/fuzix.json
+INP 1: ret=00
+INP 2: ret=00
+INP 3: ret=00
+INP 4: ret=02
+INP 5: ret=00
+INP 6: ret=FF
+INP 7: ret=FF
+OUT 1: -
+OUT 2: -
+OUT 3: -
+OUT 4: -
+OUT 5: -
+OUT 6: -
+OUT 7: -
+
+# config/pixie-parallelkb.json
+INP 1: ret=FF pixie(off>1,on>1)
+INP 2: ret=FF
+INP 3: ret=FF
+INP 4: ret=5A
+INP 5: ret=41 pkb_pop
+INP 6: ret=FF
+INP 7: ret=FF
+OUT 1: pixie(off>0,on>0)
+OUT 2: -
+OUT 3: -
+OUT 4: display=A5
+OUT 5: -
+OUT 6: -
+OUT 7: -
+
+# synthetic/timer_port4
+INP 1: ret=FF pixie(off>1,on>1)
+INP 2: ret=FF
+INP 3: ret=FF
+INP 4: ret=EA timer_ack
+INP 5: ret=FF
+INP 6: ret=FF
+INP 7: ret=FF
+OUT 1: pixie(off>0,on>0)
+OUT 2: -
+OUT 3: -
+OUT 4: timer_reload=01A5
+OUT 5: -
+OUT 6: -
+OUT 7: -
+
+# synthetic/timer_port1_pixie
+INP 1: ret=EA timer_ack
+INP 2: ret=FF
+INP 3: ret=FF
+INP 4: ret=5A
+INP 5: ret=FF
+INP 6: ret=FF
+INP 7: ret=FF
+OUT 1: timer_reload=01A5
+OUT 2: -
+OUT 3: -
+OUT 4: display=A5
+OUT 5: -
+OUT 6: -
+OUT 7: -
+
+# synthetic/printer_port7_parallel
+INP 1: ret=FF pixie(off>1,on>1)
+INP 2: ret=FF
+INP 3: ret=FF
+INP 4: ret=5A
+INP 5: ret=FF
+INP 6: ret=FF
+INP 7: ret=C3 par_taken
+OUT 1: pixie(off>0,on>0)
+OUT 2: -
+OUT 3: -
+OUT 4: display=A5
+OUT 5: -
+OUT 6: -
+OUT 7: printer=01,A5
+
+# synthetic/pkeyboard_port1_pixie
+INP 1: ret=41 pkb_pop
+INP 2: ret=FF
+INP 3: ret=FF
+INP 4: ret=5A
+INP 5: ret=FF
+INP 6: ret=FF
+INP 7: ret=FF
+OUT 1: pixie(off>0,on>0)
+OUT 2: -
+OUT 3: -
+OUT 4: display=A5
+OUT 5: -
+OUT 6: -
+OUT 7: -
+
+# synthetic/pixie_out_is_on
+INP 1: ret=FF pixie(off>0,on>0)
+INP 2: ret=FF
+INP 3: ret=FF
+INP 4: ret=5A
+INP 5: ret=FF
+INP 6: ret=FF
+INP 7: ret=FF
+OUT 1: pixie(off>1,on>1)
+OUT 2: -
+OUT 3: -
+OUT 4: display=A5
+OUT 5: -
+OUT 6: -
+OUT 7: -
+
+# synthetic/printer_port3_pkeyboard_port5_parallel
+INP 1: ret=FF pixie(off>1,on>1)
+INP 2: ret=FF
+INP 3: ret=FF
+INP 4: ret=5A
+INP 5: ret=41 pkb_pop
+INP 6: ret=FF
+INP 7: ret=C3 par_taken
+OUT 1: pixie(off>0,on>0)
+OUT 2: -
+OUT 3: printer=01,A5
+OUT 4: display=A5
+OUT 5: -
+OUT 6: -
+OUT 7: par_out=A5
+

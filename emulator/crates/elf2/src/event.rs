@@ -13,12 +13,35 @@ pub enum Event {
     PrinterChar(u8),
     /// The two-digit hex display changed.
     HexDisplay(u8),
+    /// The bank latch (or the ROM-disable bit) changed; carries the bank number.
+    BankChanged(u8),
+    /// A disk was inserted or removed.
+    MediaChanged { device: MediaDevice, present: bool },
+    /// An `INP` or `OUT` (only while `Machine::set_trace_io` is on). `device` names the
+    /// device that answered: `"bank"`, `"uart.data"`, `"expander.b"`, `"none"`...
+    Io {
+        port: u8,
+        value: u8,
+        write: bool,
+        device: &'static str,
+    },
+    /// The guest read or wrote a block of a disk (for an activity light).
+    DiskActivity(MediaDevice),
+    /// A disk's store failed (the guest saw the device's own error).
+    StoreError(MediaDevice),
     /// Q changed during the run; only the final level is reported.
     Q(bool),
     /// Execution stopped before the instruction at this address.
     Breakpoint(u16),
     /// The CPU executed IDL.
     Halted,
+}
+
+/// A removable-media device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaDevice {
+    Sd,
+    Ide,
 }
 
 /// Why `Machine::run` returned.

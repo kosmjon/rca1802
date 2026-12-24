@@ -6,7 +6,12 @@
 //! returned by `pixie_frame_ptr` and `vid1_screen_ptr`, with no copy per frame.
 
 use elf2::cdp1802::{disasm, CpuState};
-use elf2::{Config, Event, Machine, StopReason, Switch};
+use elf2::{
+    BlockStore, Config, Event, Machine, MediaDevice, MemStore, StopReason, StoreError, Switch,
+    BLOCK_SIZE,
+};
+use std::cell::RefCell;
+use std::rc::Rc;
 use serde_json::json;
 use wasm_bindgen::prelude::*;
 
@@ -313,6 +318,15 @@ pub enum EventKind {
     Breakpoint = 6,
     Halted = 7,
     PrinterChar = 8,
+    BankChanged = 9,
+    /// value bit 0 = card present, bit 1 = 1 for the IDE slot (0 = SD)
+    MediaChanged = 10,
+    /// value 0 = SD, 1 = IDE
+    StoreError = 11,
+    /// value 0 = SD, 1 = IDE
+    DiskActivity = 12,
+    /// value = (write << 16) | (port << 8) | byte; only while I/O tracing is on
+    Io = 13,
 }
 
 /// Pack an event as `(kind << 24) | value`.
@@ -326,6 +340,22 @@ pub fn pack(e: &Event) -> u32 {
         Event::Breakpoint(a) => (EventKind::Breakpoint, u32::from(a)),
         Event::Halted => (EventKind::Halted, 0),
         Event::PrinterChar(c) => (EventKind::PrinterChar, u32::from(c)),
+        Event::BankChanged(b) => (EventKind::BankChanged, u32::from(b)),
+        Event::MediaChanged { device, present } => (
+            EventKind::MediaChanged,
+            (u32::from(device == MediaDevice::Ide) << 1) | u32::from(present),
+        ),
+        Event::StoreError(d) => (EventKind::StoreError, u32::from(d == MediaDevice::Ide)),
+        Event::DiskActivity(d) => (EventKind::DiskActivity, u32::from(d == MediaDevice::Ide)),
+        Event::Io {
+            port,
+            value,
+            write,
+            ..
+        } => (
+            EventKind::Io,
+            (u32::from(write) << 16) | (u32::from(port) << 8) | u32::from(value),
+        ),
     };
     ((k as u32) << 24) | v
 }
@@ -344,9 +374,34 @@ fn err(e: impl std::fmt::Display) -> JsError {
     JsError::new(&e.to_string())
 }
 
+/// A disk image the page can also see: the machine holds one handle, the
+/// Emulator another, so the page can read dirty blocks and export the image
+/// while the guest uses it.
+struct SharedStore(Rc<RefCell<MemStore>>);
+
+impl BlockStore for SharedStore {
+    fn blocks(&self) -> u64 {
+        self.0.borrow().blocks()
+    }
+    fn read(&mut self, lba: u64, buf: &mut [u8; BLOCK_SIZE]) -> Result<(), StoreError> {
+        self.0.borrow_mut().read(lba, buf)
+    }
+    fn write(&mut self, lba: u64, buf: &[u8; BLOCK_SIZE]) -> Result<(), StoreError> {
+        self.0.borrow_mut().write(lba, buf)
+    }
+    fn flush(&mut self) -> Result<(), StoreError> {
+        self.0.borrow_mut().flush()
+    }
+    fn read_only(&self) -> bool {
+        self.0.borrow().read_only()
+    }
+}
+
 #[wasm_bindgen]
 pub struct Emulator {
     m: Machine,
+    sd_disk: Option<Rc<RefCell<MemStore>>>,
+    ide_disk: Option<Rc<RefCell<MemStore>>>,
     events: Vec<u32>,
     last_stop_breakpoint: Option<u16>,
     #[cfg(feature = "dap")]
@@ -362,6 +417,8 @@ impl Emulator {
         let m = Machine::new(cfg).map_err(err)?;
         Ok(Emulator {
             m,
+            sd_disk: None,
+            ide_disk: None,
             events: Vec::with_capacity(256),
             last_stop_breakpoint: None,
             #[cfg(feature = "dap")]
@@ -458,6 +515,14 @@ impl Emulator {
         self.last_stop_breakpoint.map_or(-1, i32::from)
     }
 
+    /// Set a breakpoint that only stops while the window shows `bank`.
+    pub fn set_breakpoint_bank(&mut self, addr: u16, bank: u8) {
+        self.m.set_breakpoint_bank(addr, Some(bank));
+    }
+    /// The bank condition of the breakpoint at `addr`, or -1 for none.
+    pub fn breakpoint_bank(&self, addr: u16) -> i32 {
+        self.m.breakpoint_bank(addr).map_or(-1, i32::from)
+    }
     pub fn set_breakpoint(&mut self, addr: u16, on: bool) {
         self.m.set_breakpoint(addr, on);
     }
@@ -506,6 +571,127 @@ impl Emulator {
         self.m.force_ef(line, level);
     }
 
+    // ---------------------------------------------------------------- disks
+    // Devices are numbered 0 = SD card, 1 = IDE/CompactFlash.
+
+    /// The configuration has an sd_card.
+    pub fn sd_fitted(&self) -> bool {
+        self.m.config().sd_card.is_some()
+    }
+
+    /// The configuration has an ide drive.
+    pub fn ide_fitted(&self) -> bool {
+        self.m.config().ide.is_some()
+    }
+
+    fn disk(&self, device: u8) -> Option<&Rc<RefCell<MemStore>>> {
+        if device == 0 {
+            self.sd_disk.as_ref()
+        } else {
+            self.ide_disk.as_ref()
+        }
+    }
+
+    fn new_store(bytes: &[u8], read_only: bool) -> Result<Rc<RefCell<MemStore>>, JsError> {
+        let mut s = MemStore::new(bytes.to_vec()).map_err(err)?;
+        s.set_read_only(read_only);
+        Ok(Rc::new(RefCell::new(s)))
+    }
+
+    /// Insert an SD card image (works while running). Returns a warning, or an empty
+    /// string when there is none (an image is rounded down to the size the card
+    /// reports).
+    pub fn attach_sd(&mut self, bytes: &[u8], read_only: bool) -> Result<String, JsError> {
+        let store = Self::new_store(bytes, read_only)?;
+        let warning = self
+            .m
+            .attach_sd(Box::new(SharedStore(store.clone())))
+            .map_err(err)?;
+        self.sd_disk = Some(store);
+        Ok(warning.unwrap_or_default())
+    }
+
+    /// Insert an IDE/CompactFlash image (works while running).
+    pub fn attach_ide(&mut self, bytes: &[u8], read_only: bool) -> Result<(), JsError> {
+        let store = Self::new_store(bytes, read_only)?;
+        self.m
+            .attach_ide(Box::new(SharedStore(store.clone())))
+            .map_err(err)?;
+        self.ide_disk = Some(store);
+        Ok(())
+    }
+
+    /// Remove the image, flushing it first. False if there was none.
+    pub fn detach_disk(&mut self, device: u8) -> bool {
+        let gone = if device == 0 {
+            self.m.detach_sd().is_some()
+        } else {
+            self.m.detach_ide().is_some()
+        };
+        if device == 0 {
+            self.sd_disk = None;
+        } else {
+            self.ide_disk = None;
+        }
+        gone
+    }
+
+    /// An image is inserted in the device.
+    pub fn disk_present(&self, device: u8) -> bool {
+        self.disk(device).is_some()
+    }
+
+    /// Image size in blocks (0 when empty).
+    pub fn disk_blocks_total(&self, device: u8) -> u32 {
+        self.disk(device).map_or(0, |d| d.borrow().blocks() as u32)
+    }
+
+    /// The whole image.
+    pub fn disk_image(&self, device: u8) -> Vec<u8> {
+        self.disk(device)
+            .map_or_else(Vec::new, |d| d.borrow().bytes().to_vec())
+    }
+
+    /// count blocks starting at block first (fewer at the end of the image).
+    pub fn disk_blocks(&self, device: u8, first: u32, count: u32) -> Vec<u8> {
+        self.disk(device).map_or_else(Vec::new, |d| {
+            let d = d.borrow();
+            let b = d.bytes();
+            let start = (first as usize * BLOCK_SIZE).min(b.len());
+            let end = ((first as usize + count as usize) * BLOCK_SIZE).min(b.len());
+            b[start..end].to_vec()
+        })
+    }
+
+    /// Block numbers the guest wrote since the last call.
+    pub fn take_dirty_blocks(&mut self, device: u8) -> Vec<u32> {
+        self.disk(device).map_or_else(Vec::new, |d| {
+            d.borrow_mut().take_dirty().into_iter().map(|b| b as u32).collect()
+        })
+    }
+
+    /// Number of blocks written since the last 	ake_dirty_blocks.
+    pub fn dirty_block_count(&self, device: u8) -> u32 {
+        self.disk(device).map_or(0, |d| d.borrow().dirty_count() as u32)
+    }
+
+    /// Write-protect or unprotect the inserted image.
+    pub fn set_disk_read_only(&mut self, device: u8, read_only: bool) {
+        if let Some(d) = self.disk(device) {
+            d.borrow_mut().set_read_only(read_only);
+        }
+    }
+
+    /// Whether the inserted image is write-protected.
+    pub fn disk_read_only(&self, device: u8) -> bool {
+        self.disk(device).is_some_and(|d| d.borrow().read_only())
+    }
+
+    /// SD commands accepted with the SLOW bit clear before initialisation finished.
+    pub fn sd_fast_init_cmds(&mut self) -> u32 {
+        self.m.sd_fast_init_cmds()
+    }
+
     // ---------------------------------------------------------------- terminal
 
     pub fn term_key(&mut self, code: u8) {
@@ -516,6 +702,11 @@ impl Emulator {
         self.m.term_paste(text);
     }
 
+    /// A console UART is fitted (the page then shows the ANSI/VT100 console).
+    pub fn uart_fitted(&self) -> bool {
+        self.m.config().uart.is_some()
+    }
+    /// Bytes still waiting to reach the Elf II (serial queue, or UART FIFO and host queue).
     pub fn term_pending(&self) -> u32 {
         self.m.term_pending() as u32
     }
@@ -602,16 +793,24 @@ impl Emulator {
             "display": self.m.hex_display(),
             "keypad": self.m.keypad_byte(),
             "pixie_on": self.m.pixie_on(),
+            "bank": self.m.bank(),
+            "banks": self.m.config().bank_switch.map_or(0, |b| u32::from(b.banks)),
         })
         .to_string()
     }
 
     /// Disassemble `count` instructions from `addr`: JSON `[{addr, bytes, text}]`.
-    pub fn disasm_json(&self, addr: u16, count: u32) -> String {
+    ///
+    /// With `bank`, the code is read as the CPU would see it with that bank in the
+    /// window (common 0000-7FFF is the same for every bank); without, as it is now.
+    pub fn disasm_json(&self, addr: u16, count: u32, bank: Option<u8>) -> String {
         let mut out = Vec::new();
         let mut a = addr;
         for _ in 0..count {
-            let bytes = self.m.peek(a, 3);
+            let bytes = match bank {
+                Some(b) => self.m.peek_bank(b, a, 3),
+                None => self.m.peek(a, 3),
+            };
             let ins = disasm(&bytes, a);
             out.push(json!({
                 "addr": a,
@@ -625,6 +824,20 @@ impl Emulator {
 
     pub fn peek(&self, addr: u16, len: u32) -> Vec<u8> {
         self.m.peek(addr, len as usize)
+    }
+    /// Read as the CPU would see memory with `bank` in the window, without changing
+    /// the latch.
+    pub fn peek_bank(&self, bank: u8, addr: u16, len: u32) -> Vec<u8> {
+        self.m.peek_bank(bank, addr, len as usize)
+    }
+    /// Write as the CPU would see memory with `bank` in the window (ignores memory
+    /// protect, leaves the latch alone). Returns bytes stored.
+    pub fn poke_bank(&mut self, bank: u8, addr: u16, bytes: &[u8]) -> u32 {
+        self.m.poke_bank(bank, addr, bytes) as u32
+    }
+    /// Number of banks (0 when the machine has no bank switch).
+    pub fn bank_count(&self) -> u32 {
+        self.m.config().bank_switch.map_or(0, |b| u32::from(b.banks))
     }
 
     /// Address has RAM or a ROM.
@@ -648,6 +861,26 @@ impl Emulator {
         self.m.poke(addr, bytes) as u32
     }
 
+    /// The bank the window currently shows (0 without banked RAM).
+    pub fn bank(&self) -> u8 {
+        self.m.bank()
+    }
+    /// Physical memory size in bytes.
+    pub fn phys_len(&self) -> u32 {
+        self.m.phys_len() as u32
+    }
+    /// Read physical memory; bank `n` of the window starts at `n * 0x8000`.
+    pub fn peek_phys(&self, phys: u32, len: u32) -> Vec<u8> {
+        self.m.peek_phys(phys as usize, len as usize)
+    }
+    /// Write physical memory (ignores memory protect). Returns bytes stored.
+    pub fn poke_phys(&mut self, phys: u32, bytes: &[u8]) -> u32 {
+        self.m.poke_phys(phys as usize, bytes) as u32
+    }
+    /// Load bytes at CPU address `addr` as seen with `bank` in the window.
+    pub fn load_bin_bank(&mut self, bank: u8, addr: u16, bytes: &[u8]) -> u32 {
+        self.m.load_bin_bank(bank, addr, bytes) as u32
+    }
     /// Set register `reg` (0-15) to `value`.
     pub fn set_register(&mut self, reg: u8, value: u16) {
         if reg < 16 {
@@ -679,7 +912,16 @@ impl Emulator {
 
     /// Restore a snapshot; on error the machine is unchanged.
     pub fn restore(&mut self, data: &[u8]) -> Result<(), JsError> {
-        self.m.restore(data).map_err(err)
+        self.m.restore(data).map_err(err)?;
+        // Images that were inserted stay inserted (the machine moved them across);
+        // forget our handle to any the restored configuration no longer has.
+        if !self.m.sd_present() {
+            self.sd_disk = None;
+        }
+        if !self.m.ide_present() {
+            self.ide_disk = None;
+        }
+        Ok(())
     }
 }
 
@@ -843,7 +1085,7 @@ mod tests {
         e.set_switch(0, true);
         e.run(1000);
         assert_eq!(e.stopped_at(), 1);
-        let d: serde_json::Value = serde_json::from_str(&e.disasm_json(0, 3)).unwrap();
+        let d: serde_json::Value = serde_json::from_str(&e.disasm_json(0, 3, None)).unwrap();
         assert_eq!(d[0]["text"], "NOP");
         assert_eq!(d[1]["text"], "SEQ");
         assert_eq!(d[2]["addr"], 2);
@@ -875,4 +1117,52 @@ mod tests {
         assert_eq!(e.pixie_frame_ptr(), 0);
         assert_eq!(e.vid1_cursor(), -1);
     }
-}
+
+    #[test]
+    fn disk_api_attach_inspect_and_eject() {
+        let cfg = r#"{"port_expander": {}, "sd_card": {}, "ide": {}}"#;
+        let Ok(mut e) = Emulator::new(cfg) else {
+            panic!("config")
+        };
+        assert!(e.sd_fitted() && e.ide_fitted());
+        assert!(!e.disk_present(0) && !e.disk_present(1));
+        // 3000 blocks is rounded down to 2048 for an SDHC card: a warning.
+        let mut img = vec![0u8; 3000 * 512];
+        img[512] = 0x77;
+        let Ok(w) = e.attach_sd(&img, false) else {
+            panic!("attach")
+        };
+        assert!(w.contains("2048"), "{w}");
+        assert!(e.disk_present(0));
+        assert_eq!(e.disk_blocks_total(0), 3000);
+        assert_eq!(e.disk_image(0).len(), 3000 * 512);
+        assert_eq!(e.disk_blocks(0, 1, 1)[0], 0x77);
+        assert_eq!(e.disk_blocks(0, 2999, 5).len(), 512, "clipped at the end");
+        assert!(e.take_dirty_blocks(0).is_empty());
+        assert_eq!(e.dirty_block_count(0), 0);
+        e.set_disk_read_only(0, true);
+        assert!(e.disk_read_only(0));
+        // IDE.
+        assert!(e.attach_ide(&vec![1u8; 4096], true).is_ok());
+        assert!(e.disk_present(1) && e.disk_read_only(1));
+        assert!(e.detach_disk(0));
+        assert!(!e.disk_present(0) && e.disk_present(1));
+        assert!(!e.detach_disk(0), "nothing left to remove");
+        assert!(e.detach_disk(1));
+        assert_eq!(e.disk_image(1).len(), 0);
+    }
+
+    #[test]
+    fn disk_events_are_packed() {
+        use elf2::MediaDevice;
+        let k = |e: Event| pack(&e) >> 24;
+        let v = |e: Event| pack(&e) & 0xFF_FFFF;
+        assert_eq!(k(Event::DiskActivity(MediaDevice::Sd)), 12);
+        assert_eq!(v(Event::DiskActivity(MediaDevice::Ide)), 1);
+        let m = Event::MediaChanged {
+            device: MediaDevice::Ide,
+            present: true,
+        };
+        assert_eq!((k(m), v(m)), (10, 0b11));
+        assert_eq!(k(Event::StoreError(MediaDevice::Sd)), 11);
+    }}

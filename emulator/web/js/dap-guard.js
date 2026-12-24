@@ -11,6 +11,8 @@ export const DAP_BLOCKED = new Set([
   'bp', 'set-reg', 'poke', 'serial-clear',
   // anything that loads into, or replaces, the machine
   'load', 'rom-add', 'rom-enable', 'rom-remove', 'power-cycle', 'boot-f000',
+  // disk images are inserted into the machine the session is debugging
+  'disk-load', 'disk-library-load', 'disk-blank', 'disk-eject', 'disk-read-only',
 ]);
 
 // The blocked messages a user can trigger from a control that is still visible

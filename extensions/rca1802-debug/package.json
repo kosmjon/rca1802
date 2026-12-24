@@ -77,6 +77,32 @@
                   ]
                 }
               },
+              "bankImages": {
+                "type": "array",
+                "description": "Extra images to load into banks of the banked window (8000-FFFF) of a configuration with a bank switch, such as config/fuzix.json. The bank is not selected; the images are in place when the program selects it. `program` and `roms` load into the bank the window shows at start (bank 0).",
+                "items": {
+                  "type": "object",
+                  "required": ["file", "bank"],
+                  "properties": {
+                    "file": { "type": "string", "description": "An Intel HEX file (its own addresses), or a flat .bin (then set loadAddress)." },
+                    "bank": { "type": "number", "description": "Bank number." },
+                    "loadAddress": { "type": ["string", "number"], "description": "Hex load address for a .bin, in 8000-FFFF." }
+                  }
+                }
+              },
+              "sd": {
+                "type": "string",
+                "description": "SD card image (a file whose size is a multiple of 512 bytes) for a configuration with an \"sd_card\", such as config/fuzix.json. With \"target\": \"standalone\" writes go through to the file; in the emulator panel the image is a copy in memory and writes are not saved."
+              },
+              "ide": {
+                "type": "string",
+                "description": "IDE / CompactFlash image for a configuration with an \"ide\" drive. Same rules as \"sd\"."
+              },
+              "diskReadOnly": {
+                "type": "boolean",
+                "default": false,
+                "description": "Write-protect the \"sd\" and \"ide\" images."
+              },
               "entry": {
                 "type": ["string", "number"],
                 "description": "Where to start: a hex address or a symbol. An LBR to it is keyed in at 0000. Default: the lowest loaded address when it is not 0000. Use \"none\" to leave 0000 alone (for example when a ROM boots the machine)."

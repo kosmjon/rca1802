@@ -47,6 +47,150 @@ pub struct Config {
     pub printer: Option<PrinterConfig>,
     /// Virtual periodic timer; `None` = not fitted.
     pub timer: Option<TimerConfig>,
+    /// Banked RAM: a 32 KB common area plus a 32 KB window switched by a latch;
+    /// `None` = not fitted.
+    pub bank_switch: Option<BankSwitchConfig>,
+    /// Two-level port expander; `None` = not fitted.
+    pub port_expander: Option<PortExpanderConfig>,
+    /// Console UART; `None` = not fitted.
+    pub uart: Option<UartConfig>,
+    /// SPI SD card behind the port expander (needs port_expander); None = not
+    /// fitted. The card itself is inserted with Machine::attach_sd.
+    pub sd_card: Option<SdCardConfig>,
+    /// 8-bit IDE / CompactFlash drive behind the port expander (needs
+    /// port_expander); None = not fitted. The image is inserted with
+    /// Machine::attach_ide.
+    pub ide: Option<IdeConfig>,
+}
+
+/// An 8-bit IDE controller with one drive on a port-expander group. See ide.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IdeConfig {
+    /// Expander group that selects the controller. Nonzero and unique. Default 2.
+    pub group: u8,
+}
+
+impl Default for IdeConfig {
+    fn default() -> Self {
+        IdeConfig { group: 2 }
+    }
+}
+
+/// An SD card in SPI mode on a port-expander group. See sdcard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SdCardConfig {
+    /// Expander group that selects the card. Nonzero and unique. Default 1.
+    pub group: u8,
+    /// SDHC (block addressing, CSD v2, answers CMD8) or SDSC (byte addressing,
+    /// CSD v1, CMD8 is an illegal command). Default true.
+    pub sdhc: bool,
+    /// ACMD41 answers 01 (idle) this many times before 00. Default 2.
+    pub init_polls: u8,
+    /// Busy (00) bytes after a write is accepted. Default 2.
+    pub busy_bytes: u8,
+    /// FF bytes between R1 and the data token of a read. Default 1.
+    pub stuff_bytes: u8,
+    /// Machine cycles the BUSY status bit stays high after each data exchange
+    /// (for testing drivers that poll it). Default 0: never busy.
+    pub latency_cycles: u32,
+}
+
+impl Default for SdCardConfig {
+    fn default() -> Self {
+        SdCardConfig {
+            group: 1,
+            sdhc: true,
+            init_polls: 2,
+            busy_bytes: 2,
+            stuff_bytes: 1,
+            latency_cycles: 0,
+        }
+    }
+}
+
+/// Console UART: a data port and a status/control port. See uart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UartConfig {
+    /// INP pops the receive FIFO, OUT transmits. 1-7. Default 3.
+    pub data_port: u8,
+    /// Status (INP) and control (OUT). 1-7. Default 4.
+    pub status_port: u8,
+    /// Receive FIFO depth, 1-64. Default 16.
+    pub rx_fifo: u8,
+    /// EF line (1-4) asserted while a received byte is waiting. None = none.
+    pub rx_ef: Option<u8>,
+    /// Transmit speed: TX_EMPTY goes low for 10 bit times after each byte.
+    /// None = instant (TX_EMPTY stays high).
+    pub baud: Option<u32>,
+}
+
+impl Default for UartConfig {
+    fn default() -> Self {
+        UartConfig {
+            data_port: 3,
+            status_port: 4,
+            rx_fifo: 16,
+            rx_ef: None,
+            baud: None,
+        }
+    }
+}
+
+/// A group-select port plus two data ports that reach one of several devices
+/// (SD card, IDE) depending on the selected group. See expander.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PortExpanderConfig {
+    /// OUT stores the group byte, INP reads it back. 1-7. Default 5.
+    pub select_port: u8,
+    /// Data port A. 1-7. Default 6.
+    pub port_a: u8,
+    /// Data port B. 1-7. Default 7.
+    pub port_b: u8,
+}
+
+impl Default for PortExpanderConfig {
+    fn default() -> Self {
+        PortExpanderConfig {
+            select_port: 5,
+            port_a: 6,
+            port_b: 7,
+        }
+    }
+}
+
+/// Banked RAM. Common (0000-7FFF) is always physical 0000-7FFF. The window
+/// (8000-FFFF) shows physical `bank * 8000h + (addr - 8000h)`, so bank 0 in the
+/// window is the common RAM again. Requires `ram_size` = 32768.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BankSwitchConfig {
+    /// Port the latch is written (`OUT`) and read back (`INP`) on. 1-7. Default 1.
+    pub port: u8,
+    /// Number of low bits of the written byte kept in the latch. 1-4. Default 3.
+    pub bank_bits: u8,
+    /// Banks fitted, 2 to 2^bank_bits (bank 0 is the common RAM). A latch value
+    /// at or above this reads as `unmapped_read` and ignores writes. Default 8.
+    pub banks: u8,
+    /// Bit 0-7 of the written byte (not one of the bank bits) that switches off
+    /// the boot ROM: until it is written as 1 the ROM answers reads while writes
+    /// go to the RAM beneath. Write-once until /CLEAR. `None` = ROM behaves as it
+    /// always has (writes ignored).
+    pub rom_disable_bit: Option<u8>,
+}
+
+impl Default for BankSwitchConfig {
+    fn default() -> Self {
+        BankSwitchConfig {
+            port: 1,
+            bank_bits: 3,
+            banks: 8,
+            rom_disable_bit: None,
+        }
+    }
 }
 
 impl Default for Config {
@@ -66,6 +210,11 @@ impl Default for Config {
             parallel_keyboard: None,
             printer: None,
             timer: None,
+            bank_switch: None,
+            port_expander: None,
+            uart: None,
+            sd_card: None,
+            ide: None,
         }
     }
 }
@@ -188,6 +337,42 @@ pub struct TimerConfig {
     /// Initial reload value in machine cycles (also the period after each
     /// underflow). 0 = disabled. Default 1789 ≈ 1 ms at 1.789 MHz.
     pub reload: u16,
+    /// Tick rate in Hz, as an alternative to `reload` (give one, not both): the
+    /// period is `clock_hz / 8 / hz` machine cycles, and must be at least 4.
+    pub hz: Option<u32>,
+    /// Programming model. `CountRead` is the original protocol.
+    pub ack: TimerAck,
+    /// `CountRead` only: run from reset (default). If false the timer stays
+    /// stopped until a reload value is written. `AnyAccess` always starts stopped.
+    pub autostart: bool,
+}
+
+/// How software programs and acknowledges the timer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TimerAck {
+    /// `OUT` writes a 16-bit reload (high byte first); the high-byte `INP`
+    /// acknowledges.
+    #[default]
+    CountRead,
+    /// `OUT` writes RUN (bit 0) and INT_EN (bit 1) and clears PENDING and OVERRUN;
+    /// `INP` returns PENDING, RUN and OVERRUN (bits 0-2) and clears PENDING and
+    /// OVERRUN.
+    AnyAccess,
+}
+
+impl TimerConfig {
+    /// The reload value of a default configuration (used to detect `hz` and an
+    /// explicit `reload` given together).
+    pub const DEFAULT_RELOAD: u16 = 1789;
+
+    /// The period in machine cycles at `cycles_per_second`. 0 = disabled.
+    pub fn period(&self, cycles_per_second: u32) -> u32 {
+        match self.hz {
+            Some(hz) if hz > 0 => cycles_per_second / hz,
+            Some(_) => 0,
+            None => u32::from(self.reload),
+        }
+    }
 }
 
 impl Default for TimerConfig {
@@ -196,7 +381,10 @@ impl Default for TimerConfig {
             port: 6,
             ef: None,
             interrupt: true,
-            reload: 1789,
+            reload: Self::DEFAULT_RELOAD,
+            hz: None,
+            ack: TimerAck::CountRead,
+            autostart: true,
         }
     }
 }
@@ -467,6 +655,24 @@ impl Config {
                     return bad("timer.ef", format!("EF{}; must be 1..=4", ef));
                 }
             }
+            if let Some(hz) = t.hz {
+                if t.reload != TimerConfig::DEFAULT_RELOAD {
+                    return bad("timer.hz", "give either hz or reload, not both".into());
+                }
+                if hz == 0 {
+                    return bad("timer.hz", "must be at least 1".into());
+                }
+            }
+            let period = t.period(self.cycles_per_second());
+            if period != 0 && period < 4 {
+                return bad(
+                    "timer",
+                    format!("period {period} machine cycles is under the minimum of 4"),
+                );
+            }
+            if t.hz.is_some() && period == 0 {
+                return bad("timer.hz", "is faster than the machine cycle rate".into());
+            }
             if !t.interrupt && t.ef.is_none() {
                 return bad(
                     "timer",
@@ -474,6 +680,101 @@ impl Config {
                 );
             }
         }
-        Ok(())
+        if let Some(b) = &self.bank_switch {
+            if !(1..=7).contains(&b.port) {
+                return bad("bank_switch.port", format!("port {}; must be 1..=7", b.port));
+            }
+            if !(1..=4).contains(&b.bank_bits) {
+                return bad(
+                    "bank_switch.bank_bits",
+                    format!("{}; must be 1..=4", b.bank_bits),
+                );
+            }
+            let max = 1u16 << b.bank_bits;
+            if b.banks < 2 || u16::from(b.banks) > max {
+                return bad(
+                    "bank_switch.banks",
+                    format!("{}; must be 2..={max} for {} bank bits", b.banks, b.bank_bits),
+                );
+            }
+            if self.ram_size != 32768 {
+                return bad(
+                    "bank_switch",
+                    format!(
+                        "needs ram_size 32768 (the common area); it is {}",
+                        self.ram_size
+                    ),
+                );
+            }
+            if let Some(bit) = b.rom_disable_bit {
+                if bit > 7 || bit < b.bank_bits {
+                    return bad(
+                        "bank_switch.rom_disable_bit",
+                        format!("bit {bit}; must be 0-7 and not one of the {} bank bits", b.bank_bits),
+                    );
+                }
+            }
+        }
+        if let Some(e) = &self.port_expander {
+            for (field, port) in [
+                ("port_expander.select_port", e.select_port),
+                ("port_expander.port_a", e.port_a),
+                ("port_expander.port_b", e.port_b),
+            ] {
+                if !(1..=7).contains(&port) {
+                    return bad(field, format!("port {port}; must be 1..=7"));
+                }
+            }
+        }
+        if let Some(u) = &self.uart {
+            for (field, port) in [
+                ("uart.data_port", u.data_port),
+                ("uart.status_port", u.status_port),
+            ] {
+                if !(1..=7).contains(&port) {
+                    return bad(field, format!("port {port}; must be 1..=7"));
+                }
+            }
+            if !(1..=64).contains(&u.rx_fifo) {
+                return bad("uart.rx_fifo", format!("{}; must be 1..=64", u.rx_fifo));
+            }
+            if let Some(ef) = u.rx_ef {
+                if !(1..=4).contains(&ef) {
+                    return bad("uart.rx_ef", format!("EF{ef}; must be 1..=4"));
+                }
+            }
+            if let Some(b) = u.baud {
+                if b == 0 || b > self.cycles_per_second() {
+                    return bad("uart.baud", format!("{b} baud is out of range"));
+                }
+            }
+        }
+        if let Some(s) = &self.sd_card {
+            if self.port_expander.is_none() {
+                return bad("sd_card", "needs port_expander (the card sits on an expander group)".into());
+            }
+            if s.group == 0 {
+                return bad("sd_card.group", "group 00 selects nothing".into());
+            }
+            if s.stuff_bytes > 8 {
+                return bad("sd_card.stuff_bytes", format!("{}; must be 0..=8", s.stuff_bytes));
+            }
+            if s.busy_bytes > 64 {
+                return bad("sd_card.busy_bytes", format!("{}; must be 0..=64", s.busy_bytes));
+            }
+            if s.init_polls > 100 {
+                return bad("sd_card.init_polls", format!("{}; must be 0..=100", s.init_polls));
+            }
+        }
+        if let Some(i) = &self.ide {
+            if self.port_expander.is_none() {
+                return bad("ide", "needs port_expander (the drive sits on an expander group)".into());
+            }
+            if i.group == 0 {
+                return bad("ide.group", "group 00 selects nothing".into());
+            }
+        }
+        self.check_group_claims()?;
+        self.check_port_claims()
     }
 }

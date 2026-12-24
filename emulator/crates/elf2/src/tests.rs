@@ -363,6 +363,7 @@ fn virtual_timer_fires_interrupt() {
             ef: None,
             interrupt: true,
             reload: 1000,
+            ..TimerConfig::default()
         }),
         ..Config::default()
     })
@@ -408,6 +409,7 @@ fn virtual_timer_ef_output() {
             ef: Some(4),
             interrupt: false,
             reload: 500,
+            ..TimerConfig::default()
         }),
         ..Config::default()
     })
@@ -457,6 +459,7 @@ fn timer_interrupt_respects_ie() {
             ef: None,
             interrupt: true,
             reload: 100,
+            ..TimerConfig::default()
         }),
         ..Config::default()
     })
@@ -501,6 +504,7 @@ fn timer_reset_clears_pending() {
             ef: None,
             interrupt: true,
             reload: 100,
+            ..TimerConfig::default()
         }),
         ..Config::default()
     })

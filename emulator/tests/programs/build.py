@@ -1,7 +1,9 @@
 """Build .bin and Intel HEX files from the listing-style .asm files in this folder.
 
 Each listing line is `ADDR  BYTES...  label/instruction ; comment`; only the address
-and the hex byte columns are used. Run: python build.py
+and the hex byte columns are used. Files with no such lines are real asm1802 sources
+(fuzix_smoke.asm, fuzix_boot.asm and the .inc files they include) and are skipped: the
+Rust tests assemble those. Run: python build.py
 """
 import pathlib
 import re
@@ -21,6 +23,8 @@ def assemble(text):
             if addr + k in mem:
                 raise ValueError('address %04X defined twice' % (addr + k))
             mem[addr + k] = int(b, 16)
+    if not mem:
+        return None
     lo, hi = min(mem), max(mem)
     missing = [a for a in range(lo, hi + 1) if a not in mem]
     if missing:
@@ -45,7 +49,13 @@ WEB = HERE.parent.parent / 'web' / 'programs'
 WEB.mkdir(exist_ok=True)
 
 for src in sorted(HERE.glob('*.asm')):
-    base, data = assemble(src.read_text())
+    built = assemble(src.read_text())
+    if built is None:
+        # A real asm1802 source (no address/bytes columns): the tests that run it
+        # assemble it (crates/asm1802/tests/fuzix_smoke.rs), not this script.
+        print('%s: real source, not a listing; skipped' % src.name)
+        continue
+    base, data = built
     src.with_suffix('.bin').write_bytes(data)
     src.with_suffix('.hex').write_text(intel_hex(base, data))
     for ext, content in (('.bin', data), ('.hex', intel_hex(base, data).encode())):

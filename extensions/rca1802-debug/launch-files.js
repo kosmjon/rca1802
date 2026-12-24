@@ -152,6 +152,31 @@ function prepareLaunch(args, defaultCwd) {
     }
   }
   launch.files = [...files];
+  // Images for banks of the window (8000-FFFF): { file, bank, loadAddress (for a .bin) }.
+  launch.bankImages = [];
+  for (const img of args.bankImages || []) {
+    if (!img || !img.file) throw new Error('each bank image needs a "file"');
+    const bank = Number(img.bank);
+    if (img.bank === undefined || !Number.isInteger(bank) || bank < 0 || bank > 255) {
+      throw new Error(`${img.file}: each bank image needs a "bank" number (0-255)`);
+    }
+    const p = rel(img.file);
+    let data;
+    try {
+      data = fs.readFileSync(p);
+    } catch (e) {
+      throw new Error(`${p}: ${e.message}`);
+    }
+    const entry = { name: p, bank };
+    if (/\.hex$/i.test(p)) {
+      entry.programHex = data.toString("utf8");
+    } else {
+      if (img.loadAddress === undefined) throw new Error(`${p}: a .bin bank image needs "loadAddress"`);
+      entry.programBin = data.toString("base64");
+      entry.loadAddress = img.loadAddress;
+    }
+    launch.bankImages.push(entry);
+  }
 
   const machine = {};
   if (args.config) {
@@ -185,6 +210,25 @@ function prepareLaunch(args, defaultCwd) {
     machine.roms.push({ name, base: hex4(base), b64: Buffer.from(bytes).toString("base64") });
   }
 
+  // Disk images for a configuration with an SD card or an IDE drive.
+  machine.disks = [];
+  for (const [device, key] of [["sd", "sd"], ["ide", "ide"]]) {
+    if (!args[key]) continue;
+    const p = rel(args[key]);
+    let bytes;
+    try {
+      bytes = fs.readFileSync(p);
+    } catch (e) {
+      throw new Error(`${p}: ${e.message}`);
+    }
+    if (bytes.length === 0 || bytes.length % 512 !== 0) {
+      throw new Error(`${p}: ${bytes.length} bytes is not a positive multiple of 512`);
+    }
+    machine.disks.push({ device, name: path.basename(p), b64: bytes.toString("base64"), readOnly: args.diskReadOnly === true });
+    if (args.diskReadOnly !== true) {
+      warnings.push(`${path.basename(p)}: in the emulator panel the disk is a copy in memory; writes are not saved to the file (use "target": "standalone" to write through)`);
+    }
+  }
   return { launch, machine, fast: args.fast === true, warnings };
 }
 

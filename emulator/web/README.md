@@ -116,10 +116,14 @@ workflow stamps the commit SHA. Nothing needs the version by hand.
 | `js/panel.js` | Front panel, seven-segment display, LEDs. |
 | `js/pixie.js` | CDP1861 screen (64 x 128 bitmap). |
 | `js/terminal.js` | VID-1 screen and keyboard. |
+| `js/console.js` | UART console: canvas terminal, keys as ANSI sequences. Shown only when the machine has a `uart`. |
+| `js/storage.js` (disks) | Disk images are stored in IndexedDB in 256 KiB chunks; the `Disks` tab (shown when the machine has `sd_card` or `ide`) loads, ejects, creates and downloads them. |
+| `js/vt100.js` | The ANSI/VT100 screen engine behind the UART console (no DOM). |
 | `js/storage.js` | IndexedDB helpers (ROMs, saved state) and SHA-256. |
 | `js/debugger.js` | Debugger panel. |
 | `programs/` | Programs served to the page: the `?load=` test programs (copied by `tests/programs/build.py`), plus the *Sample program* list in `samples.json` and its `.hex` files. |
 | `test/e2e.mjs` | End-to-end test in headless Chrome (see below). |
+| `test/vt100.mjs` | Node test of the VT100 engine and the console's key mapping (no browser): `node web/test/vt100.mjs`. |
 | `test/assemble.mjs` | Node test of the WebAssembly assembler bindings (no browser). |
 
 ## End-to-end test

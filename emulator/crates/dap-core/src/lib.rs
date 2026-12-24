@@ -7,5 +7,5 @@
 mod session;
 pub mod sourcemap;
 
-pub use session::{b64_decode, b64_encode, json_addr, Host, Launch, Program, Session};
+pub use session::{b64_decode, b64_encode, json_addr, BankImage, Host, Launch, Program, Session};
 pub use sourcemap::{lexical_norm, path_key};

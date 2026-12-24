@@ -67,6 +67,7 @@ const REG_NAMES = Array.from({ length: 16 }, (_, i) => "R" + i.toString(16).toUp
 class StateModel {
   constructor() {
     this.expr = "PC";
+    this.view = "current"; // "current", or the number of the bank to show in the window
     this.rows = 8;
     this.views = new Set(); // webviews showing the state
     this.shown = null;
@@ -101,13 +102,16 @@ class StateModel {
         case "rows":
           this.rows = Math.max(1, Math.min(64, Number(m.rows) || 8));
           break;
+        case "view":
+          this.view = m.view === "current" ? "current" : String(Number(m.view) || 0);
+          break;
         case "poke": {
           const s = this.session();
           if (!s) return;
           const byte = parseInt(m.value, 16);
           if (Number.isNaN(byte)) return;
           await s.customRequest("writeMemory", {
-            memoryReference: "0x" + Number(m.addr).toString(16),
+            memoryReference: this.ref(m.addr),
             data: Buffer.from([byte & 0xff]).toString("base64"),
           });
           break;
@@ -129,6 +133,10 @@ class StateModel {
     await this.refresh(true);
   }
 
+  /** A memory reference for `addr`: with a bank selected, `b<N>:0x....` (the window as that bank shows it). */
+  ref(addr) {
+    return (this.view === "current" ? "" : "b" + this.view + ":") + "0x" + Number(addr).toString(16);
+  }
   /**
    * Re-read registers and memory. At a new stop (`keepBaseline` false) the
    * previously shown values become the baseline that changes are highlighted
@@ -150,7 +158,7 @@ class StateModel {
         const r = await s.customRequest("rca1802/resolve", { expression: this.expr });
         const start = Math.max(0, Math.min(0x10000 - this.rows * 16, r.address & 0xfff0));
         const data = await s.customRequest("readMemory", {
-          memoryReference: "0x" + start.toString(16),
+          memoryReference: this.ref(start),
           count: this.rows * 16,
         });
         mem = { start, bytes: Array.from(Buffer.from(data.data, "base64")) };
@@ -164,6 +172,7 @@ class StateModel {
         type: "state",
         idle: false,
         expr: this.expr,
+        view: this.view,
         rows: this.rows,
         error,
         regs,
@@ -216,6 +225,7 @@ function html(webview) {
     <button id="up" title="Previous page">&#9650;</button>
     <button id="down" title="Next page">&#9660;</button>
     <label>rows <input id="rows" size="2" value="8"></label>
+    <select id="view" style="display:none" title="Which memory to show: what the CPU sees now, or the window as one bank shows it"></select>
     <datalist id="names"></datalist>
   </div>
   <div id="msg"></div>
@@ -268,6 +278,19 @@ function render() {
     if (i % 2 === 0) rows += "<tr>" + cell; else rows += cell + "</tr>";
   }
   $("regs").innerHTML = rows;
+  // On a machine with a bank switch: the current bank, and a bank selector for the memory view.
+  if (r.banked) {
+    $("flags").querySelector("tr").insertAdjacentHTML("beforeend", flag("BANK", r.bank, pr && pr.bank));
+    const sel = $("view");
+    if (sel.options.length !== r.banks + 1) {
+      sel.innerHTML = '<option value="current">current</option>' +
+        Array.from({ length: r.banks }, (_, i) => '<option value="' + i + '">bank ' + i + '</option>').join('');
+    }
+    sel.style.display = "";
+    if (document.activeElement !== sel) sel.value = s.view;
+  } else {
+    $("view").style.display = "none";
+  }
   if (document.activeElement !== $("expr")) $("expr").value = s.expr;
   document.activeElement !== $("rows") && ($("rows").value = s.rows);
   const names = ["PC", "D", ...Array.from({ length: 16 }, (_, i) => "R" + i.toString(16).toUpperCase())];
@@ -305,6 +328,7 @@ function page(dir) {
   const a = Math.max(0, Math.min(0xffff, cur.mem.start + dir * cur.mem.bytes.length));
   post({ type: "goto", expr: "0x" + a.toString(16) });
 }
+$("view").addEventListener("change", () => post({ type: "view", view: $("view").value }));
 $("up").addEventListener("click", () => page(-1));
 $("down").addEventListener("click", () => page(1));
 document.addEventListener("click", (e) => {

@@ -61,6 +61,8 @@ Rebuild step 1 whenever the web emulator or the debug core changes.
 | `config` | Emulator configuration JSON. Default: the stock Elf II. |
 | `roms` | ROM images, each a path or `{ "file": ..., "base": "F000" }`. |
 | `entry` | Hex address or symbol to start at; `LBR entry` is keyed in at 0000. Default: the lowest loaded address, unless that is 0000. `"none"` leaves 0000 alone. |
+| `sd`, `ide` | Disk images (a multiple of 512 bytes) for a configuration with an `sd_card` or `ide` drive, such as `config/fuzix.json`. With `"target": "standalone"` writes go through to the file. In the emulator panel the image is a copy in memory and writes are **not** saved. |
+| `diskReadOnly` | Write-protect the `sd` and `ide` images. |
 | `stopOnEntry` | Stop before the first instruction (default true). |
 | `scrt` | The program uses SCRT (`SEP R4` + address to call, `SEP R5` to return); default true. |
 | `fast` | Run unthrottled instead of at the emulated clock rate. |
@@ -110,3 +112,23 @@ left unmapped.
   stale listings for the same addresses give the first match.
 - Interrupts, DMA and IDL are emulated, but a step does not distinguish an
   interrupt entry from a normal instruction.
+
+## Debugging the Fuzix machine (`config/fuzix.json`)
+
+* Launch with `"config": ".../config/fuzix.json"` and, for a root filesystem, `"sd"` and/or `"ide"`.
+* The **Registers** scope and the 1802 Registers & Memory view show the bank the window
+  has now (`BANK`, also usable in expressions). The memory view has a bank selector: it reads
+  and writes the window as that bank shows it, without changing the latch. A `readMemory`
+  reference can also be `b3:0x8000`.
+* Use `"entry": "none"` when a boot ROM sits at 0000, so no `LBR` is keyed over it, and
+  `"scrt": false` for compiled code that does not use the SEP R4/R5 call technique.
+* `"bankImages": [{ "file": "proc1.hex", "bank": 1 }, { "file": "proc2.bin", "bank": 2, "loadAddress": "8000" }]`
+  loads extra images into banks of the window (8000-FFFF) without selecting them. `program` and
+  `roms` load into the bank the window shows at start (bank 0).
+* Breakpoints are by address. To stop only while the window shows one bank, give the breakpoint
+  the condition `bank==3` (the normal breakpoint dialog, source or function breakpoints). Any
+  other condition is refused with a message.
+* **Not yet:** source lines are found by address only. If two banks have different code at the
+  same address, a stop in the window shows the lines of whichever listing was loaded last. Tagging each
+  listing and symbol file with its bank is the follow-up; wait for real banked programs with
+  listings to decide the shape (one listing per process, or per bank).

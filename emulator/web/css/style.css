@@ -195,6 +195,8 @@ canvas.pixie {
 .tab-badge.on { color: #4cd964; }
 canvas.vid1 { width: 100%; background: #000; border-radius: 6px; display: block; cursor: text; }
 canvas.vid1:focus { outline: 2px solid var(--phosphor); }
+canvas.console { width: 100%; background: #000; border-radius: 6px; display: block; cursor: text; }
+canvas.console:focus { outline: 2px solid var(--phosphor); }
 
 /* Dot-matrix printer: continuous white fan-fold paper. */
 .printer {
@@ -250,3 +252,9 @@ input[type=text], #file-addr { background: #111; color: var(--text); border: 1px
   main { grid-template-columns: 1fr; }
   #front-panel { width: auto; }
 }
+
+/* Disk slots (SD and IDE/CompactFlash images). */
+.disk-slot { border: 1px solid #2a2f36; border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
+.disk-slot h3 { margin: 0 0 4px; font-size: 1em; }
+.disk-led { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #3a3f46; vertical-align: middle; }
+.disk-led.on { background: #ffb000; box-shadow: 0 0 6px #ffb000; }

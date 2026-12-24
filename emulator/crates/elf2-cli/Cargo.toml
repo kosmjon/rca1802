@@ -11,3 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 elf2 = { workspace = true }
+crossterm = { version = "0.28", default-features = false, features = ["windows"] }
+
+[dev-dependencies]
+asm1802 = { workspace = true }

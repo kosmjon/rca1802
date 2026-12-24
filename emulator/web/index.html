@@ -50,6 +50,7 @@
     <section class="panel display-panel" aria-label="Displays">
       <div class="tabs" role="tablist">
         <button id="tab-vid1" class="tab active" role="tab" aria-selected="true" aria-controls="pane-vid1">VID-1 terminal</button>
+        <button id="tab-console" class="tab" role="tab" aria-selected="false" aria-controls="pane-console" hidden>UART console</button>
         <button id="tab-pixie" class="tab" role="tab" aria-selected="false" aria-controls="pane-pixie">CDP1861 Pixie <span id="pixie-state" class="tab-badge">off</span></button>
       </div>
       <div id="pane-vid1" class="pane" role="tabpanel">
@@ -61,6 +62,19 @@
           <button id="term-clear">Clear screen</button>
           <span id="term-pending" class="dim"></span>
           <span class="hint">click the screen to type · Ctrl+key sends control codes</span>
+        </div>
+      </div>
+      <div id="pane-console" class="pane" role="tabpanel" hidden>
+        <canvas id="console" class="console" tabindex="0"></canvas>
+        <div class="toolbar">
+          <button id="console-paste">Paste</button>
+          <button id="console-copy">Copy screen</button>
+          <button id="console-clear">Clear screen</button>
+          <label class="opt">size <input type="number" id="console-cols" min="20" max="200" value="80" style="width:4em"> x
+            <input type="number" id="console-rows" min="5" max="80" value="24" style="width:3.5em"></label>
+          <button id="console-apply">Apply size</button>
+          <label class="opt"><input type="checkbox" id="console-bs"> Backspace sends ^H</label>
+          <span class="hint">ANSI/VT100 · click the screen to type · arrow and function keys send ANSI sequences · changing the size clears the screen</span>
         </div>
       </div>
       <div id="pane-pixie" class="pane" role="tabpanel" hidden>
@@ -91,6 +105,7 @@
         <button id="tab-load" class="tab active" role="tab" aria-selected="true" aria-controls="pane-load">Load and save</button>
         <button id="tab-asm" class="tab" role="tab" aria-selected="false" aria-controls="pane-asm">Assemble and save</button>
         <button id="tab-roms" class="tab" role="tab" aria-selected="false" aria-controls="pane-roms">ROMs and machine</button>
+        <button id="tab-disks" class="tab" role="tab" aria-selected="false" aria-controls="pane-disks" hidden>Disks</button>
       </div>
       <div id="pane-load" class="pane" role="tabpanel">
         <p class="hint">Choose a file, or drop a .bin / .hex / .code file anywhere on the page.</p>
@@ -132,6 +147,10 @@
         </div>
         <pre id="asm-output" class="asm-output" hidden></pre>
       </div>
+        <div id="pane-disks" class="pane" role="tabpanel" hidden>
+          <p class="dim">Disk images for the SD card and the IDE/CompactFlash drive. Insert or eject while the machine runs. Images are kept in this browser.</p>
+          <div id="disk-slots"></div>
+        </div>
       <div id="pane-roms" class="pane" role="tabpanel" hidden>
         <p class="hint">ROMs are kept in this browser only; the site does not include any.</p>
         <p id="missing-roms" class="warning" hidden></p>
@@ -179,6 +198,7 @@
           <h3>Breakpoints</h3>
           <div class="toolbar">
             <input id="dbg-bp-addr" size="5" value="0000" spellcheck="false">
+            <select id="dbg-bp-bank" title="Stop only while the window shows this bank" hidden></select>
             <button id="dbg-bp-add">Add</button>
             <span id="dbg-bps" class="dim">none</span>
           </div>
@@ -197,7 +217,9 @@
         </div>
         <div>
           <h3>Memory
-            <input id="dbg-mem-addr" size="5" value="0000" spellcheck="false"><button id="dbg-mem-go">Go</button>
+            <select id="dbg-mem-view" title="Which memory to show: what the CPU sees now, one bank, or the whole physical RAM" hidden></select>
+            <span id="dbg-bank-now" class="dim"></span>
+            <input id="dbg-mem-addr" size="6" value="0000" spellcheck="false"><button id="dbg-mem-go">Go</button>
             <button id="dbg-mem-up" class="scroll-btn" title="Scroll up one row (Shift: one byte)">▲</button>
             <button id="dbg-mem-down" class="scroll-btn" title="Scroll down one row (Shift: one byte)">▼</button>
           </h3>
@@ -213,6 +235,6 @@
 
   <!-- BUILD VERSION: the ?v= below busts caches of the whole module graph on
        each deploy. build-web.cmd / the Pages workflow stamp a fresh value in. -->
-  <script type="module" src="js/main.js?v=20261221215320"></script>
+  <script type="module" src="js/main.js?v=20261224035658"></script>
 </body>
 </html>

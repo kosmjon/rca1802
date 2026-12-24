@@ -205,6 +205,68 @@ if (mode === 'dap') {
     w.send({ type: 'dap-request', request: { seq: ++seq, type: 'request', command: 'pause', arguments: {} } });
     check('VS Code can still pause it', !!(await w.update((m) => m.dap && m.dap.running === false)));
 
+    // ---- a launch for the Fuzix machine can name disk images
+    {
+      const fuzix = readFileSync(join(web, '..', 'config', 'fuzix.json'), 'utf8');
+      const image = Buffer.alloc(2048 * 512, 0x5a).toString('base64');
+      const req2 = { seq: ++seq, type: 'request', command: 'launch', arguments: {} };
+      w.flush();
+      w.send({
+        type: 'dap-launch',
+        request: req2,
+        launch: { programName: 't.hex', programHex: program, cwd: '/w', stopOnEntry: true },
+        machine: { config: fuzix, roms: [], disks: [{ device: 'sd', name: 'sd.img', b64: image, readOnly: false }] },
+        fast: true,
+      });
+      const lm2 = await w.next((m) => m.type === 'dap-messages' && m.messages.some((r) => r.command === 'launch'));
+      check('fuzix launch: succeeds', !!(lm2 && lm2.messages.some((r) => r.command === 'launch' && r.success)));
+      const du = await w.update((m) => m.dap && m.disks && m.disks.sd);
+      check('fuzix launch: the SD image is inserted (2048 blocks)', du && du.disks.sd.present && du.disks.sd.blocks === 2048);
+      check('fuzix launch: the IDE slot is there and empty', du && du.disks.ide && !du.disks.ide.present);
+      regs = (await dap(w, 'rca1802/registers')).find((m) => m.command === 'rca1802/registers')?.body;
+      check('fuzix launch: registers report a banked machine with 8 banks', regs && regs.banked === true && regs.banks === 8 && regs.bank === 0);
+      // A disk for a machine that has no such slot is refused.
+      const req3 = { seq: ++seq, type: 'request', command: 'launch', arguments: {} };
+      w.send({
+        type: 'dap-launch',
+        request: req3,
+        launch: { programName: 't.hex', programHex: program, cwd: '/w', stopOnEntry: true },
+        machine: { config: '{}', roms: [], disks: [{ device: 'sd', name: 'sd.img', b64: image, readOnly: false }] },
+      });
+      const lm3 = await w.next((m) => m.type === 'dap-messages' && m.messages.some((r) => r.command === 'launch'));
+      check('fuzix launch: a disk for a machine with no SD slot fails with a message',
+        !!(lm3 && lm3.messages.some((r) => r.command === 'launch' && r.success === false && /sd_card/.test(r.message))));
+    }
+    // ---- bank images and bank breakpoint conditions in a Fuzix launch
+    {
+      const fuzix2 = readFileSync(join(web, '..', 'config', 'fuzix.json'), 'utf8');
+      const req4 = { seq: ++seq, type: 'request', command: 'launch', arguments: {} };
+      w.flush();
+      w.send({
+        type: 'dap-launch',
+        request: req4,
+        launch: {
+          programName: 't.hex', programHex: program, cwd: '/w', stopOnEntry: true,
+          bankImages: [
+            { name: 'b2.bin', bank: 2, programBin: Buffer.from([0xB2, 0xB2]).toString('base64'), loadAddress: '8000' },
+            { name: 'b3.hex', bank: 3, programHex: ':02800000A1B22B\n:00000001FF\n' },
+          ],
+        },
+        machine: { config: fuzix2, roms: [] },
+        fast: true,
+      });
+      const lm4 = await w.next((m) => m.type === 'dap-messages' && m.messages.some((r) => r.command === 'launch'));
+      check('bank images: the launch succeeds', !!(lm4 && lm4.messages.some((r) => r.command === 'launch' && r.success)));
+      await dap(w, 'configurationDone');
+      const bmem = async (a) => (await dap(w, 'readMemory', { memoryReference: a, count: 2 })).find((m) => m.command === 'readMemory')?.body.data;
+      check('bank images: bank 2 holds its image', (await bmem('b2:0x8000')) === Buffer.from([0xB2, 0xB2]).toString('base64'));
+      check('bank images: bank 3 holds its hex image', (await bmem('b3:0x8000')) === Buffer.from([0xA1, 0xB2]).toString('base64'));
+      check('bank images: bank 1 is untouched', (await bmem('b1:0x8000')) === Buffer.from([0, 0]).toString('base64'));
+      const bp = (await dap(w, 'setFunctionBreakpoints', { breakpoints: [{ name: '0100', condition: 'bank==3' }, { name: '0100', condition: 'x>1' }] }))
+        .find((m) => m.command === 'setFunctionBreakpoints')?.body.breakpoints;
+      check('bank condition: bank==3 is accepted, another condition is refused with a reason',
+        bp && bp[0].verified === true && bp[1].verified === false && /bank/.test(bp[1].message));
+    }
     // ---- disconnect ends the session and restores normal operation
     w.flush();
     w.send({ type: 'dap-request', request: { seq: ++seq, type: 'request', command: 'disconnect', arguments: {} } });

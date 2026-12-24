@@ -5,6 +5,7 @@
 //! and the linker's `.sym` files for source lines and labels, and runs the
 //! emulator for source-level debugging.
 
+mod filestore;
 mod shell;
 
 use serde_json::Value;

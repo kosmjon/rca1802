@@ -44,5 +44,7 @@ jobs:
         run: wasm-pack build crates/elf2-wasm --target web --release --out-dir ../../web/pkg-dap -- --features dap
       - name: Worker tests, with and without the debug adapter (Node.js)
         run: node web/test/dap-worker.mjs
+      - name: UART console VT100 engine tests (Node.js)
+        run: node web/test/vt100.mjs
       - name: VS Code extension launch-file tests (Node.js)
         run: node --test ../extensions/rca1802-debug/test/launch-files.test.js

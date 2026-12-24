@@ -8,13 +8,22 @@
 //! | 8 | 4 | format version (`SNAPSHOT_VERSION`) |
 //! | 12 | 4 | length N of the JSON state |
 //! | 16 | N | JSON: configuration, ROM list, CPU, front panel, peripherals |
-//! | 16+N | 65536 | memory image (RAM and ROM contents) |
+//! | 16+N | M | physical memory: 65536 bytes in version 1; in version 2 `mem_len` bytes (RAM; `banks * 32768` when banked) |
+//! | 16+N+M | O | version 2 only: `overlay_len` bytes of ROM contents, kept apart from the RAM beneath when a ROM-disable bit is configured |
+//!
+//! Version 1 snapshots (no banking, no new devices) still load. Disk contents are
+//! never saved: an attached disk is recorded by its capacity, and a restore onto a
+//! machine with a different disk fails.
 //!
 //! Not saved: breakpoints (a debugger setting), and serial characters in flight or
 //! still queued (the terminal is a separate device; anything mid-transmission is
 //! lost, as when a real cable is unplugged).
 
 use crate::error::MachineError;
+use crate::ide::IdeRecord;
+use crate::spi::SpiRecord;
+use crate::timer::TimerRecord;
+use crate::uart::UartRecord;
 use crate::hexfile;
 use crate::machine::Machine;
 use crate::memory::sha256_hex;
@@ -24,7 +33,7 @@ use cdp1802::{CpuInternals, CpuState};
 use serde::{Deserialize, Serialize};
 
 pub const SNAPSHOT_MAGIC: &[u8; 8] = b"ELF2SNAP";
-pub const SNAPSHOT_VERSION: u32 = 1;
+pub const SNAPSHOT_VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 struct RomRecord {
@@ -82,6 +91,19 @@ struct ParallelRecord {
     output_ready: bool,
 }
 
+/// The bank latch and ROM state (banked machines).
+#[derive(Serialize, Deserialize)]
+struct BankRecord {
+    latch: u8,
+    rom_enabled: bool,
+}
+
+/// What a snapshot says about the attached disks, for the capacity check.
+struct SavedMedia {
+    sd_blocks: Option<u64>,
+    ide_blocks: Option<u64>,
+}
+
 #[derive(Serialize, Deserialize)]
 struct State {
     config: Config,
@@ -97,6 +119,23 @@ struct State {
     pixie: Option<PixieRecord>,
     vid1: Option<Vid1Record>,
     parallel: Option<ParallelRecord>,
+    // Added in version 2; absent from (and defaulted for) version 1.
+    #[serde(default)]
+    mem_len: usize,
+    #[serde(default)]
+    overlay_len: usize,
+    #[serde(default)]
+    bank: Option<BankRecord>,
+    #[serde(default)]
+    timer: Option<TimerRecord>,
+    #[serde(default)]
+    uart: Option<UartRecord>,
+    #[serde(default)]
+    expander_group: u8,
+    #[serde(default)]
+    sd: Option<SpiRecord>,
+    #[serde(default)]
+    ide: Option<IdeRecord>,
 }
 
 fn state_to_u8(s: CpuState) -> u8 {
@@ -241,48 +280,76 @@ impl Machine {
                 output: x.output,
                 output_ready: x.output_ready,
             }),
+            mem_len: self.sys.mem.raw().len(),
+            overlay_len: self.sys.mem.overlay().len(),
+            bank: self.sys.mem.bank_state().map(|(latch, rom_enabled)| BankRecord { latch, rom_enabled }),
+            timer: self.sys.timer.as_ref().map(|t| t.record()),
+            uart: self.sys.uart.as_ref().map(|u| u.record()),
+            expander_group: self.sys.expander.as_ref().map_or(0, |e| e.group()),
+            sd: self.sys.config.sd_card.and_then(|c| self.sys.expander.as_ref()?.find_ref::<crate::spi::SpiSd>(c.group)).map(|s| s.record()),
+            ide: self.sys.config.ide.and_then(|c| self.sys.expander.as_ref()?.find_ref::<crate::ide::Ide>(c.group)).map(|d| d.record()),
         };
         let json = serde_json::to_vec(&state).expect("state serialises");
-        let mut out = Vec::with_capacity(16 + json.len() + 0x10000);
+        let mut out = Vec::with_capacity(16 + json.len() + self.sys.mem.raw().len() + self.sys.mem.overlay().len());
         out.extend_from_slice(SNAPSHOT_MAGIC);
         out.extend_from_slice(&SNAPSHOT_VERSION.to_le_bytes());
         out.extend_from_slice(&(json.len() as u32).to_le_bytes());
         out.extend_from_slice(&json);
         out.extend_from_slice(self.sys.mem.raw());
+        out.extend_from_slice(self.sys.mem.overlay());
         out
     }
 
-    /// Rebuild a machine from a snapshot.
+    /// Rebuild a machine from a snapshot. The machine has no disks inserted: the host
+    /// inserts them again (see `restore`, which keeps the ones already attached).
     pub fn from_snapshot(data: &[u8]) -> Result<Machine, MachineError> {
+        Self::load_snapshot(data).map(|(m, _)| m)
+    }
+
+    fn load_snapshot(data: &[u8]) -> Result<(Machine, SavedMedia), MachineError> {
         let bad = |m: &str| MachineError::Snapshot(m.to_string());
         if data.len() < 16 || &data[..8] != SNAPSHOT_MAGIC {
             return Err(bad("not an Elf II snapshot"));
         }
         let version = u32::from_le_bytes(data[8..12].try_into().unwrap());
-        if version != SNAPSHOT_VERSION {
+        if version != 1 && version != SNAPSHOT_VERSION {
             return Err(MachineError::Snapshot(format!(
-                "format version {version}; this emulator reads version {SNAPSHOT_VERSION}"
+                "format version {version}; this emulator reads versions 1 and {SNAPSHOT_VERSION}"
             )));
         }
         let n = u32::from_le_bytes(data[12..16].try_into().unwrap()) as usize;
-        if data.len() != 16 + n + 0x10000 {
+        if data.len() < 16 + n {
             return Err(bad("truncated or wrong size"));
         }
-        let state: State = serde_json::from_slice(&data[16..16 + n])
+        let mut state: State = serde_json::from_slice(&data[16..16 + n])
             .map_err(|e| MachineError::Snapshot(format!("state: {e}")))?;
-        let image = &data[16 + n..];
+        if version == 1 {
+            // Version 1: a flat 64K image, no overlay.
+            state.mem_len = 0x10000;
+            state.overlay_len = 0;
+        }
+        if data.len() != 16 + n + state.mem_len + state.overlay_len {
+            return Err(bad("truncated or wrong size"));
+        }
+        let image = &data[16 + n..16 + n + state.mem_len];
+        let overlay = &data[16 + n + state.mem_len..];
 
         // Fresh machine for the configuration, minus its ROM list: ROMs are placed
         // from the image below and re-added with their checksums.
         let mut config = state.config;
         config.roms.clear();
         let mut m = Machine::new(config.clone()).map_err(|e| bad(&e.to_string()))?;
+        if m.sys.mem.raw().len() != image.len() || m.sys.mem.overlay().len() != overlay.len() {
+            return Err(bad("memory size does not match the configuration"));
+        }
         for r in &state.roms {
             let end = usize::from(r.base) + r.len;
-            if end > image.len() {
+            // ROM contents are in the overlay when a ROM-disable bit keeps them apart.
+            let source = if overlay.is_empty() { image } else { overlay };
+            if end > source.len() {
                 return Err(bad("ROM outside the image"));
             }
-            let bytes = &image[usize::from(r.base)..end];
+            let bytes = &source[usize::from(r.base)..end];
             if sha256_hex(bytes) != r.sha256 {
                 return Err(MachineError::Snapshot(format!(
                     "ROM '{}' does not match its checksum",
@@ -291,20 +358,12 @@ impl Machine {
             }
             m.load_rom(&r.name, r.base, bytes)?;
         }
-        // RAM contents, skipping addresses covered by a ROM.
-        let ram = config.ram_size as usize;
-        let rom_at = |a: usize| {
-            state
-                .roms
-                .iter()
-                .any(|r| (usize::from(r.base)..usize::from(r.base) + r.len).contains(&a))
-        };
-        for (a, &b) in image.iter().enumerate().take(ram) {
-            if !rom_at(a) {
-                m.sys.mem.poke(a as u16, &[b]);
-            }
+        // All physical memory: the RAM, and ROM contents too unless they are kept
+        // in the overlay. (Addresses with no memory hold 00.)
+        m.sys.mem.poke_phys(0, image);
+        if let Some(b) = &state.bank {
+            m.sys.mem.restore_bank(b.latch, b.rom_enabled);
         }
-
         let c = &state.cpu;
         let cpu = &mut m.cpu;
         cpu.r = c.r;
@@ -362,12 +421,62 @@ impl Machine {
             p.output = r.output;
             p.output_ready = r.output_ready;
         }
-        Ok(m)
+        if let (Some(t), Some(r)) = (&mut s.timer, &state.timer) {
+            t.restore(r);
+        }
+        if let (Some(u), Some(r)) = (&mut s.uart, &state.uart) {
+            u.restore(r);
+        }
+        if let Some(e) = s.expander.as_mut() {
+            e.restore_group(state.expander_group);
+        }
+        let mut saved = SavedMedia {
+            sd_blocks: None,
+            ide_blocks: None,
+        };
+        if let (Some(r), Some(sd)) = (&state.sd, m.spi_sd()) {
+            sd.restore(r);
+            saved.sd_blocks = r.card.blocks;
+        }
+        if let (Some(r), Some(d)) = (&state.ide, m.ide()) {
+            d.restore(r);
+            saved.ide_blocks = r.blocks;
+        }
+        Ok((m, saved))
     }
 
     /// Replace this machine's state with a snapshot. On error the machine is unchanged.
+    ///
+    /// Disk images are not part of a snapshot. Images attached now stay attached, in
+    /// the controller state the snapshot recorded, provided each has the capacity the
+    /// snapshot was taken with; if one differs the restore fails and says which.
     pub fn restore(&mut self, data: &[u8]) -> Result<(), MachineError> {
-        *self = Machine::from_snapshot(data)?;
+        let (mut new, saved) = Self::load_snapshot(data)?;
+        let differs = |what: &str, saved: Option<u64>, have: Option<u64>| match (saved, have) {
+            (Some(s), Some(h)) if s != h => Some(MachineError::Snapshot(format!(
+                "the {what} image has {h} blocks, but the snapshot was saved with an image of {s} blocks"
+            ))),
+            _ => None,
+        };
+        let sd_have = self.spi_sd().and_then(|s| s.card().blocks());
+        let ide_have = self.ide().and_then(|d| d.blocks());
+        if let Some(e) = differs("SD card", saved.sd_blocks, sd_have)
+            .or_else(|| differs("IDE", saved.ide_blocks, ide_have))
+        {
+            return Err(e);
+        }
+        // Keep the attached images: move them into the restored machine.
+        if let Some(store) = self.spi_sd().and_then(|s| s.card_mut().take_store()) {
+            if let Some(sd) = new.spi_sd() {
+                sd.card_mut().put_store(store);
+            }
+        }
+        if let Some(store) = self.ide().and_then(|d| d.take_store()) {
+            if let Some(d) = new.ide() {
+                d.put_store(store);
+            }
+        }
+        *self = new;
         Ok(())
     }
 }

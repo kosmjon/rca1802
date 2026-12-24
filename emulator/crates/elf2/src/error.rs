@@ -39,6 +39,10 @@ pub enum MachineError {
     OutsideMemory { addr: u16, ram_size: u32 },
     /// A snapshot could not be restored.
     Snapshot(String),
+    /// With banked RAM a ROM may only sit in the common area (below 8000).
+    RomInWindow { name: String, base: u16, len: usize },
+    /// A disk image could not be attached, or the device is not configured.
+    Media(String),
 }
 
 impl fmt::Display for MachineError {
@@ -67,6 +71,12 @@ impl fmt::Display for MachineError {
                 ram_size - 1
             ),
             MachineError::Snapshot(msg) => write!(f, "snapshot: {msg}"),
+            MachineError::Media(msg) => write!(f, "{msg}"),
+            MachineError::RomInWindow { name, base, len } => write!(
+                f,
+                "ROM '{name}' ({len} bytes at {base:04X}) reaches 8000 or above, \
+                 which is the banked window; with bank_switch a ROM must lie in 0000-7FFF"
+            ),
         }
     }
 }

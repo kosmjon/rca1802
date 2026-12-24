@@ -9,7 +9,7 @@ use crate::sourcemap::{path_key, SourceMap};
 use elf2::cdp1802::{disasm, CpuState};
 use elf2::{Event, Machine, StopReason, Switch};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 const THREAD: i64 = 1;
@@ -52,6 +52,16 @@ pub struct Launch {
     pub entry: Value,
     pub scrt: bool,
     pub stop_on_entry: bool,
+    /// Extra images loaded into a bank of the banked window (8000-FFFF).
+    pub bank_images: Vec<BankImage>,
+}
+
+/// An image for one bank of the window, loaded after the program.
+pub struct BankImage {
+    /// Shown in messages.
+    pub name: String,
+    pub bank: u8,
+    pub program: Program,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -83,6 +93,9 @@ enum Post {
     Exit,
 }
 
+/// A breakpoint address and the bank the window must show for it to stop (None: any).
+type Bp = (u16, Option<u8>);
+
 pub struct Session {
     seq: i64,
     outbox: Vec<Value>,
@@ -91,9 +104,12 @@ pub struct Session {
     scrt: bool,
     stop_on_entry: bool,
     entry: Option<u16>,
-    src_bps: Vec<(String, Vec<u16>)>,
-    fn_bps: Vec<u16>,
+    /// Breakpoints as (address, bank condition): the bank the window must show.
+    src_bps: Vec<(String, Vec<Bp>)>,
+    fn_bps: Vec<Bp>,
     bp_set: HashSet<u16>,
+    /// The conditional ones among `bp_set`.
+    bp_banks: HashMap<u16, u8>,
     run: Option<Run>,
     term: String,
     terminal_output: bool,
@@ -215,6 +231,7 @@ impl Session {
             src_bps: Vec::new(),
             fn_bps: Vec::new(),
             bp_set: HashSet::new(),
+            bp_banks: HashMap::new(),
             run: None,
             term: String::new(),
             terminal_output: true,
@@ -245,6 +262,12 @@ impl Session {
         }
         self.src_bps.clear();
         self.fn_bps.clear();
+        self.bp_banks.clear();
+    }
+    /// A breakpoint at `a` stops the CPU now: it is set, and its bank condition (if
+    /// any) matches the bank the window shows.
+    fn bp_active(&self, m: &Machine, a: u16) -> bool {
+        self.bp_set.contains(&a) && self.bp_banks.get(&a).is_none_or(|&b| b == m.bank())
     }
 
     /// Messages (responses and events) queued since the last call.
@@ -364,6 +387,7 @@ impl Session {
             "initialize" => Ok(json!({
                 "supportsConfigurationDoneRequest": true,
                 "supportsFunctionBreakpoints": true,
+                "supportsConditionalBreakpoints": true,
                 "supportsReadMemoryRequest": true,
                 "supportsWriteMemoryRequest": true,
                 "supportsDisassembleRequest": true,
@@ -467,6 +491,9 @@ impl Session {
             }
         };
 
+        for img in &l.bank_images {
+            self.load_bank_image(m, img)?;
+        }
         // Symbols first: PROC listings need them to relocate.
         let mut map = SourceMap::default();
         for text in &l.symbols {
@@ -508,6 +535,39 @@ impl Session {
         Ok(())
     }
 
+    /// Load an image into a bank of the window without selecting that bank.
+    fn load_bank_image(&mut self, m: &mut Machine, img: &BankImage) -> Result<(), String> {
+        let name = &img.name;
+        let chunks: Vec<(u16, Vec<u8>)> = match &img.program {
+            Program::Hex(text) => elf2::hexfile::parse(text)
+                .map_err(|e| format!("{name}: {e}"))?
+                .into_iter()
+                .map(|c| (c.addr, c.data))
+                .collect(),
+            Program::Bin { base, bytes } => vec![(*base, bytes.clone())],
+        };
+        let mut total = 0;
+        for (addr, data) in &chunks {
+            if *addr < 0x8000 || usize::from(*addr) + data.len() > 0x10000 {
+                return Err(format!(
+                    "{name}: a bank image must lie in 8000-FFFF (it has {} bytes at {addr:04X})",
+                    data.len()
+                ));
+            }
+            if m.load_bin_bank(img.bank, *addr, data) != data.len() {
+                return Err(format!(
+                    "{name}: bank {} is not fitted on this machine",
+                    img.bank
+                ));
+            }
+            total += data.len();
+        }
+        self.console(&format!(
+            "loaded {name} ({total} bytes into bank {})",
+            img.bank
+        ));
+        Ok(())
+    }
     fn start(&mut self, m: &mut Machine, host: &mut dyn Host) {
         m.set_switch(Switch::Run, true);
         if self.stop_on_entry {
@@ -530,19 +590,62 @@ impl Session {
     // ------------------------------------------------------------- breakpoints
 
     fn rebuild_breakpoints(&mut self, m: &mut Machine) {
-        let mut all: HashSet<u16> = self.fn_bps.iter().copied().collect();
-        for (_, v) in &self.src_bps {
-            all.extend(v.iter().copied());
+        // One breakpoint per address. If the same address is wanted with different bank
+        // conditions (or with and without one), it stops whatever the bank.
+        let mut all: HashMap<u16, Option<u8>> = HashMap::new();
+        let wanted = self
+            .fn_bps
+            .iter()
+            .chain(self.src_bps.iter().flat_map(|(_, v)| v.iter()));
+        for &(a, bank) in wanted {
+            all.entry(a)
+                .and_modify(|e| {
+                    if *e != bank {
+                        *e = None;
+                    }
+                })
+                .or_insert(bank);
         }
-        for a in self.bp_set.difference(&all) {
+        for a in self.bp_set.iter().filter(|a| !all.contains_key(a)) {
             m.set_breakpoint(*a, false);
         }
-        for a in &all {
-            m.set_breakpoint(*a, true);
+        self.bp_banks.clear();
+        for (&a, &bank) in &all {
+            match bank {
+                Some(b) => {
+                    m.set_breakpoint_bank(a, Some(b));
+                    self.bp_banks.insert(a, b);
+                }
+                None => m.set_breakpoint(a, true),
+            }
         }
-        self.bp_set = all;
+        self.bp_set = all.keys().copied().collect();
     }
-
+    /// The bank in a breakpoint's `condition`: `bank==3` (also `bank = 3`, `BANK==0x3`).
+    /// No condition means any bank.
+    fn bank_condition(b: &Value) -> Result<Option<u8>, String> {
+        let Some(text) = b["condition"].as_str() else {
+            return Ok(None);
+        };
+        let compact: String = text
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .to_ascii_lowercase();
+        if compact.is_empty() {
+            return Ok(None);
+        }
+        let value = compact
+            .strip_prefix("bank==")
+            .or_else(|| compact.strip_prefix("bank="));
+        let parsed = value.and_then(|v| match v.strip_prefix("0x") {
+            Some(h) => u8::from_str_radix(h, 16).ok(),
+            None => v.parse::<u8>().ok(),
+        });
+        parsed
+            .map(Some)
+            .ok_or_else(|| format!("unsupported condition '{text}': only a bank condition such as bank==3 is supported"))
+    }
     fn set_breakpoints(&mut self, a: &Value, m: &mut Machine) -> Result<Value, String> {
         let path = a["source"]["path"]
             .as_str()
@@ -552,9 +655,16 @@ impl Session {
         let mut out = Vec::new();
         for b in a["breakpoints"].as_array().map_or(&[][..], Vec::as_slice) {
             let line = b["line"].as_u64().unwrap_or(0) as u32;
+            let bank = match Self::bank_condition(b) {
+                Ok(bank) => bank,
+                Err(message) => {
+                    out.push(json!({"verified": false, "line": line, "message": message}));
+                    continue;
+                }
+            };
             match self.map.line_addr(&key, line) {
                 Some(addr) => {
-                    addrs.push(addr);
+                    addrs.push((addr, bank));
                     out.push(json!({
                         "verified": true, "line": line,
                         "instructionReference": hex16(addr)
@@ -571,19 +681,25 @@ impl Session {
         self.rebuild_breakpoints(m);
         Ok(json!({"breakpoints": out}))
     }
-
     fn set_function_breakpoints(&mut self, a: &Value, m: &mut Machine) -> Result<Value, String> {
         let mut addrs = Vec::new();
         let mut out = Vec::new();
         for b in a["breakpoints"].as_array().map_or(&[][..], Vec::as_slice) {
             let name = b["name"].as_str().unwrap_or("");
+            let bank = match Self::bank_condition(b) {
+                Ok(bank) => bank,
+                Err(message) => {
+                    out.push(json!({"verified": false, "message": message}));
+                    continue;
+                }
+            };
             let addr = self
                 .map
                 .symbol_addr(name)
                 .or_else(|| parse_number(name).map(|n| n as u16));
             match addr {
                 Some(addr) => {
-                    addrs.push(addr);
+                    addrs.push((addr, bank));
                     out.push(json!({"verified": true, "instructionReference": hex16(addr)}));
                 }
                 None => out.push(
@@ -594,9 +710,7 @@ impl Session {
         self.fn_bps = addrs;
         self.rebuild_breakpoints(m);
         Ok(json!({"breakpoints": out}))
-    }
-
-    // ------------------------------------------------------------- stack and variables
+    } // ------------------------------------------------------------- stack and variables
 
     fn source_json(&self, file: usize) -> Value {
         let p = &self.map.files[file];
@@ -689,6 +803,10 @@ impl Session {
             json!({"name": "X", "value": format!("{:X}", c.x), "variablesReference": 0}),
             json!({"name": "T", "value": format!("0x{:02X}", c.t), "variablesReference": 0}),
         ];
+        // The bank the window shows (only on a machine with a bank switch).
+        if m.config().bank_switch.is_some() {
+            v.push(json!({"name": "BANK", "value": m.bank().to_string(), "variablesReference": 0, "evaluateName": "BANK"}));
+        }
         for (i, r) in c.r.iter().enumerate() {
             let name = format!("R{i:X}");
             v.push(json!({
@@ -747,6 +865,8 @@ impl Session {
         json!({
             "d": c.d, "df": c.df, "q": c.q, "ie": c.ie, "p": c.p, "x": c.x, "t": c.t,
             "pc": c.r[c.p as usize], "r": c.r.to_vec(),
+            "bank": m.bank(), "banked": m.config().bank_switch.is_some(),
+            "banks": m.config().bank_switch.map_or(0, |b| u32::from(b.banks)),
             "state": format!("{:?}", c.state), "cycles": c.cycles,
             "running": self.run.is_some(),
             "symbols": c.r.iter().map(|v| self.map.nearest_symbol(*v, 0xFF)
@@ -771,6 +891,7 @@ impl Session {
             "P" => return Ok((i64::from(c.p), 1)),
             "X" => return Ok((i64::from(c.x), 1)),
             "PC" => return Ok((i64::from(c.r[c.p as usize]), 2)),
+            "BANK" if m.config().bank_switch.is_some() => return Ok((i64::from(m.bank()), 1)),
             _ => {}
         }
         if let Some(i) = reg_index(&up) {
@@ -867,20 +988,50 @@ impl Session {
         Ok((base + a["offset"].as_i64().unwrap_or(0)).rem_euclid(0x10000) as u16)
     }
 
-    fn read_memory(&mut self, a: &Value, m: &Machine) -> Result<Value, String> {
-        let addr = self.mem_addr(m, a)?;
-        let count = a["count"].as_u64().unwrap_or(0).min(0x10000) as usize;
-        let data = m.peek(addr, count);
-        Ok(json!({"address": hex16(addr), "data": b64_encode(&data), "unreadableBytes": 0}))
+    /// A memory reference with an optional bank: `b3:8000` reads and writes the
+    /// window as bank 3 would show it (common 0000-7FFF is the same for every bank),
+    /// without touching the bank latch. Without a prefix, memory is as the CPU sees
+    /// it now.
+    fn mem_target(&self, m: &Machine, a: &Value) -> Result<(Option<u8>, u16), String> {
+        let r = a["memoryReference"]
+            .as_str()
+            .ok_or("memoryReference missing")?
+            .trim();
+        let bank_prefix = r.strip_prefix('b').and_then(|rest| {
+            let (n, tail) = rest.split_once(':')?;
+            Some((n.parse::<u8>().ok()?, tail))
+        });
+        match bank_prefix {
+            Some((bank, tail)) => {
+                let base = self.eval(m, tail)?.0 as i64;
+                let addr = (base + a["offset"].as_i64().unwrap_or(0)).rem_euclid(0x10000) as u16;
+                Ok((Some(bank), addr))
+            }
+            None => Ok((None, self.mem_addr(m, a)?)),
+        }
     }
-
+    fn read_memory(&mut self, a: &Value, m: &Machine) -> Result<Value, String> {
+        let (bank, addr) = self.mem_target(m, a)?;
+        let count = a["count"].as_u64().unwrap_or(0).min(0x10000) as usize;
+        let data = match bank {
+            Some(b) => m.peek_bank(b, addr, count),
+            None => m.peek(addr, count),
+        };
+        let address = match bank {
+            Some(b) => format!("b{b}:{}", hex16(addr)),
+            None => hex16(addr),
+        };
+        Ok(json!({"address": address, "data": b64_encode(&data), "unreadableBytes": 0}))
+    }
     fn write_memory(&mut self, a: &Value, m: &mut Machine) -> Result<Value, String> {
-        let addr = self.mem_addr(m, a)?;
+        let (bank, addr) = self.mem_target(m, a)?;
         let data = b64_decode(a["data"].as_str().unwrap_or(""))?;
-        let n = m.poke(addr, &data);
+        let n = match bank {
+            Some(b) => m.poke_bank(b, addr, &data),
+            None => m.poke(addr, &data),
+        };
         Ok(json!({"bytesWritten": n}))
     }
-
     fn disassemble(&mut self, a: &Value, m: &Machine) -> Result<Value, String> {
         let base = self.mem_addr(m, a)?;
         let count = a["instructionCount"].as_i64().unwrap_or(0).clamp(0, 1000) as usize;
@@ -1068,7 +1219,7 @@ impl Session {
                 };
                 if halted || state == CpuState::Idle {
                     stop = Some(("pause", Some("IDL executed")));
-                } else if self.bp_set.contains(&npc) {
+                } else if self.bp_active(m, npc) {
                     stop = Some(("breakpoint", None));
                 } else if let Some((target, tp)) = run.into {
                     if npc == target && np == tp {

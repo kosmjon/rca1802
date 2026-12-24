@@ -4,10 +4,17 @@
 //! the serial port are written to stdout; text read from stdin is typed into the
 //! terminal (with the configured paste pacing; LF becomes CR).
 //!
+//! With a console UART configured, the UART is the console instead: bytes the Elf II
+//! sends are written to stdout untouched (your terminal does the ANSI/VT100 work)
+//! and stdin bytes go to the UART receive path unchanged. When stdin is a terminal
+//! it is put in raw mode so keys reach the guest immediately, and Ctrl-] quits.
+//!
 //! Run `elf2-cli --help` for options.
 
-use elf2::{Config, Event, Machine, Switch};
-use std::io::{Read, Write};
+mod filestore;
+use elf2::{Config, Event, Machine, MediaDevice, Switch};
+use filestore::{parse_size, FileStore};
+use std::io::{IsTerminal, Read, Write};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -44,6 +51,19 @@ RUNNING:
   --dump START-END     print memory START..END (inclusive, hex) to stderr when stopping
   --disasm START-END   print a disassembly of START..END to stderr when stopping
   --no-stdin           do not read stdin
+  --trace-io           print every INP and OUT to stderr: direction, port, value and
+                       the device that answered
+DISKS (the configuration needs sd_card or ide, and a port_expander):
+  --sd FILE            insert FILE as the SD card image
+  --ide FILE           insert FILE as the IDE/CompactFlash image
+  --disk-ro            open the images read-only
+  --create-disk SIZE   create a missing --sd/--ide file of SIZE (e.g. 64M, 512K)
+                       instead of failing; an existing file is never overwritten
+                       (images are a multiple of 512 bytes, written through to
+                       the file and flushed on exit)
+CONSOLE UART (when the configuration has a uart):
+  stdin/stdout are the UART. On a terminal, stdin is raw (every key goes to the
+  guest, including Ctrl-C) and Ctrl-] quits.
   -h, --help           this text
 ";
 
@@ -67,6 +87,11 @@ struct Options {
     dump: Option<(u16, u16)>,
     disasm: Option<(u16, u16)>,
     no_stdin: bool,
+    trace_io: bool,
+    sd: Option<String>,
+    ide: Option<String>,
+    disk_ro: bool,
+    create_disk: Option<u64>,
     help: bool,
 }
 
@@ -115,6 +140,11 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             "--show-q" => o.show_q = true,
             "--screen" => o.screen = true,
             "--no-stdin" => o.no_stdin = true,
+            "--trace-io" => o.trace_io = true,
+        "--sd" => o.sd = Some(val(a)?),
+            "--ide" => o.ide = Some(val(a)?),
+            "--disk-ro" => o.disk_ro = true,
+            "--create-disk" => o.create_disk = Some(parse_size(&val(a)?)?),
             "--dump" | "--disasm" => {
                 let v = val(a)?;
                 let (s, e) = v
@@ -194,6 +224,39 @@ fn file_stem(path: &str) -> String {
         .map_or_else(|| path.to_string(), |s| s.to_string_lossy().into_owned())
 }
 
+/// Open (or create) a disk image file.
+fn open_disk(path: &str, o: &Options) -> Result<FileStore, String> {
+    let p = std::path::Path::new(path);
+    if !p.exists() {
+        match o.create_disk {
+            Some(size) => {
+                FileStore::create(p, size)?;
+                eprintln!("created {path} ({size} bytes)");
+            }
+            None => {
+                return Err(format!(
+                    "{path}: no such file (use --create-disk SIZE to create it)"
+                ))
+            }
+        }
+    }
+    FileStore::open(p, o.disk_ro)
+}
+fn attach_disks(o: &Options, m: &mut Machine) -> Result<(), String> {
+    if let Some(path) = &o.sd {
+        let warning = m
+            .attach_sd(Box::new(open_disk(path, o)?))
+            .map_err(|e| format!("--sd {path}: {e}"))?;
+        if let Some(w) = warning {
+            eprintln!("warning: {path}: {w}");
+        }
+    }
+    if let Some(path) = &o.ide {
+        m.attach_ide(Box::new(open_disk(path, o)?))
+            .map_err(|e| format!("--ide {path}: {e}"))?;
+    }
+    Ok(())
+}
 fn setup(o: &Options) -> Result<Machine, String> {
     let mut m = Machine::new(build_config(o)?).map_err(|e| e.to_string())?;
     for (path, addr) in &o.roms {
@@ -206,6 +269,8 @@ fn setup(o: &Options) -> Result<Machine, String> {
             bytes.len()
         );
     }
+    attach_disks(o, &mut m)?;
+    m.set_trace_io(o.trace_io);
     for missing in m.missing_roms() {
         eprintln!(
             "warning: ROM '{}' (SHA-256 {}) listed in the configuration was not loaded",
@@ -232,7 +297,7 @@ fn setup(o: &Options) -> Result<Machine, String> {
 }
 
 /// Start a thread reading stdin; chunks of text arrive on the channel, `None` at EOF.
-fn stdin_reader() -> mpsc::Receiver<Option<String>> {
+fn stdin_reader() -> mpsc::Receiver<Option<Vec<u8>>> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let mut buf = [0u8; 256];
@@ -244,8 +309,7 @@ fn stdin_reader() -> mpsc::Receiver<Option<String>> {
                     return;
                 }
                 Ok(n) => {
-                    let s = String::from_utf8_lossy(&buf[..n]).into_owned();
-                    if tx.send(Some(s)).is_err() {
+                    if tx.send(Some(buf[..n].to_vec())).is_err() {
                         return;
                     }
                 }
@@ -255,11 +319,40 @@ fn stdin_reader() -> mpsc::Receiver<Option<String>> {
     rx
 }
 
+fn device_name(d: MediaDevice) -> &'static str {
+    match d {
+        MediaDevice::Sd => "SD",
+        MediaDevice::Ide => "IDE",
+    }
+}
+/// Ctrl-] : leaves the UART console.
+const QUIT_KEY: u8 = 0x1D;
+
+/// Puts the terminal in raw mode until dropped.
+struct RawMode;
+
+impl RawMode {
+    fn enter() -> Option<RawMode> {
+        crossterm::terminal::enable_raw_mode()
+            .ok()
+            .map(|()| RawMode)
+    }
+}
+
+impl Drop for RawMode {
+    fn drop(&mut self) {
+        let _ = crossterm::terminal::disable_raw_mode();
+    }
+}
+
 fn run(o: &Options) -> Result<(), String> {
     let mut m = setup(o)?;
     let cps = u64::from(m.config().cycles_per_second());
     let slice = cps / 100; // 10 ms of emulated time per pass
+    let uart = m.config().uart.is_some();
     let input = (!o.no_stdin).then(stdin_reader);
+    // Raw keyboard for the UART console; restored when _raw drops.
+    let _raw = (uart && !o.no_stdin && std::io::stdin().is_terminal()).then(RawMode::enter);
     let mut input_done = o.no_stdin;
     let mut drain_until: Option<u64> = None;
     let mut out = std::io::stdout();
@@ -268,11 +361,18 @@ fn run(o: &Options) -> Result<(), String> {
     let mut framing_errors = 0u64;
 
     m.set_switch(Switch::Run, true);
-    loop {
+    'run: loop {
         if let Some(rx) = &input {
             while let Ok(msg) = rx.try_recv() {
                 match msg {
-                    Some(text) => m.term_paste(&text),
+                    Some(bytes) if uart => {
+                        if let Some(i) = bytes.iter().position(|&b| b == QUIT_KEY) {
+                            m.term_bytes(&bytes[..i]);
+                            break 'run;
+                        }
+                        m.term_bytes(&bytes);
+                    }
+                    Some(bytes) => m.term_paste(&String::from_utf8_lossy(&bytes)),
                     None => input_done = true,
                 }
             }
@@ -302,6 +402,20 @@ fn run(o: &Options) -> Result<(), String> {
                     wrote = true;
                 }
                 Event::TermFramingError => framing_errors += 1,
+                Event::Io {
+                    port,
+                    value,
+                    write,
+                    device,
+                } => eprintln!(
+                    "[{} {port} {} {value:02X}  {device}]",
+                    if write { "OUT" } else { "INP" },
+                    if write { "<-" } else { "->" }
+                ),
+                Event::StoreError(d) => eprintln!(
+                    "[{} disk error: the image could not be read or written]",
+                    device_name(d)
+                ),
                 Event::HexDisplay(v) if o.show_display => eprintln!("[display {v:02X}]"),
                 Event::Q(q) if o.show_q => eprintln!("[Q {}]", u8::from(q)),
                 Event::Halted => eprintln!("[IDL at {:04X}]", m.cpu().r[m.cpu().p as usize]),
@@ -320,6 +434,9 @@ fn run(o: &Options) -> Result<(), String> {
         }
     }
     let _ = out.flush();
+    // Flush the disk images (the file stores also flush when dropped).
+    drop(m.detach_sd());
+    drop(m.detach_ide());
 
     if framing_errors > 0 {
         eprintln!("[{framing_errors} serial framing errors: check --baud and polarity options]");
@@ -419,11 +536,82 @@ mod tests {
 
     #[test]
     fn config_overrides_are_validated() {
+        // Any EF 1-4 is valid (non-standard wiring); anything else is rejected.
         let o = parse_args(&args("--rx-ef 2")).unwrap();
+        assert!(build_config(&o).is_ok());
+        let o = parse_args(&args("--rx-ef 5")).unwrap();
         assert!(build_config(&o).is_err());
         let o = parse_args(&args("--baud 110 --columns 32")).unwrap();
         let c = build_config(&o).unwrap();
         assert_eq!(c.serial.unwrap().baud, 110);
         assert_eq!(c.vid1.columns, 32);
+    }
+
+    #[test]
+    fn parses_disk_options() {
+        let o = parse_args(&args("--sd a.img --ide b.img --disk-ro --create-disk 64M")).unwrap();
+        assert_eq!(o.sd.as_deref(), Some("a.img"));
+        assert_eq!(o.ide.as_deref(), Some("b.img"));
+        assert!(o.disk_ro);
+        assert_eq!(o.create_disk, Some(64 << 20));
+        assert!(parse_args(&args("--create-disk lots")).is_err());
+        assert!(parse_args(&args("--sd")).is_err());
+    }
+
+    fn fuzix_config_path() -> String {
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/fuzix.json").to_string()
+    }
+
+    fn temp(name: &str) -> String {
+        let p = std::env::temp_dir().join(format!("elf2cli-main-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_file(&p);
+        p.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn a_missing_disk_is_an_error_unless_create_disk_is_given() {
+        let img = temp("sd.img");
+        let mut o = parse_args(&args(&format!(
+            "--config {} --sd {img}",
+            fuzix_config_path()
+        )))
+        .unwrap();
+        let mut m = Machine::new(build_config(&o).unwrap()).unwrap();
+        let e = attach_disks(&o, &mut m).unwrap_err();
+        assert!(e.contains("--create-disk"), "{e}");
+        o.create_disk = Some(1 << 20);
+        attach_disks(&o, &mut m).unwrap();
+        assert!(m.sd_present());
+        assert_eq!(std::fs::metadata(&img).unwrap().len(), 1 << 20);
+        drop(m.detach_sd());
+        let _ = std::fs::remove_file(&img);
+    }
+
+    #[test]
+    fn an_existing_disk_is_opened_not_overwritten() {
+        let img = temp("ide.img");
+        std::fs::write(&img, vec![0x5Au8; 4096]).unwrap();
+        let mut o = parse_args(&args(&format!(
+            "--config {} --ide {img} --disk-ro",
+            fuzix_config_path()
+        )))
+        .unwrap();
+        o.create_disk = Some(1 << 20); // ignored: the file exists
+        let mut m = Machine::new(build_config(&o).unwrap()).unwrap();
+        attach_disks(&o, &mut m).unwrap();
+        assert!(m.ide_present());
+        drop(m.detach_ide());
+        assert_eq!(std::fs::read(&img).unwrap(), vec![0x5Au8; 4096]);
+        let _ = std::fs::remove_file(&img);
+    }
+
+    #[test]
+    fn disks_need_the_matching_device_in_the_configuration() {
+        let img = temp("none.img");
+        let o = parse_args(&args(&format!("--sd {img} --create-disk 1M"))).unwrap();
+        let mut m = Machine::new(build_config(&o).unwrap()).unwrap();
+        let e = attach_disks(&o, &mut m).unwrap_err();
+        assert!(e.contains("sd_card"), "{e}");
+        let _ = std::fs::remove_file(&img);
     }
 }

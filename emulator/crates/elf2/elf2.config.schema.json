@@ -101,6 +101,46 @@
         { "$ref": "#/$defs/printerConfig" }
       ]
     },
+    "bank_switch": {
+      "description": "Banked RAM: 32 KB common (0000-7FFF) plus a 32 KB window (8000-FFFF) selected by a latch. Requires ram_size 32768. null means not fitted.",
+      "default": null,
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/bankSwitchConfig" }
+      ]
+    },
+    "port_expander": {
+      "description": "Two-level port expander: a group-select port plus data ports A and B reach one of several devices. null means not fitted.",
+      "default": null,
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/portExpanderConfig" }
+      ]
+    },
+    "uart": {
+      "description": "Console UART with a receive FIFO, receive/transmit interrupts and optional transmit pacing. null means not fitted.",
+      "default": null,
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/uartConfig" }
+      ]
+    },
+    "sd_card": {
+      "description": "SPI SD card on a port-expander group (needs port_expander). The card is inserted from the host (attach_sd, --sd, the web Load button). null means not fitted.",
+      "default": null,
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/sdCardConfig" }
+      ]
+    },
+    "ide": {
+      "description": "8-bit IDE / CompactFlash drive on a port-expander group (needs port_expander). One drive; the image is inserted from the host (attach_ide, --ide, the web Load button). null means not fitted.",
+      "default": null,
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/ideConfig" }
+      ]
+    },
     "timer": {
       "description": "Virtual periodic timer. null means not fitted.",
       "default": null,
@@ -369,6 +409,88 @@
         }
       }
     },
+    "portExpanderConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "select_port": { "type": "integer", "minimum": 1, "maximum": 7, "default": 5, "description": "OUT stores the group byte, INP reads it back. /CLEAR sets it to 0." },
+        "port_a": { "type": "integer", "minimum": 1, "maximum": 7, "default": 6, "description": "Data port A of the selected group's device." },
+        "port_b": { "type": "integer", "minimum": 1, "maximum": 7, "default": 7, "description": "Data port B of the selected group's device." }
+      }
+    },
+    "uartConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "data_port": { "type": "integer", "minimum": 1, "maximum": 7, "default": 3, "description": "INP pops the receive FIFO (00 if empty); OUT transmits." },
+        "status_port": { "type": "integer", "minimum": 1, "maximum": 7, "default": 4, "description": "INP: bit0 RX_READY, 1 TX_EMPTY, 2 RX_OVERRUN (cleared by the read), 3 RX_INT_EN, 4 TX_INT_EN, 7 INT. OUT: bit0 RX_INT_EN, 1 TX_INT_EN, 7 = 1 empties the RX FIFO." },
+        "rx_fifo": { "type": "integer", "minimum": 1, "maximum": 64, "default": 16, "description": "Receive FIFO depth. Host text waits for room; other bytes arriving when full are dropped with RX_OVERRUN." },
+        "rx_ef": {
+          "description": "EF line asserted while a received byte is waiting. null = none.",
+          "default": null,
+          "oneOf": [ { "type": "null" }, { "$ref": "#/$defs/efLine" } ]
+        },
+        "baud": {
+          "description": "Transmit speed: TX_EMPTY is low for 10 bit times after each byte. null = instant.",
+          "default": null,
+          "oneOf": [ { "type": "null" }, { "type": "integer", "minimum": 1 } ]
+        }
+      }
+    },
+    "ideConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "group": { "type": "integer", "minimum": 1, "maximum": 255, "default": 2, "description": "Port-expander group that selects the controller. Nonzero, unique (not the SD card's group)." }
+      }
+    },
+    "sdCardConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "group": { "type": "integer", "minimum": 1, "maximum": 255, "default": 1, "description": "Port-expander group that selects the card. Nonzero, unique." },
+        "sdhc": { "type": "boolean", "default": true, "description": "true: SDHC (block addresses, CSD v2, answers CMD8). false: SDSC (byte addresses, CSD v1, CMD8 is illegal)." },
+        "init_polls": { "type": "integer", "minimum": 0, "maximum": 100, "default": 2, "description": "ACMD41 answers 01 this many times before 00." },
+        "busy_bytes": { "type": "integer", "minimum": 0, "maximum": 64, "default": 2, "description": "Busy (00) bytes after an accepted write." },
+        "stuff_bytes": { "type": "integer", "minimum": 0, "maximum": 8, "default": 1, "description": "FF bytes between R1 and the data token of a read." },
+        "latency_cycles": { "type": "integer", "minimum": 0, "default": 0, "description": "Machine cycles the BUSY status bit stays high after each data exchange. 0 = never busy." }
+      }
+    },
+    "bankSwitchConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "port": {
+          "type": "integer",
+          "description": "Port for OUT (write latch) and INP (read it back). 1-7.",
+          "minimum": 1,
+          "maximum": 7,
+          "default": 1
+        },
+        "bank_bits": {
+          "type": "integer",
+          "description": "Number of low bits of the written byte kept in the latch.",
+          "minimum": 1,
+          "maximum": 4,
+          "default": 3
+        },
+        "banks": {
+          "type": "integer",
+          "description": "Banks fitted, 2 to 2^bank_bits. Bank 0 in the window is the common RAM. Higher latch values read as unmapped_read and ignore writes.",
+          "minimum": 2,
+          "maximum": 16,
+          "default": 8
+        },
+        "rom_disable_bit": {
+          "description": "Bit 0-7 (not a bank bit) of the written byte that switches the boot ROM off. Until it is written as 1, the ROM answers reads and writes go to the RAM beneath. Write-once until /CLEAR. null = ROM unchanged (writes ignored).",
+          "default": null,
+          "oneOf": [
+            { "type": "null" },
+            { "type": "integer", "minimum": 0, "maximum": 7 }
+          ]
+        }
+      }
+    },
     "timerConfig": {
       "type": "object",
       "additionalProperties": false,
@@ -395,10 +517,29 @@
         },
         "reload": {
           "type": "integer",
-          "description": "Initial reload value in machine cycles (period between interrupts). 0 disables the timer.",
+          "description": "Initial reload value in machine cycles (period between interrupts). 0 disables the timer. Give either reload or hz, not both.",
           "minimum": 0,
           "maximum": 65535,
           "default": 1789
+        },
+        "hz": {
+          "description": "Tick rate in Hz, as an alternative to reload. The period is clock_hz / 8 / hz machine cycles and must be at least 4. null = use reload.",
+          "default": null,
+          "oneOf": [
+            { "type": "null" },
+            { "type": "integer", "minimum": 1 }
+          ]
+        },
+        "ack": {
+          "type": "string",
+          "description": "count_read: the original protocol (INP reads the countdown, high byte acknowledges). any_access: OUT writes RUN/INT_EN, INP returns PENDING/RUN/OVERRUN and acknowledges.",
+          "enum": ["CountRead", "AnyAccess"],
+          "default": "CountRead"
+        },
+        "autostart": {
+          "type": "boolean",
+          "description": "CountRead only: the timer runs from reset. If false it stays stopped until a reload value is written. AnyAccess always starts stopped.",
+          "default": true
         }
       }
     }

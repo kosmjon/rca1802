@@ -13,6 +13,12 @@
 //   {type: 'hex', nibble}                  hex key 0-F
 //   {type: 'key', code} / {type: 'paste', text} / {type: 'term-clear'}   VID-1
 //   {type: 'pkey', code}                    parallel keyboard only (Pixie screen)
+//   {type: 'disk-load', device, name, bytes, readOnly}   insert an image (device 'sd' or 'ide'); also saved in the library
+//   {type: 'disk-library-load', device, name, readOnly}  insert an image from the library
+//   {type: 'disk-blank', device, name, size}             create and insert a zero-filled image
+//   {type: 'disk-eject', device} / {type: 'disk-download', device}
+//   {type: 'disk-read-only', device, on} / {type: 'disk-delete', name} / {type: 'disk-library'}
+//   {type: 'console-input', text}          UART console: keys (ANSI sequences) and paste
 //   {type: 'speed', max}                   max-speed mode
 //   {type: 'load', name, base, bytes, hex} load a program into RAM
 //   {type: 'rom-add', name, base, bytes}   add a ROM (loaded now, stored for later)
@@ -33,7 +39,9 @@
 //
 // Messages to the page:
 //   {type: 'ready', version, cps, restored}
-//   {type: 'update', ...}                  about 60 per second
+//   {type: 'update', ...}                  about 60 per second; with a console UART,
+//                                          uart = true and uartOut = bytes it transmitted since the last update
+//   {type: 'disk-library', images: [{name, size}]}   the saved disk images
 //   {type: 'roms', roms, missing}          stored ROMs and ROMs the config lacks
 //   {type: 'config-ok', config}            a new configuration was accepted
 //   {type: 'loaded', msg} / {type: 'error', msg} / {type: 'text', id, text}
@@ -43,7 +51,8 @@
 // cache-busted together by the ?v=... on the worker URL main.js uses: a browser
 // keys a module worker by its full URL, so a new version fetches it all fresh.
 import init, { Emulator, version, assemble_files, assemble_files_from } from '../pkg/elf2_wasm.js';
-import { openDb, getAllRoms, getRom, putRom, deleteRom, getState, putState, deleteState, sha256Hex, hex4 } from './storage.js';
+import { openDb, getAllRoms, getRom, putRom, deleteRom, getState, putState, deleteState, sha256Hex, hex4,
+  DISK_CHUNK_BYTES, putDiskChunk, saveDiskImage, loadDiskImage, listDisks, deleteDisk } from './storage.js';
 import { DAP_BLOCKED, DAP_EXPLAIN, DAP_BLOCKED_MESSAGE } from './dap-guard.js';
 
 const SLICE = 20000;          // max cycles per run() call
@@ -63,6 +72,14 @@ let lastPost = 0;
 let lastSave = 0;
 let pixieDirty = true;
 let printerDirty = true;
+const DEVICES = { sd: 0, ide: 1 };
+const DISK_CHUNK_BLOCKS = DISK_CHUNK_BYTES / 512;
+let slots = { sd: null, ide: null };               // {name, readOnly} of the inserted images
+const pendingChunks = { sd: new Set(), ide: new Set() };  // changed, not yet in IndexedDB
+const diskActivity = { sd: false, ide: false };
+let flushing = null;
+let dapBuilding = false;   // a debug session's machine is being built: leave the saved disks alone
+let termOut = [];          // bytes the UART transmitted since the last update
 let rateCycles = 0;
 let rateStart = 0;
 let rate = 0;
@@ -94,6 +111,8 @@ function sendUpdate() {
   const cols = emu.vid1_columns();
   const screen = copy(emu.vid1_screen_ptr(), 16 * cols);
   const state = JSON.parse(emu.state_json());
+  const uartOut = termOut.length ? Uint8Array.from(termOut) : null;
+  termOut = [];
   const transfer = [];
   if (pixie) transfer.push(pixie.buffer);
   if (screen) transfer.push(screen.buffer);
@@ -109,6 +128,9 @@ function sendUpdate() {
     printerFitted,
     printerText,
     pending: emu.term_pending(),
+    uart: emu.uart_fitted(),
+    disks: diskStatus(),
+    uartOut,
     // Running from an address with no RAM or ROM: the CPU is executing FF bytes.
     pcUnmapped: (state.state === 'running' || state.state === 'idle') && !emu.is_mapped(state.pc),
     roms: emu.roms_json(),
@@ -198,6 +220,7 @@ function loop() {
     if (!dapAttached && now - lastSave >= AUTOSAVE_MS) {
       lastSave = now;
       saveSnapshot();
+      flushDisks();
     }
   } catch (e) {
     fail(e);
@@ -216,6 +239,11 @@ let disStart = 0;
 let memStart = 0;
 const DIS_LINES = 18;
 const breakpoints = new Set();
+const bpBanks = new Map();     // breakpoint address -> bank it is conditional on
+// What the memory pane shows: 'current' (what the CPU sees now), 'phys' (all RAM by
+// physical address) or a bank number (common plus that bank's window). The
+// disassembly follows a bank selection; 'phys' and 'current' disassemble as now.
+let memView = 'current';
 const serialLog = [];          // {dir: 'tx'|'rx'|'err', code, cycle}
 const SERIAL_LOG_MAX = 300;
 let serialSeq = 0;
@@ -226,8 +254,12 @@ function logSerial(dir, code) {
 }
 
 function applyBreakpoints() {
-  for (const a of breakpoints) emu.set_breakpoint(a, true);
+  for (const a of breakpoints) {
+    if (bpBanks.has(a)) emu.set_breakpoint_bank(a, bpBanks.get(a));
+    else emu.set_breakpoint(a, true);
+  }
 }
+const disBank = () => (typeof memView === "number" ? memView : undefined);
 
 // Lines of lead-in context kept above the PC when the disassembly window is
 // re-centred on it, so a jump/SEP target lands a few lines down rather than
@@ -247,7 +279,7 @@ function windowStartFor(pc) {
   // span at most 3*DIS_LEAD bytes.
   for (let back = 3 * DIS_LEAD; back >= 1; back--) {
     const start = (pc - back) & 0xFFFF;
-    const probe = JSON.parse(emu.disasm_json(start, DIS_LEAD + 1));
+    const probe = JSON.parse(emu.disasm_json(start, DIS_LEAD + 1, disBank()));
     const idx = probe.findIndex((l) => l.addr === pc);
     if (idx >= 1 && idx <= DIS_LEAD) return start;
   }
@@ -259,7 +291,7 @@ function windowStartFor(pc) {
 function debugInfo(state) {
   if (!debugOpen) return null;
   const pc = state.pc;
-  let lines = JSON.parse(emu.disasm_json(disStart, DIS_LINES));
+  let lines = JSON.parse(emu.disasm_json(disStart, DIS_LINES, disBank()));
   // Following the PC: re-centre the window whenever the PC's instruction is not
   // comfortably visible. "Comfortably" means it is one of the lines shown and
   // has at least one line after it, so the *next* instruction is always on
@@ -281,15 +313,20 @@ function debugInfo(state) {
     const comfortable = idx >= 0 && idx <= DIS_LINES - 2;
     if (!comfortable) {
       disStart = windowStartFor(pc);
-      lines = JSON.parse(emu.disasm_json(disStart, DIS_LINES));
+      lines = JSON.parse(emu.disasm_json(disStart, DIS_LINES, disBank()));
     }
   }
   return {
     lines,
     disStart,
     memStart,
-    mem: emu.peek(memStart, 256),
+    mem: memView === "phys" ? emu.peek_phys(memStart, 256)
+      : typeof memView === "number" ? emu.peek_bank(memView, memStart & 0xFFFF, 256)
+      : emu.peek(memStart & 0xFFFF, 256),
+    memView,
+    physLen: emu.phys_len(),
     breakpoints: [...breakpoints].sort((a, b) => a - b),
+    bpBanks: Object.fromEntries(bpBanks),
     serial: serialLog.slice(-60),
     serialSeq,
     paused,
@@ -313,9 +350,17 @@ function stepInstruction() {
 function noteEvent(e) {
   const kind = e >>> 24;
   if (kind === 1) pixieDirty = true;
-  else if (kind === 2) logSerial('tx', e & 0xFF);
+  else if (kind === 2) {
+    logSerial('tx', e & 0xFF);
+    if (emu.uart_fitted()) {
+      termOut.push(e & 0xFF);
+      if (termOut.length > (1 << 20)) termOut = termOut.slice(-(1 << 19));
+    }
+  }
   else if (kind === 3) logSerial('err', 0);
   else if (kind === 8) printerDirty = true; // PrinterChar: paper changed
+  else if (kind === 12) diskActivity[(e & 0xFF) === 1 ? 'ide' : 'sd'] = true; // DiskActivity
+  else if (kind === 11) post({ type: 'error', msg: `The ${(e & 0xFF) === 1 ? 'IDE' : 'SD'} disk image could not be read or written; the guest saw an error.` });
 }
 
 // ------------------------------------------------------------------ persistence
@@ -328,6 +373,136 @@ async function saveSnapshot() {
   }
 }
 
+// ------------------------------------------------------------------ disk images
+// An image lives in the wasm Emulator while it is inserted. Blocks the guest writes
+// are copied into IndexedDB (in chunks) every few seconds, when an image is ejected
+// or replaced, when the machine is power-cycled and when the page is hidden.
+function fitted(dev) {
+  return dev === 'sd' ? emu.sd_fitted() : emu.ide_fitted();
+}
+function diskStatus() {
+  const out = {};
+  for (const dev of ['sd', 'ide']) {
+    if (!fitted(dev)) { out[dev] = null; continue; }
+    const d = DEVICES[dev];
+    out[dev] = {
+      present: emu.disk_present(d),
+      name: slots[dev] ? slots[dev].name : '',
+      blocks: emu.disk_blocks_total(d),
+      readOnly: emu.disk_read_only(d),
+      unsaved: emu.dirty_block_count(d) + pendingChunks[dev].size,
+      activity: diskActivity[dev],
+    };
+    diskActivity[dev] = false;
+  }
+  return out;
+}
+async function saveSlots() {
+  if (db) await putState(db, 'disk-slots', slots);
+}
+async function sendDiskLibrary() {
+  const images = db ? (await listDisks(db)).map((m) => ({ name: m.name, size: m.size })) : [];
+  post({ type: 'disk-library', images });
+}
+// Write changed chunks of the inserted images to IndexedDB.
+function flushDisks() {
+  if (!db || !emu || dapAttached || dapBuilding) return Promise.resolve();
+  if (flushing) return flushing;
+  flushing = (async () => {
+    try {
+      for (const dev of ['sd', 'ide']) {
+        const d = DEVICES[dev];
+        if (!slots[dev] || !emu.disk_present(d)) continue;
+        for (const b of emu.take_dirty_blocks(d)) pendingChunks[dev].add(Math.floor(b / DISK_CHUNK_BLOCKS));
+        for (const n of [...pendingChunks[dev]]) {
+          await putDiskChunk(db, slots[dev].name, n, emu.disk_blocks(d, n * DISK_CHUNK_BLOCKS, DISK_CHUNK_BLOCKS));
+          pendingChunks[dev].delete(n);
+        }
+      }
+    } catch (e) {
+      post({ type: 'error', msg: `Could not save a disk image to browser storage: ${errorText(e)}` });
+    } finally {
+      flushing = null;
+    }
+  })();
+  return flushing;
+}
+async function ejectDisk(dev) {
+  await flushDisks();
+  emu.detach_disk(DEVICES[dev]);
+  slots[dev] = null;
+  pendingChunks[dev].clear();
+  await saveSlots();
+}
+async function insertDisk(dev, name, bytes, readOnly) {
+  if (!fitted(dev)) throw new Error(`this machine has no ${dev === 'sd' ? 'SD card' : 'IDE drive'}`);
+  if (emu.disk_present(DEVICES[dev])) await ejectDisk(dev);
+  const warning = dev === 'sd' ? emu.attach_sd(bytes, readOnly) : (emu.attach_ide(bytes, readOnly), '');
+  slots[dev] = { name, readOnly };
+  pendingChunks[dev].clear();
+  await saveSlots();
+  if (warning) post({ type: 'loaded', msg: `${name}: ${warning}` });
+}
+// After a power-on: put back the images that were inserted.
+async function restoreDisks() {
+  slots = { sd: null, ide: null };
+  if (!db || dapBuilding) return;
+  const saved = await getState(db, 'disk-slots');
+  for (const dev of ['sd', 'ide']) {
+    const s = saved && saved[dev];
+    if (!s || !fitted(dev)) continue;
+    try {
+      const bytes = await loadDiskImage(db, s.name);
+      if (bytes) await insertDisk(dev, s.name, bytes, s.readOnly);
+    } catch (e) {
+      post({ type: 'error', msg: `Disk image ${s.name} could not be inserted: ${errorText(e)}` });
+    }
+  }
+  await sendDiskLibrary();
+}
+async function handleDisk(m) {
+  const dev = m.device;
+  switch (m.type) {
+    case 'disk-load':
+      if (db) await saveDiskImage(db, m.name, m.bytes);
+      await insertDisk(dev, m.name, m.bytes, !!m.readOnly);
+      await sendDiskLibrary();
+      break;
+    case 'disk-library-load': {
+      const bytes = db ? await loadDiskImage(db, m.name) : null;
+      if (!bytes) throw new Error(`there is no saved image called ${m.name}`);
+      await insertDisk(dev, m.name, bytes, !!m.readOnly);
+      break;
+    }
+    case 'disk-blank': {
+      const bytes = new Uint8Array(m.size);
+      if (db) await saveDiskImage(db, m.name, bytes);
+      await insertDisk(dev, m.name, bytes, false);
+      await sendDiskLibrary();
+      break;
+    }
+    case 'disk-eject': await ejectDisk(dev); break;
+    case 'disk-download': {
+      if (!emu.disk_present(DEVICES[dev])) break;
+      const data = emu.disk_image(DEVICES[dev]);
+      post({ type: 'download', name: slots[dev] ? slots[dev].name : `${dev}.img`, data, mime: 'application/octet-stream' }, [data.buffer]);
+      break;
+    }
+    case 'disk-read-only':
+      emu.set_disk_read_only(DEVICES[dev], !!m.on);
+      if (slots[dev]) { slots[dev].readOnly = !!m.on; await saveSlots(); }
+      break;
+    case 'disk-delete':
+      if (slots.sd && slots.sd.name === m.name || slots.ide && slots.ide.name === m.name) {
+        throw new Error(`${m.name} is inserted: eject it first`);
+      }
+      if (db) await deleteDisk(db, m.name);
+      await sendDiskLibrary();
+      break;
+    case 'disk-library': await sendDiskLibrary(); break;
+    default: break;
+  }
+}
 async function sendRoms() {
   const stored = db ? await getAllRoms(db) : [];
   const loaded = JSON.parse(emu.roms_json());
@@ -348,6 +523,9 @@ async function powerOn(useSnapshot) {
   inDownAt = -1;
   inReleasePending = false;
   pixieDirty = true;
+  // Disks go in first: a snapshot restore keeps them, checks their size against the
+  // one it was saved with, and carries on with the controllers where they were.
+  await restoreDisks();
   let restored = false;
   if (useSnapshot && db) {
     const snap = await getState(db, 'snapshot');
@@ -371,6 +549,11 @@ async function powerOn(useSnapshot) {
       }
     }
   }
+  // A restored machine may have no slot for an image that was inserted.
+  for (const dev of ['sd', 'ide']) {
+    if (slots[dev] && !emu.disk_present(DEVICES[dev])) slots[dev] = null;
+  }
+  if (!dapBuilding) await saveSlots();
   cps = emu.cycles_per_second();
   applyBreakpoints();
   await sendRoms();
@@ -407,6 +590,7 @@ function dapFailure(request, command, e) {
 // A fresh power-on machine for the session: `machine.config` (a configuration JSON)
 // and `machine.roms` ([{name, base, bytes}]) replace the saved ones for its length.
 async function dapBuildMachine(machine) {
+  dapBuilding = true; // the session gets only the disks it names, and touches none of the page's saved ones
   try {
     if (machine && machine.config !== undefined) {
       new Emulator(machine.config).free(); // validate first
@@ -415,9 +599,17 @@ async function dapBuildMachine(machine) {
     }
     await powerOn(false);
     for (const r of (machine && machine.roms) || []) emu.load_rom(r.name, parseAddr(r.base), r.bytes);
+    for (const d of (machine && machine.disks) || []) {
+      const bytes = Uint8Array.from(atob(d.b64), (c) => c.charCodeAt(0));
+      if (!fitted(d.device)) throw new Error(`${d.name}: this configuration has no ${d.device === 'sd' ? 'sd_card' : 'ide'}`);
+      const warning = d.device === 'sd' ? emu.attach_sd(bytes, !!d.readOnly) : (emu.attach_ide(bytes, !!d.readOnly), '');
+      if (warning) post({ type: 'loaded', msg: `${d.name}: ${warning}` });
+    }
   } catch (e) {
     if (dapSavedConfig !== null) { config = dapSavedConfig; dapSavedConfig = null; }
     throw e;
+  } finally {
+    dapBuilding = false;
   }
   // The web debugger is off: its breakpoints stay in `breakpoints`, out of the machine.
   for (const a of breakpoints) emu.set_breakpoint(a, false);
@@ -465,7 +657,7 @@ async function dapLaunch(m) {
       if (dapSavedSpeed === null) dapSavedSpeed = maxSpeed;
       maxSpeed = !!m.fast;
     }
-    if (m.machine && (m.machine.config !== undefined || (m.machine.roms || []).length)) {
+    if (m.machine && (m.machine.config !== undefined || (m.machine.roms || []).length || (m.machine.disks || []).length)) {
       emu.dap_detach();
       await dapBuildMachine(m.machine);
     }
@@ -515,6 +707,11 @@ function parseAddr(s) {
   return v;
 }
 
+function parsePhysAddr(s) {
+  const v = parseInt(String(s).replace(/^0x/i, ""), 16);
+  if (!(v >= 0 && v < emu.phys_len())) throw new Error(`'${s}' is not a physical address (0 to ${(emu.phys_len() - 1).toString(16).toUpperCase()})`);
+  return v;
+}
 function loadProgram(m) {
   try {
     if (m.hex) {
@@ -591,6 +788,15 @@ async function handle(m) {
       }
       break;
     case 'term-clear': emu.vid1_clear(); break;
+    case 'disk-load': case 'disk-library-load': case 'disk-blank': case 'disk-eject':
+    case 'disk-download': case 'disk-read-only': case 'disk-delete': case 'disk-library':
+      try {
+        await handleDisk(m);
+      } catch (e) {
+        post({ type: 'error', msg: errorText(e) });
+      }
+      break;
+    case 'console-input': emu.term_paste(m.text); break;   // UART console keys and paste
     case 'speed': maxSpeed = !!m.max; break;
     case 'continue': stoppedAt = -1; lastStoppedAt = -1; paused = false; break;
     case 'stop': paused = true; break;
@@ -608,13 +814,23 @@ async function handle(m) {
       followPc = !!m.follow;
       if (m.addr !== undefined) disStart = parseAddr(m.addr);
       break;
-    case 'mem-at': memStart = parseAddr(m.addr); break;
+    case 'mem-view':
+      memView = m.view === "phys" || m.view === "current" ? m.view : Number(m.view);
+      if (memView !== "phys") memStart &= 0xFFFF;
+      disStart = disStart & 0xFFFF;
+      break;
+    case 'mem-at': memStart = memView === "phys" ? parsePhysAddr(m.addr) : parseAddr(m.addr); break;
     case 'bp': {
       const a = parseAddr(m.addr);
       const on = m.on === undefined ? !breakpoints.has(a) : m.on;
       if (on) breakpoints.add(a);
       else breakpoints.delete(a);
+      bpBanks.delete(a);
       emu.set_breakpoint(a, on);
+      if (on && m.bank !== undefined && m.bank !== null && m.bank !== "") {
+        bpBanks.set(a, Number(m.bank));
+        emu.set_breakpoint_bank(a, Number(m.bank));
+      }
       break;
     }
     case 'set-reg': {
@@ -624,7 +840,13 @@ async function handle(m) {
       else emu.set_cpu_field(m.reg, v);
       break;
     }
-    case 'poke': emu.poke(parseAddr(m.addr), Uint8Array.from(m.bytes)); break;
+    case 'poke': {
+      const bytes = Uint8Array.from(m.bytes);
+      if (memView === "phys") emu.poke_phys(parsePhysAddr(m.addr), bytes);
+      else if (typeof memView === "number") emu.poke_bank(memView, parseAddr(m.addr), bytes);
+      else emu.poke(parseAddr(m.addr), bytes);
+      break;
+    }
     case 'serial-clear':
       // Bump the sequence so the panel re-renders the now-empty log (it only
       // redraws when serialSeq changes).
@@ -655,6 +877,7 @@ async function handle(m) {
         config = m.config;
         post({ type: 'config-ok', config });
       }
+      await flushDisks();
       if (db) await deleteState(db, 'snapshot');
       await powerOn(false);
       post({ type: 'loaded', msg: 'Power cycled: fresh machine with the enabled ROMs.' });
@@ -663,6 +886,7 @@ async function handle(m) {
     case 'save-now':
       // Not while debugging: the saved machine is the one from before the session.
       if (!dapAttached) { lastSave = performance.now(); await saveSnapshot(); }
+      await flushDisks();
       break;
     case 'save-range': saveRange(m); break;
     case 'get-text': post({ type: 'text', id: m.id, text: emu.vid1_text() }); break;

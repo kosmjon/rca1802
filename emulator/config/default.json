@@ -46,6 +46,5 @@
   },
   "parallel_1852": false,
   "parallel_sr_to_int": false,
-  "cassette": false,
-  "parallel_keyboard": { "ef": 2, "port": 5 }
+  "cassette": false
 }

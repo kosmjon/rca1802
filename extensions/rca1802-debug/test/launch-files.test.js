@@ -114,3 +114,56 @@ test("hexBlock requires one contiguous block", () => {
   assert.deepStrictEqual(hexBlock(":020100000102FA\n:020102000304F4\n:00000001FF\n", "x").bytes, Buffer.from([1, 2, 3, 4]));
   assert.throws(() => hexBlock(":0101000001FD\n:0101050001F8\n:00000001FF\n", "x"), /contiguous/);
 });
+
+test("disks: sd and ide images are read, checked and passed to the panel", () => {
+  const dir = fixture();
+  fs.writeFileSync(path.join(dir, "sd.img"), Buffer.alloc(1024, 0x5a));
+  fs.writeFileSync(path.join(dir, "ide.img"), Buffer.alloc(512));
+  const r = prepareLaunch({ program: "build/main.hex", sd: "sd.img", ide: "ide.img" }, dir);
+  assert.deepStrictEqual(r.machine.disks.map((d) => [d.device, d.name, d.readOnly]), [
+    ["sd", "sd.img", false],
+    ["ide", "ide.img", false],
+  ]);
+  assert.strictEqual(Buffer.from(r.machine.disks[0].b64, "base64").length, 1024);
+  assert.ok(r.warnings.some((w) => /not saved/.test(w)), "the panel works on a copy: say so");
+  const ro = prepareLaunch({ program: "build/main.hex", sd: "sd.img", diskReadOnly: true }, dir);
+  assert.strictEqual(ro.machine.disks[0].readOnly, true);
+  assert.ok(!ro.warnings.some((w) => /not saved/.test(w)), "nothing is written, so nothing to warn about");
+  assert.deepStrictEqual(prepareLaunch({ program: "build/main.hex" }, dir).machine.disks, []);
+});
+
+test("disks: a missing file or a size that is not a multiple of 512 is an error", () => {
+  const dir = fixture();
+  fs.writeFileSync(path.join(dir, "odd.img"), Buffer.alloc(700));
+  assert.throws(() => prepareLaunch({ program: "build/main.hex", sd: "gone.img" }, dir), /gone\.img/);
+  assert.throws(() => prepareLaunch({ program: "build/main.hex", ide: "odd.img" }, dir), /multiple of 512/);
+});
+
+test("bank images: hex and bin files for banks of the window", () => {
+  const dir = fixture();
+  fs.writeFileSync(path.join(dir, "b1.bin"), Buffer.from([1, 2, 3]));
+  fs.writeFileSync(path.join(dir, "b2.hex"), ":0280000011224B\n:00000001FF\n");
+  const r = prepareLaunch(
+    { program: "build/main.hex", bankImages: [{ file: "b1.bin", bank: 1, loadAddress: "8000" }, { file: "b2.hex", bank: 2 }] },
+    dir
+  );
+  assert.strictEqual(r.launch.bankImages.length, 2);
+  const [a, b] = r.launch.bankImages;
+  assert.strictEqual(a.bank, 1);
+  assert.strictEqual(a.loadAddress, "8000");
+  assert.deepStrictEqual([...Buffer.from(a.programBin, "base64")], [1, 2, 3]);
+  assert.strictEqual(b.bank, 2);
+  assert.ok(b.programHex.startsWith(":02800000"));
+  assert.deepStrictEqual(prepareLaunch({ program: "build/main.hex" }, dir).launch.bankImages, []);
+});
+
+test("bank images: a missing bank, loadAddress or file is an error", () => {
+  const dir = fixture();
+  fs.writeFileSync(path.join(dir, "b.bin"), Buffer.from([1]));
+  const bad = (img, re) => assert.throws(() => prepareLaunch({ program: "build/main.hex", bankImages: [img] }, dir), re);
+  bad({ file: "b.bin" }, /"bank" number/);
+  bad({ file: "b.bin", bank: 300, loadAddress: "8000" }, /"bank" number/);
+  bad({ file: "b.bin", bank: 1 }, /loadAddress/);
+  bad({ file: "gone.bin", bank: 1, loadAddress: "8000" }, /gone\.bin/);
+  bad({ bank: 1 }, /"file"/);
+});

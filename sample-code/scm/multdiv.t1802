@@ -4,7 +4,7 @@
 ;   cargo run -p test1802 -- multdiv.t1802          (in the emulator folder)
 ; or  nmake test
 
-asm   multdiv.asm
+asm   multdiv2.m18
 
 ; Every register the test makes no assertion about must come back unchanged.
 ; R2 balance and the stack above the entry R2 are always checked.

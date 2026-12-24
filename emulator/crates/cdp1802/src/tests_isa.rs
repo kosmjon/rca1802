@@ -456,6 +456,47 @@ fn interrupt_round_trip() {
     );
 }
 
+#[test]
+fn held_interrupt_is_retaken_straight_after_ret() {
+    // /INT is level-sensitive: RET sets IE, and a source still asserted interrupts
+    // again before the next main-program instruction runs.
+    let (mut cpu, mut bus) = setup(&[0xC4, 0xC4]);
+    cpu.x = 5;
+    cpu.r[1] = 0x0300;
+    cpu.r[2] = 0x2000;
+    bus.load(0x0300, &[0x22, 0x78, 0x70]); // DEC R2, SAV, RET
+    bus.signals.interrupt = true;
+    step(&mut cpu, &mut bus); // interrupt cycle
+    for _ in 0..3 {
+        step(&mut cpu, &mut bus);
+    }
+    // Back in the main program state, IE set, line still held.
+    assert_eq!((cpu.p, cpu.x, cpu.ie), (3, 5, true));
+    step(&mut cpu, &mut bus);
+    assert_eq!(
+        (cpu.p, cpu.x, cpu.t, cpu.ie),
+        (1, 2, 0x53, false),
+        "interrupt taken again before any main-program instruction"
+    );
+    assert_eq!(cpu.r[3], PC, "no main-program instruction ran");
+}
+
+#[test]
+fn dis_with_held_interrupt_does_not_reenter() {
+    // DIS returns and leaves IE clear, so a held /INT is ignored.
+    let (mut cpu, mut bus) = setup(&[0x71, 0xC4]);
+    cpu.x = 2;
+    cpu.r[2] = 0x2000;
+    bus.mem[0x2000] = 0x33;
+    cpu.ie = true;
+    bus.signals.interrupt = false;
+    step(&mut cpu, &mut bus); // DIS
+    assert_eq!((cpu.x, cpu.p, cpu.ie), (3, 3, false));
+    bus.signals.interrupt = true;
+    step(&mut cpu, &mut bus); // NOP (C4) runs, no interrupt
+    assert_eq!((cpu.p, cpu.ie, cpu.r[3]), (3, false, PC + 2));
+}
+
 proptest! {
     /// Property 1: every opcode returns 2 cycles except C0-CF which return 3,
     /// from any register state, and cpu.cycles accumulates the returned value.

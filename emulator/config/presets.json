@@ -20,6 +20,11 @@
     "label": "ENHVIDMON"
   },
   {
+    "file": "fuzix.json",
+    "label": "Fuzix machine",
+    "description": "The Fuzix-capable machine: 32 KB common RAM plus 7 banked 32 KB windows, a timer, a console UART, a port expander with an SPI SD card and an IDE/CF drive. Ports: 1 bank latch, 2 timer, 3 and 4 UART, 5 to 7 expander. See docs/fuzix-hardware.md."
+  },
+  {
     "file": "pixie-parallelkb.json",
     "label": "pixie-parallelkb"
   }

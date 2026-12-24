@@ -41,6 +41,19 @@ STK:R2,R2,R1    Stack at free spot so muct IRX first last pop use LDX to
 
 Found special case in interrupt handler since SAV writes T to  M(RX) but does not decrement. Perhaps we add as T:STK--  as SAV DEC R2
 
+RA.0,R7.0:STK produces an error, but should not        GLO RA STXD GLO R7 STXD
+
+No way to express LDX by itself -- should be able to say (RX):D   -> LDX
+and (RX++):D   -> LDXA
+
+D+(x):D:STK gives and error but should not; should transpile to 
+ADD
+STXD
+
+Also R9.0+(X):STK should work -> GLO R9  ADD  STXD
+
+No way to express IRX by itself -- should be able to say RX++ -> IRX
+
 ## I want more opportunities for chaining:
 
 For example:

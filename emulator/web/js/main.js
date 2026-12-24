@@ -9,6 +9,7 @@
 import { FrontPanel } from './panel.js';
 import { PixieScreen } from './pixie.js';
 import { Vid1Terminal, keyToCode } from './terminal.js';
+import { UartConsole } from './console.js';
 import { hex4 } from './storage.js';
 import { Debugger } from './debugger.js';
 import { setupDapBridge } from './dap-bridge.js';
@@ -33,6 +34,7 @@ const send = (msg, transfer) => worker.postMessage(msg, transfer || []);
 const panel = new FrontPanel(send);
 const pixie = new PixieScreen(document.getElementById('pixie'));
 const term = new Vid1Terminal(document.getElementById('vid1'), send);
+const uartConsole = new UartConsole(document.getElementById('console'), send);
 const debug = new Debugger(send);
 
 // Typing on the Pixie screen goes to the parallel keyboard (if fitted). The
@@ -93,6 +95,7 @@ worker.onmessage = (ev) => {
       else localStorage.setItem(CONFIG_KEY, m.config);
       break;
     case 'download': download(m.name, m.data, m.mime); break;
+    case 'disk-library': diskLibrary = m.images; refreshDiskLibrary(); break;
     case 'dap-attached':
     case 'dap-detached':
     case 'dap-unavailable':
@@ -134,6 +137,8 @@ function frame() {
     followPixie(u.pixieOn);
     updatePrinter(u);
     term.update(u);
+    updateConsole(u);
+    updateDisks(u);
     debug.update(u);
     speedLabel.textContent = u.rate ? `${(u.rate * 100).toFixed(0)}% speed` : '';
     showRoms(u.roms);
@@ -169,11 +174,12 @@ function tabGroup(key, names, onShow) {
   show(names.includes(saved) ? saved : names[0]);
   return show;
 }
-const showTab = tabGroup('elf2.tab', ['vid1', 'pixie'], (name) => {
+const showTab = tabGroup('elf2.tab', ['vid1', 'console', 'pixie'], (name) => {
   if (name === 'vid1') term.draw();
+  else if (name === 'console') uartConsole.draw(true);
   else if (name === 'pixie') pixie.draw();
 });
-tabGroup('elf2.tab.files', ['load', 'asm', 'roms']);
+const showFilesTab = tabGroup('elf2.tab.files', ['load', 'asm', 'roms', 'disks']);
 loadSampleList();
 
 // The hex keypad starts collapsed (bulky and seldom needed); the switches,
@@ -347,6 +353,145 @@ configPreset.addEventListener('change', async () => {
 
 loadPresets();
 
+// ------------------------------------------------------------------ disks
+// One slot for the SD card and one for the IDE/CompactFlash drive, shown only for the
+// devices the machine has. Load and Eject work while the machine runs.
+const DISK_SIZES = [['1 MB', 1 << 20], ['4 MB', 4 << 20], ['16 MB', 16 << 20], ['64 MB', 64 << 20], ['128 MB', 128 << 20]];
+const diskSlots = {};
+let diskLibrary = [];
+let diskTabShown = null;
+function diskEl(tag, props = {}, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  for (const k of kids) e.append(k);
+  return e;
+}
+function buildDiskSlot(dev, title) {
+  const s = { dev };
+  s.info = diskEl('div', { className: 'dim' });
+  s.led = diskEl('span', { className: 'disk-led', title: 'disk activity' });
+  s.file = diskEl('input', { type: 'file', hidden: true });
+  s.lib = diskEl('select', { title: 'saved images' });
+  s.libLoad = diskEl('button', { textContent: 'Load saved' });
+  s.eject = diskEl('button', { textContent: 'Eject' });
+  s.blankName = diskEl('input', { type: 'text', value: `${dev}-blank.img`, size: 16, title: 'name for the new image' });
+  s.blankSize = diskEl('select', {});
+  for (const [label, bytes] of DISK_SIZES) s.blankSize.append(diskEl('option', { textContent: label, value: bytes }));
+  s.blank = diskEl('button', { textContent: 'Create blank' });
+  s.download = diskEl('button', { textContent: 'Download' });
+  s.ro = diskEl('input', { type: 'checkbox' });
+  s.box = diskEl('div', { className: 'disk-slot', hidden: true },
+    diskEl('h3', {}, title, ' ', s.led),
+    s.info,
+    diskEl('div', { className: 'toolbar' },
+      diskEl('button', { textContent: 'Load file...', onclick: () => s.file.click() }), s.file,
+      s.lib, s.libLoad, s.eject, s.download,
+      diskEl('label', { className: 'opt' }, s.ro, ' read-only')),
+    diskEl('div', { className: 'toolbar' }, s.blankName, s.blankSize, s.blank));
+  const confirmReplace = () => {
+    const d = s.state;
+    if (!d || !d.present || !d.unsaved) return true;
+    return window.confirm(`${d.name || 'The image'} has ${d.unsaved} changes not yet saved in this browser. They will be saved now. Continue?`);
+  };
+  s.file.addEventListener('change', async () => {
+    const f = s.file.files[0];
+    s.file.value = '';
+    if (!f || !confirmReplace()) return;
+    send({ type: 'disk-load', device: dev, name: f.name, bytes: new Uint8Array(await f.arrayBuffer()), readOnly: s.ro.checked });
+  });
+  s.libLoad.addEventListener('click', () => {
+    if (s.lib.value && confirmReplace()) send({ type: 'disk-library-load', device: dev, name: s.lib.value, readOnly: s.ro.checked });
+  });
+  s.eject.addEventListener('click', () => {
+    if (confirmReplace()) send({ type: 'disk-eject', device: dev });
+  });
+  s.blank.addEventListener('click', () => {
+    const name = s.blankName.value.trim();
+    if (!name) { message('Give the new image a name.', true); return; }
+    if (confirmReplace()) send({ type: 'disk-blank', device: dev, name, size: Number(s.blankSize.value) });
+  });
+  s.download.addEventListener('click', () => send({ type: 'disk-download', device: dev }));
+  s.ro.addEventListener('change', () => send({ type: 'disk-read-only', device: dev, on: s.ro.checked }));
+  $('disk-slots').append(s.box);
+  return s;
+}
+diskSlots.ide = buildDiskSlot('ide', 'CompactFlash / IDE');
+diskSlots.sd = buildDiskSlot('sd', 'SD card');
+function refreshDiskLibrary() {
+  for (const s of Object.values(diskSlots)) {
+    const keep = s.lib.value;
+    s.lib.replaceChildren(...diskLibrary.map((i) => diskEl('option', { value: i.name, textContent: `${i.name} (${(i.size / 1048576).toFixed(1)} MB)` })));
+    if (diskLibrary.some((i) => i.name === keep)) s.lib.value = keep;
+    s.libLoad.disabled = !diskLibrary.length;
+  }
+}
+function updateDisks(u) {
+  const any = !!(u.disks && (u.disks.sd || u.disks.ide));
+  if (any !== diskTabShown) {
+    diskTabShown = any;
+    $('tab-disks').hidden = !any;
+    if (any) send({ type: 'disk-library' });
+  }
+  if (!any && !$('pane-disks').hidden) showFilesTab('load');
+  for (const [dev, s] of Object.entries(diskSlots)) {
+    const d = u.disks ? u.disks[dev] : null;
+    s.state = d;
+    s.box.hidden = !d;
+    if (!d) continue;
+    s.info.textContent = d.present
+      ? `${d.name} · ${(d.blocks * 512 / 1048576).toFixed(1)} MB · ${d.readOnly ? 'read-only' : 'writable'}${d.unsaved ? ` · ${d.unsaved} unsaved` : ''}`
+      : 'no disk inserted';
+    s.eject.disabled = !d.present;
+    s.download.disabled = !d.present;
+    s.ro.disabled = !d.present;
+    if (document.activeElement !== s.ro) s.ro.checked = d.present ? d.readOnly : s.ro.checked;
+    if (d.activity) s.ledUntil = performance.now() + 150;
+    s.led.classList.toggle('on', performance.now() < (s.ledUntil || 0));
+  }
+}// ------------------------------------------------------------------ UART console
+// The console tab exists only while the machine has a UART. When one appears the
+// tab is shown and selected; when it goes away the VID-1 terminal comes back.
+let uartSeen = false;
+function updateConsole(u) {
+  if (u.uart !== uartSeen) {
+    uartSeen = u.uart;
+    $('tab-console').hidden = !u.uart;
+    if (u.uart) showTab('console');
+  }
+  // A remembered console tab with no UART (or before the first update) is not usable.
+  if (!u.uart && !$('pane-console').hidden) showTab('vid1');
+  if (u.uartOut) uartConsole.write(u.uartOut);
+}
+{
+  const sizeKey = 'elf2.console.size';
+  const saved = JSON.parse(localStorage.getItem(sizeKey) || 'null');
+  if (saved) {
+    $('console-cols').value = saved.cols;
+    $('console-rows').value = saved.rows;
+    uartConsole.resize(saved.cols, saved.rows);
+  }
+  $('console-apply').addEventListener('click', () => {
+    const cols = Math.min(Math.max(Number($('console-cols').value) || 80, 20), 200);
+    const rows = Math.min(Math.max(Number($('console-rows').value) || 24, 5), 80);
+    $('console-cols').value = cols;
+    $('console-rows').value = rows;
+    localStorage.setItem(sizeKey, JSON.stringify({ cols, rows }));
+    uartConsole.resize(cols, rows);
+  });
+  $('console-clear').addEventListener('click', () => uartConsole.clear());
+  $('console-paste').addEventListener('click', async () => {
+    try {
+      uartConsole.paste(await navigator.clipboard.readText());
+    } catch {
+      message('Clipboard not available: click the screen and press Ctrl+V instead.');
+    }
+  });
+  $('console-copy').addEventListener('click', () => {
+    navigator.clipboard.writeText(uartConsole.text()).then(
+      () => message('Screen copied.'),
+      () => message('Clipboard not available.'),
+    );
+  });
+}
 // ------------------------------------------------------------------ options, terminal
 $('max-speed').addEventListener('change', (e) => send({ type: 'speed', max: e.target.checked }));
 $('term-clear').addEventListener('click', () => send({ type: 'term-clear' }));

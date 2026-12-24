@@ -1,0 +1,22 @@
+{
+  "display_name": "Fuzix machine",
+  "_description": "The Fuzix-capable machine: 32 KB common RAM plus 7 banked 32 KB windows, a timer, a console UART, a port expander with an SPI SD card and an IDE/CF drive. Ports: 1 bank latch, 2 timer, 3 and 4 UART, 5 to 7 expander. See docs/fuzix-hardware.md.",
+  "clock_hz": 4000000,
+  "ram_size": 32768,
+  "unmapped_read": 255,
+  "roms": [],
+  "start_at_f000": false,
+  "pixie": null,
+  "serial": null,
+  "parallel_1852": false,
+  "parallel_sr_to_int": false,
+  "cassette": false,
+  "parallel_keyboard": null,
+  "printer": null,
+  "bank_switch": { "port": 1, "bank_bits": 3, "banks": 8, "rom_disable_bit": 7 },
+  "timer": { "port": 2, "ack": "AnyAccess", "hz": 100, "interrupt": true, "ef": null },
+  "uart": { "data_port": 3, "status_port": 4, "rx_fifo": 16, "rx_ef": null, "baud": null },
+  "port_expander": { "select_port": 5, "port_a": 6, "port_b": 7 },
+  "sd_card": { "group": 1, "sdhc": true, "init_polls": 2, "busy_bytes": 2, "stuff_bytes": 1, "latency_cycles": 0 },
+  "ide": { "group": 2 }
+}

@@ -2,7 +2,7 @@
 //! `launch`, builds the machine, writes framed messages, and paces the emulated
 //! clock against real time.
 
-use dap_core::{json_addr, lexical_norm, Host, Launch, Program, Session};
+use dap_core::{json_addr, lexical_norm, BankImage, Host, Launch, Program, Session};
 use elf2::{Config, Event, Machine};
 use serde_json::Value;
 use std::io::Write;
@@ -248,6 +248,25 @@ impl Shell {
             }
         }
 
+        // Disk images: `sd` and `ide` are files (a multiple of 512 bytes), written through.
+        let read_only = a["diskReadOnly"].as_bool().unwrap_or(false);
+        if let Some(f) = a["sd"].as_str() {
+            let p = rel(f);
+            let store = crate::filestore::FileStore::open(&p, read_only)?;
+            let warning = m
+                .attach_sd(Box::new(store))
+                .map_err(|e| format!("sd {}: {e}", p.display()))?;
+            if let Some(w) = warning {
+                self.session
+                    .console(&format!("warning: {}: {w}", p.display()));
+            }
+        }
+        if let Some(f) = a["ide"].as_str() {
+            let p = rel(f);
+            let store = crate::filestore::FileStore::open(&p, read_only)?;
+            m.attach_ide(Box::new(store))
+                .map_err(|e| format!("ide {}: {e}", p.display()))?;
+        }
         let is_hex = program
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("hex"));
@@ -310,6 +329,34 @@ impl Shell {
             }
         }
 
+        // Images for banks of the window: { "file", "bank", "loadAddress" (for a .bin) }.
+        let mut bank_images = Vec::new();
+        for img in a["bankImages"].as_array().map_or(&[][..], Vec::as_slice) {
+            let file = img["file"]
+                .as_str()
+                .ok_or("each bank image needs a \"file\"")?;
+            let bank = img["bank"]
+                .as_u64()
+                .and_then(|b| u8::try_from(b).ok())
+                .ok_or("each bank image needs a \"bank\" number")?;
+            let p = rel(file);
+            let program = if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("hex")) {
+                Program::Hex(
+                    std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?,
+                )
+            } else {
+                let base = json_addr(&img["loadAddress"]).map_err(|_| {
+                    format!("{}: a .bin bank image needs \"loadAddress\"", p.display())
+                })?;
+                let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+                Program::Bin { base, bytes }
+            };
+            bank_images.push(BankImage {
+                name: p.display().to_string(),
+                bank,
+                program,
+            });
+        }
         let launch = Launch {
             program_name: program.display().to_string(),
             program: image,
@@ -319,6 +366,7 @@ impl Shell {
             entry: a["entry"].clone(),
             scrt: a["scrt"].as_bool().unwrap_or(true),
             stop_on_entry: a["stopOnEntry"].as_bool().unwrap_or(true),
+            bank_images,
         };
         Ok((m, launch))
     }
@@ -596,6 +644,16 @@ STACK   EQU 0x01FF
             b64_decode(m["data"].as_str().unwrap()).unwrap(),
             [0xF8, 0x01]
         );
+        // A bank prefix reads the window as that bank shows it; common is the same.
+        let m = r.body(
+            "readMemory",
+            json!({"memoryReference": "b3:0x0100", "count": 2}),
+        );
+        assert_eq!(
+            b64_decode(m["data"].as_str().unwrap()).unwrap(),
+            [0xF8, 0x01]
+        );
+        assert!(m["address"].as_str().unwrap().starts_with("b3:"), "{m}");
         r.body(
             "writeMemory",
             json!({"memoryReference": "0x4000", "data": b64_encode(&[0x55, 0xAA, 3])}),
@@ -632,6 +690,296 @@ STACK   EQU 0x01FF
         let mut r = Rig::new("err");
         let msgs = r.req("launch", json!({"program": "/no/such/file.hex"}));
         assert_eq!(msgs[0]["success"], false);
+    }
+
+    fn fuzix_config() -> String {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../config/fuzix.json")
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    #[test]
+    fn a_fuzix_launch_attaches_disk_images_and_shows_the_bank() {
+        let mut r = Rig::new("fuzix");
+        let sd = r.dir.join("sd.img");
+        let ide = r.dir.join("ide.img");
+        std::fs::write(&sd, vec![0u8; 1 << 20]).unwrap();
+        std::fs::write(&ide, vec![0u8; 64 * 512]).unwrap();
+        r.body("initialize", json!({}));
+        let msgs = r.req(
+            "launch",
+            json!({
+                "program": r.dir.join("prog.hex").to_string_lossy(),
+                "config": fuzix_config(),
+                "sd": sd.to_string_lossy(),
+                "ide": ide.to_string_lossy(),
+                "diskReadOnly": true,
+                "fast": true,
+            }),
+        );
+        assert!(msgs.iter().any(|m| m["event"] == "initialized"), "{msgs:?}");
+        r.req("configurationDone", json!({}));
+        assert_eq!(r.wait_stop(), "entry");
+        // The Registers scope has the bank, and so does an expression.
+        let vars = r.body("variables", json!({"variablesReference": 1}));
+        let bank = vars["variables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["name"] == "BANK")
+            .expect("a BANK variable on a banked machine");
+        assert_eq!(bank["value"], "0");
+        let e = r.body("evaluate", json!({"expression": "BANK+2"}));
+        assert!(e["result"].as_str().unwrap().contains('2'), "{e}");
+        // Memory can be read as another bank without selecting it.
+        let m = r.body(
+            "readMemory",
+            json!({"memoryReference": "b3:0x8000", "count": 2}),
+        );
+        assert_eq!(b64_decode(m["data"].as_str().unwrap()).unwrap(), [0, 0]);
+        let regs = r.body("rca1802/registers", json!({}));
+        assert_eq!(regs["bank"], 0);
+        assert_eq!(regs["banked"], true);
+    }
+
+    #[test]
+    fn a_machine_without_a_bank_switch_has_no_bank_variable() {
+        let mut r = launched("nobank");
+        r.req("configurationDone", json!({}));
+        r.wait_stop();
+        let vars = r.body("variables", json!({"variablesReference": 1}));
+        assert!(vars["variables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|v| v["name"] != "BANK"));
+        assert_eq!(r.body("rca1802/registers", json!({}))["banked"], false);
+    }
+
+    /// A Fuzix-machine launch of the test program with extra launch arguments.
+    fn fuzix_launch(tag: &str, extra: Value) -> (Rig, Vec<Value>) {
+        let mut r = Rig::new(tag);
+        r.body("initialize", json!({}));
+        let mut args = json!({
+            "program": r.dir.join("prog.hex").to_string_lossy(),
+            "config": fuzix_config(),
+            "fast": true,
+        });
+        for (k, v) in extra.as_object().unwrap() {
+            args[k] = v.clone();
+        }
+        let msgs = r.req("launch", args);
+        (r, msgs)
+    }
+
+    #[test]
+    fn a_breakpoint_with_a_bank_condition_stops_only_in_that_bank() {
+        let main_bp = |r: &mut Rig, condition: Value| {
+            let path = r.dir.join("prog.asm").to_string_lossy().into_owned();
+            let line = r.src_line("MAIN    LDI");
+            let mut bp = json!({"line": line});
+            if !condition.is_null() {
+                bp["condition"] = condition;
+            }
+            r.body(
+                "setBreakpoints",
+                json!({"source": {"path": path}, "breakpoints": [bp]}),
+            )
+        };
+        // The program never leaves bank 0, so a bank==3 breakpoint is passed over.
+        let (mut r, _) = fuzix_launch("bpbank3", json!({}));
+        r.req("configurationDone", json!({}));
+        assert_eq!(r.wait_stop(), "entry");
+        let b = main_bp(&mut r, json!("bank==3"));
+        assert_eq!(b["breakpoints"][0]["verified"], true, "{b}");
+        r.body("continue", json!({"threadId": 1}));
+        assert_eq!(r.wait_stop(), "pause", "ran on to IDL");
+        // bank==0 (and spacing and hex forms) stop.
+        for cond in [json!("bank==0"), json!(" BANK = 0x0 "), Value::Null] {
+            let (mut r, _) = fuzix_launch("bpbank0", json!({}));
+            r.req("configurationDone", json!({}));
+            assert_eq!(r.wait_stop(), "entry");
+            main_bp(&mut r, cond.clone());
+            r.body("continue", json!({"threadId": 1}));
+            assert_eq!(r.wait_stop(), "breakpoint", "condition {cond}");
+        }
+    }
+
+    #[test]
+    fn unsupported_breakpoint_conditions_are_refused_with_a_reason() {
+        let (mut r, _) = fuzix_launch("badcond", json!({}));
+        r.req("configurationDone", json!({}));
+        r.wait_stop();
+        let path = r.dir.join("prog.asm").to_string_lossy().into_owned();
+        let line = r.src_line("MAIN    LDI");
+        for cond in ["R2 > 5", "bank==", "bank==999", "bank!=1"] {
+            let b = r.body(
+                "setBreakpoints",
+                json!({"source": {"path": path}, "breakpoints": [{"line": line, "condition": cond}]}),
+            );
+            assert_eq!(b["breakpoints"][0]["verified"], false, "{cond}");
+            assert!(
+                b["breakpoints"][0]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("bank"),
+                "{cond}: {b}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bank_condition_applies_to_function_breakpoints_too() {
+        let (mut r, _) = fuzix_launch("fnbank", json!({}));
+        r.req("configurationDone", json!({}));
+        r.wait_stop();
+        r.body(
+            "setFunctionBreakpoints",
+            json!({"breakpoints": [{"name": "MAIN", "condition": "bank==5"}]}),
+        );
+        r.body("continue", json!({"threadId": 1}));
+        assert_eq!(r.wait_stop(), "pause");
+    }
+
+    #[test]
+    fn bank_images_are_loaded_into_their_banks() {
+        let dir = std::env::temp_dir().join(format!("dap1802-bimg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("b2.bin"), [0xB2, 0xB2, 0xB2]).unwrap();
+        std::fs::write(dir.join("b3.hex"), ":02800000A1B22B\n:00000001FF\n").unwrap();
+        let (mut r, msgs) = fuzix_launch(
+            "bimg",
+            json!({"bankImages": [
+                {"file": dir.join("b2.bin").to_string_lossy(), "bank": 2, "loadAddress": "8000"},
+                {"file": dir.join("b3.hex").to_string_lossy(), "bank": 3},
+            ]}),
+        );
+        assert!(msgs.iter().any(|m| m["event"] == "initialized"), "{msgs:?}");
+        let read = |r: &mut Rig, reference: &str| {
+            let m = r.body(
+                "readMemory",
+                json!({"memoryReference": reference, "count": 3}),
+            );
+            b64_decode(m["data"].as_str().unwrap()).unwrap()
+        };
+        assert_eq!(read(&mut r, "b2:0x8000"), [0xB2, 0xB2, 0xB2]);
+        assert_eq!(read(&mut r, "b3:0x8000"), [0xA1, 0xB2, 0x00]);
+        assert_eq!(
+            read(&mut r, "b1:0x8000"),
+            [0, 0, 0],
+            "other banks are untouched"
+        );
+        assert_eq!(
+            read(&mut r, "0x8000"),
+            read(&mut r, "0x0000"),
+            "bank 0 is common RAM, untouched"
+        );
+        assert_eq!(
+            r.body("rca1802/registers", json!({}))["bank"],
+            0,
+            "the latch did not move"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn bad_bank_images_fail_the_launch_with_a_clear_message() {
+        let dir = std::env::temp_dir().join(format!("dap1802-bbad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("x.bin");
+        std::fs::write(&bin, [1, 2, 3]).unwrap();
+        let bin = bin.to_string_lossy().into_owned();
+        let fail = |tag: &str, images: Value, config: bool| {
+            let (mut r, msgs) = if config {
+                fuzix_launch(tag, json!({"bankImages": images}))
+            } else {
+                let mut r = Rig::new(tag);
+                r.body("initialize", json!({}));
+                let prog = r.dir.join("prog.hex").to_string_lossy().into_owned();
+                let msgs = r.req("launch", json!({"program": prog, "bankImages": images}));
+                (r, msgs)
+            };
+            let _ = &mut r;
+            let resp = msgs.iter().find(|m| m["type"] == "response").unwrap();
+            assert_eq!(resp["success"], false, "{msgs:?}");
+            resp["message"].as_str().unwrap().to_string()
+        };
+        let m = fail(
+            "b1",
+            json!([{"file": bin, "bank": 1, "loadAddress": "0100"}]),
+            true,
+        );
+        assert!(m.contains("8000-FFFF"), "{m}");
+        let m = fail(
+            "b2",
+            json!([{"file": bin, "bank": 9, "loadAddress": "8000"}]),
+            true,
+        );
+        assert!(m.contains("not fitted"), "{m}");
+        let m = fail("b3", json!([{"file": bin, "bank": 1}]), true);
+        assert!(m.contains("loadAddress"), "{m}");
+        let m = fail("b4", json!([{"file": bin}]), true);
+        assert!(m.contains("bank"), "{m}");
+        let m = fail(
+            "b5",
+            json!([{"file": bin, "bank": 2, "loadAddress": "8000"}]),
+            false,
+        );
+        assert!(
+            m.contains("not fitted"),
+            "a machine with no bank switch: {m}"
+        );
+        let m = fail(
+            "b6",
+            json!([{"file": "/no/such.bin", "bank": 1, "loadAddress": "8000"}]),
+            true,
+        );
+        assert!(m.contains("such.bin"), "{m}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn bad_disk_images_fail_the_launch_with_a_clear_message() {
+        let mut r = Rig::new("baddisk");
+        r.body("initialize", json!({}));
+        let prog = r.dir.join("prog.hex").to_string_lossy().into_owned();
+        let missing = r.dir.join("none.img").to_string_lossy().into_owned();
+        let msgs = r.req(
+            "launch",
+            json!({"program": prog, "config": fuzix_config(), "sd": missing}),
+        );
+        assert_eq!(msgs[0]["success"], false);
+        assert!(
+            msgs[0]["message"].as_str().unwrap().contains("none.img"),
+            "{msgs:?}"
+        );
+        let odd = r.dir.join("odd.img");
+        std::fs::write(&odd, vec![0u8; 700]).unwrap();
+        let msgs = r.req(
+            "launch",
+            json!({"program": prog, "config": fuzix_config(), "ide": odd.to_string_lossy()}),
+        );
+        assert_eq!(msgs[0]["success"], false);
+        assert!(
+            msgs[0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("multiple of 512"),
+            "{msgs:?}"
+        );
+        // A machine with no SD slot refuses an SD image.
+        let ok = r.dir.join("ok.img");
+        std::fs::write(&ok, vec![0u8; 1 << 20]).unwrap();
+        let msgs = r.req(
+            "launch",
+            json!({"program": prog, "sd": ok.to_string_lossy()}),
+        );
+        assert_eq!(msgs[0]["success"], false);
+        assert!(
+            msgs[0]["message"].as_str().unwrap().contains("sd_card"),
+            "{msgs:?}"
+        );
     }
 
     #[test]
