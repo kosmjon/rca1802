@@ -605,7 +605,6 @@ PROM_TABLE_COLD_END:     ;<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
 ;**********************************************************************************************************************************
 
  if ( uart_type = software ) 
-  if (getkeyimpl != parallel)
 
     ; HOTE : software UART transmits the value in D out via the Q line,  receives characters via EF3
     ;   - 1.8MHz =  5.8 2 cycle instructions per bit
@@ -617,91 +616,29 @@ PROM_TABLE_COLD_END:     ;<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
     ;
     ;=================================================================
                                             ;
-getKEY: GLO R1                              ; are interrupts disabled (i.e. console input in process) ?
-        BZ  key_ints_off                    ; go wait for the next character if so
-        B3 activate_console                 ; otherwise is an incoming character detected?
-        LBR tsk_repeat                      ; keep multi-tasking if not
+getKEY:   B2 kready;
+          LBR tsk_repeat;           Run other tasks while waiting.
+kready:   INP 5;                       ; keep multi-tasking if not
                                             ;
-activate_console:                           ; serial input activity detected so activate console input
-        SEX     R3                          ; disable interrupts
-        DIS                                 ;
-        db    $23                           ; PC = 3,  SP = 2
-        LDI $00                             ; flag interrupts as off for console input by destroying the ISR entry address held in R1
-        PLO R1                              ;
-        INC R9                              ; ignore the incoming character as we were likely too slow to rx it correctly
-        INC R9                              ;
-        STR R9                              ;
-        INC R9                              ;
-        LDI $0D                             ; save a CR on the stack instead and send that back
-        STR R9                              ;
-        DEC R9                              ;
-        LBR TASKER                          ; done
-                                            ;
-key_ints_off:                               ;
-        BN3     $                           ; wait for start bit
-        LDI     $00                         ; nop - one byte that also sets D=0 and being empty means
-                                            ; ... that  no bits will shift out the first 7 times through the loops below
-        LDI     $00                         ; nop  (first time through will set a bit to shift in. When it shifts out,
-                                            ; ... 8 bits have been sent).
-spc:    SMI     $0                          ; set DF  (first time through will set a bit to shift in. When it shifts out,
-                                            ; ... 8 bits have been sent).
-mark:   SHRC                                ; shift next serial bit in to rx byte ( DF = 0 if we jump directly here.
-                                            ; ... DF = 1 if we are falling throught from the SHRC instruction above)
-        BDF     kdone                       ; if a bit pops out of D when shifted it means we have shifted 8 times
-                                            ;
- if clock_mhz = 4                           ;
-        NOP                                 ; 1.5 additional instruction ( 6 usec per nop )
-        NOP                                 ; 3.0
-        NOP                                 ; 4.5
-        NOP                                 ; 6.0
-        SEP R3                              ; 2 cycle NOP
- endif                                      ;
-        SEP     R3                          ; nop (as P = 3 already )
-        SEP     R3                          ; nop
-        BN3     spc                         ; jump if next serial bit a zero
-        BR      mark                        ; otherwise it's a one
-kdone:                                      ;
         INC R9                              ; save received character
         INC R9                              ;
         INC R9                              ;
         STR R9                              ;
-        SMI $0D                             ; was it a CR ?
-        BNZ kd1                             ;
-        GHI R1                              ; is there a valid ISR address in R1.1 ?
-        BZ  kd1                             ; don't reenable interrupts if not - assume ints disabled via the DI word
-                                            ;
-        LDI low ISR                         ; re=enable interrupts if CR and they are not user disabled
-        PLO R1
-        SEX     R3                          ; enable interrupts
-        RET                                 ;
-        db    $23                           ; PC = 3,  SP = 2
-kd1:                                        ;
         DEC R9                              ;
         LDI $00                             ;
         STR R9                              ;
         LBR TASKER                          ; done
- else
-;
-; parallel port getKEY EF2 indicates key pressed INP 5 reads the keychar
-getKEY:   B2 kready;
-          LBR tsk_repeat;           Run other tasks while waiting.
-kready:   INP 5;                    Get key from parallal port
-;
-          INC R9            
-          INC R9            
-          INC R9            
-          STR R9
-          DEC R9
-          LDI 0
-          STR R9
-          LBR TASKER;
- endif
 ;
     ;=================================================================
     ;
     ;   EMIT : software UART bit-banged via Q
     ;
     ;=================================================================
+
+BSCPB       EQU     746             ; machine cycles per bit (see above)
+;
+; One bit time is 4*BSN + 30 cycles in both SEROUT and SERIN (see the loops).
+BSN         EQU     (BSCPB-30)/4
 
 ; software UART the value in D out on the Q line
 ;   - 1.8MHz =  5.8 2 cycle instructions per bit
@@ -713,19 +650,43 @@ CSEND:  DW $+2                            ;
         LDN R9                              ;
         DEC R9                              ; and cleanup computation stack
         DEC R9                              ;
-        DEC R9                              ;
-                                            ;
+        DEC R9             
+
+SEROUT:     PHI     RF              ; RF.1 = byte to send
+            LDI     10              ; start bit + 8 data bits + stop bit
+            STXD                    ; count -> (R2), R2 = R2 - 1
+            ADI     0               ; DF = 0: the start bit is space
+;
+TXBIT:      BNF     TXSP            ; DF = 0: space
+            REQ                     ; DF = 1: mark. Q changes in the 2nd cycle
+            BR      TXJ
+TXSP:       SEQ                     ; (same time into the loop as REQ)
+            SHL                     ; filler: equal cycles on both paths
+;
+TXJ:        LDI     BSN             ; wait one bit
+TXD:        SMI     1
+            BNZ     TXD
+;
+            IRX                     ; count down, leave R2 below the count
+            LDX
+            SMI     1
+            STR     R2
+            DEC     R2
+            BZ      TXEND           ; that was the stop bit
+;
+            GHI     RF              ; next bit: shift RF.1 right,
+            SMI     0               ;  DF = 1 comes in at the top
+            SHRC                    ;  and the bit shifted out is the new DF
+            PHI     RF
+            BR      TXBIT
+;
+TXEND:      INC     R2              ; give the slot back
+        LBR TASKER
+;                                           ;
         SEX     R3                          ; disable interrupts for now but don't flag them as being off for console input
         DIS                                 ;
         db    $23                           ;
         REQ                                 ; send start bit
- if clock_mhz = 4
-        NOP                                 ; 1.5 additional instruction ( 6 usec per nop )
-        NOP                                 ; 3.0
-        NOP                                 ; 4.5
-        NOP                                 ; 8.0
-        REQ                                 ; 9.5
- endif
         SHRC                                ; check first data bit by shifting into DF
         PHI     RE                          ; RE.1 = remaining bits to be sent
                                             ;
@@ -735,13 +696,6 @@ CSEND:  DW $+2                            ;
                                             ;
 REQ1:   REQ                                 ; data bit was a zero so reset Q
                                             ;
- if clock_mhz = 4
-        NOP                                 ; 1.5 additional instruction ( 6 usec per nop )
-        NOP                                 ; 3.0
-        NOP                                 ; 4.5
-        NOP                                 ; 8.0
-        REQ                                 ; 8.0
- endif
         GHI     RE                          ; D = remaining data bits
         SHRC                                ; move next bit into DF
         BDF     SEQ2                        ; jump if it's a 1
@@ -749,13 +703,6 @@ REQ2:   SHRC                                ; data bit was a zero
         PHI     RE                          ; RE.1 = remainging data bits
         REQ                                 ; data bit was a zero so reset Q
 
- if clock_mhz = 4
-        NOP                                 ; 1.5 additional instruction ( 6 usec per nop )
-        NOP                                 ; 3.0
-        NOP                                 ; 4.5
-        NOP                                 ; 8.0
-        REQ                                 ; 9.5
- endif
                                             ;
         REQ                                 ; 2 cycle "nop" in place of BR at end of EQ2
                                             ;
@@ -767,13 +714,6 @@ OLOOP:                                      ;
                                             ;
 SEQ1:   SEQ                                 ; data bit was a one so set Q
                                             ;
- if clock_mhz = 4
-        NOP                                 ; 1.5 additional instruction ( 6 usec per nop )
-        NOP                                 ; 3.0
-        NOP                                 ; 4.5
-        NOP                                 ; 8.0
-        SEQ                                 ; 8.0
- endif
         GHI     RE                          ; RE.1 = remainging data bits
         SHRC                                ; move next bit into DF
         BNF     REQ2                        ; jump if it's a 0
@@ -781,13 +721,6 @@ SEQ2:   SHRC                                ; data bit was a zero
         PHI     RE                          ; RE.1 = remainging data bits
         SEQ                                 ; data bit was a zero so rest Q
 
- if clock_mhz = 4
-        NOP                                 ; 1.5 additional instruction ( 6 usec per nop )
-        NOP                                 ; 3.0
-        NOP                                 ; 4.5
-        NOP                                 ; 8.0
-        SEQ                                 ; 8.0
- endif
         BR      OLOOP                       ; go process next bit  (also a 2 cycle "nop")
                                             ;
 STOP:   SEQ                                 ; all done so set line to idle state
@@ -1438,7 +1371,7 @@ WBR:    LDA RB                              ;
   if (getkeyimpl =  parallel)
         BN2 NEXT - 1
   else
-        BN3 NEXT - 1                        ; loop back if no serial port input activity
+        BN3 (NEXT - 1)                        ; loop back if no serial port input activity
   endif      
         LDI high qtermflag                  ; else point R7 to the ?TERMINAL flag
         PHI R7                              ;
@@ -1623,7 +1556,7 @@ zBRANCH: DW $+2                             ;
         DEC R9                              ;
         DEC R9                              ;
         DEC R9                              ;
-        BZ  BRCH1                           ;
+        LBZ  BRCH1                          ;
         INC RA                              ;
         INC RA                              ;
         SEP RC                              ;
@@ -2731,7 +2664,7 @@ INP:    DW $+2                            ;
         INC R9                              ;
         LDN R9                              ; clamp the port # so we don't blow up the computed branch below
         ANI $07                             ;
-        BNZ inp0                            ; check for port# = 0
+        LBNZ inp0                           ; check for port# = 0
         ADI $01                             ; WARNING : cheat an make it 1 if so
 inp0:   STR R9                              ;
 inp1:   GLO R3                              ; WARNING : computed branch assumes word does not cross page boundary

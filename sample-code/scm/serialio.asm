@@ -51,8 +51,11 @@ BSNH        EQU     ((3*BSCPB)/2-4*BSN-8)/4
 ; SERIN: after the last data bit, wait to the middle of the stop bit.
 BSNX        EQU     (BSCPB-40)/4
 ;
+    IFNDEF NOLINK
             PROCALIGN PAGE
             PROC SERIALIO
+            PUBLIC SEROUT, SERIN, SERBRK
+    ENDIF            
 ;
 ;-----------------------------------------------------------------------
 ; SEROUT - serial output
@@ -75,7 +78,6 @@ BSNX        EQU     (BSCPB-40)/4
 ;   = 4*BSN + 30
 ;-----------------------------------------------------------------------
 ;
-            PUBLIC SEROUT
 SEROUT:     PHI     RF              ; RF.1 = byte to send
             LDI     10              ; start bit + 8 data bits + stop bit
             STXD                    ; count -> (R2), R2 = R2 - 1
@@ -128,7 +130,6 @@ TXEND:      INC     R2              ; give the slot back
 ;   = 4*BSN + 30
 ;-----------------------------------------------------------------------
 ;
-            PUBLIC SERIN
 SERIN:      LDI     8               ; 8 data bits
             STXD                    ; count -> (R2), R2 = R2 - 1
 ;
@@ -176,7 +177,6 @@ RXS:        SMI     1
 ;   USES: D, DF, byte below stack top
 ;-----------------------------------------------------------------------
 ;
-            PUBLIC SERBRK
 SERBRK:     LDI     12
             STXD                    ; count -> (R2), R2 = R2 - 1
 ;
@@ -198,5 +198,7 @@ BRKNO:      INC     R2
             ADI     0               ; DF = 0
             RETN
 ;
+    IFNDEF NOLINK
             ENDP
+    ENDIF        
             END
