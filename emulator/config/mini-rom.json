@@ -1,0 +1,30 @@
+{
+  "display_name": "1802/Mini + bank card (ROM at 8000)",
+  "_description": "The same cards as the 1802/Mini preset, with the Processor card's reset mirror on: after reset the ROM in the high socket shows at 0000 until the first read at or above 8000, as on the card. Load the Mini/ROM image at 8000 first. The bank card replaces the ROM in the window when it is switched on, so switch it on from code running below 8000.",
+  "clock_hz": 4000000,
+  "ram_size": 32768,
+  "unmapped_read": 255,
+  "roms": [],
+  "start_at_f000": false,
+  "pixie": null,
+  "serial": null,
+  "parallel_1852": false,
+  "parallel_sr_to_int": false,
+  "cassette": false,
+  "parallel_keyboard": null,
+  "printer": null,
+  "mini": {
+    "processor": { "reset_mirror": true },
+    "expander": {
+      "group_port": 5,
+      "rtc_port": 3,
+      "rtc_group": 1,
+      "rtc_ef": null,
+      "rtc_start": "2000-01-01T00:00:00",
+      "memory": null
+    },
+    "serial_1854": { "ports": 6, "group": 0, "interrupt": "rx", "ef": null, "default_baud": 9600, "fast": false },
+    "cf": { "ports": 2, "group": 0, "ef": null, "interrupt": false },
+    "bank": { "port": 1, "group": "all", "bank_bits": 3, "ram_kib": 256, "enable_bit": 7, "write_once": true, "readback": false }
+  }
+}

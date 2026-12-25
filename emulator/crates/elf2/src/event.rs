@@ -35,6 +35,9 @@ pub enum Event {
     Breakpoint(u16),
     /// The CPU executed IDL.
     Halted,
+    /// Two Mini cards claimed the same memory access (the bank card won). Reported
+    /// once until /CLEAR or a card is switched on or off.
+    BusConflict { addr: u16 },
 }
 
 /// A removable-media device.

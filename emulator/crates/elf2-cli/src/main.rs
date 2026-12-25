@@ -349,7 +349,7 @@ fn run(o: &Options) -> Result<(), String> {
     let mut m = setup(o)?;
     let cps = u64::from(m.config().cycles_per_second());
     let slice = cps / 100; // 10 ms of emulated time per pass
-    let uart = m.config().uart.is_some();
+    let uart = m.has_console_uart();
     let input = (!o.no_stdin).then(stdin_reader);
     // Raw keyboard for the UART console; restored when _raw drops.
     let _raw = (uart && !o.no_stdin && std::io::stdin().is_terminal()).then(RawMode::enter);
@@ -415,6 +415,9 @@ fn run(o: &Options) -> Result<(), String> {
                 Event::StoreError(d) => eprintln!(
                     "[{} disk error: the image could not be read or written]",
                     device_name(d)
+                ),
+                Event::BusConflict { addr } => eprintln!(
+                    "[bus conflict: two memory cards claim {addr:04X}; the bank card wins]"
                 ),
                 Event::HexDisplay(v) if o.show_display => eprintln!("[display {v:02X}]"),
                 Event::Q(q) if o.show_q => eprintln!("[Q {}]", u8::from(q)),

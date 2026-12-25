@@ -804,7 +804,7 @@ impl Session {
             json!({"name": "T", "value": format!("0x{:02X}", c.t), "variablesReference": 0}),
         ];
         // The bank the window shows (only on a machine with a bank switch).
-        if m.config().bank_switch.is_some() {
+        if m.bank_count() > 0 {
             v.push(json!({"name": "BANK", "value": m.bank().to_string(), "variablesReference": 0, "evaluateName": "BANK"}));
         }
         for (i, r) in c.r.iter().enumerate() {
@@ -865,8 +865,8 @@ impl Session {
         json!({
             "d": c.d, "df": c.df, "q": c.q, "ie": c.ie, "p": c.p, "x": c.x, "t": c.t,
             "pc": c.r[c.p as usize], "r": c.r.to_vec(),
-            "bank": m.bank(), "banked": m.config().bank_switch.is_some(),
-            "banks": m.config().bank_switch.map_or(0, |b| u32::from(b.banks)),
+            "bank": m.bank(), "banked": m.bank_count() > 0,
+            "banks": m.bank_count(),
             "state": format!("{:?}", c.state), "cycles": c.cycles,
             "running": self.run.is_some(),
             "symbols": c.r.iter().map(|v| self.map.nearest_symbol(*v, 0xFF)
@@ -891,7 +891,7 @@ impl Session {
             "P" => return Ok((i64::from(c.p), 1)),
             "X" => return Ok((i64::from(c.x), 1)),
             "PC" => return Ok((i64::from(c.r[c.p as usize]), 2)),
-            "BANK" if m.config().bank_switch.is_some() => return Ok((i64::from(m.bank()), 1)),
+            "BANK" if m.bank_count() > 0 => return Ok((i64::from(m.bank()), 1)),
             _ => {}
         }
         if let Some(i) = reg_index(&up) {

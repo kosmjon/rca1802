@@ -14,7 +14,7 @@ use crate::memory::{sha256_hex, MemoryMap};
 use crate::panel::{FrontPanel, Switch};
 use crate::parallel::{Cassette, Cdp1852Ports};
 use crate::pixie::{Cdp1861, FRAME_BYTES};
-use crate::ports::{Dev, PortTable};
+use crate::ports::{Dev, Dir, PortTable};
 use crate::serial::{BitBangSerial, TxOutput};
 use crate::vid1::Vid1Terminal;
 use cdp1802::{Bus, Cpu, CpuState, Signals};
@@ -67,6 +67,8 @@ pub struct System {
     pub(crate) expander: Option<crate::expander::Expander>,
     /// Console UART, if fitted.
     pub(crate) uart: Option<crate::uart::Uart>,
+    /// 1802/Mini cards, when the configuration has a mini section.
+    pub(crate) mini: Option<crate::mini::MiniSystem>,
     /// Report every INP/OUT as an Event::Io (for the CLI's --trace-io).
     pub(crate) trace_io: bool,
     /// Machine cycles elapsed (same count as `Cpu::cycles`, kept here for peripherals).
@@ -84,6 +86,92 @@ impl System {
         let on = inp == self.pixie_on_is_inp;
         if let Some(p) = &mut self.pixie {
             p.set_on(on);
+        }
+    }
+
+    /// The Mini cards' per-instruction work: run the serial chip and report disk
+    /// and console events. Kept out of line so other machines do not pay for it.
+    #[inline(never)]
+    fn mini_tick(&mut self) {
+        let cycle = self.cycle;
+        let Some(m) = self.mini.as_mut() else {
+            return;
+        };
+        if let Some(c) = m.cf.as_mut() {
+            if c.take_error() {
+                self.events.push(Event::StoreError(MediaDevice::Ide));
+            }
+            if c.take_activity() {
+                self.events.push(Event::DiskActivity(MediaDevice::Ide));
+            }
+        }
+        if let Some(r) = m.rtc.as_mut() {
+            r.advance(cycle);
+        }
+        if let Some(s) = m.serial.as_mut() {
+            s.advance(cycle);
+            for b in s.drain_tx() {
+                self.events.push(Event::TermChar(b));
+                if let Some(v) = &mut self.vid1 {
+                    v.put(b);
+                }
+            }
+        }
+    }
+
+    /// DMA-IN, DMA-OUT and /INT requests from the Mini cards.
+    #[inline(never)]
+    fn mini_signals(&self) -> (bool, bool, bool) {
+        let Some(m) = self.mini.as_ref() else {
+            return (false, false, false);
+        };
+        let mut interrupt = m.serial.as_ref().is_some_and(|s| s.interrupt());
+        let (mut dma_in, mut dma_out) = (false, false);
+        if let Some(c) = &m.cf {
+            interrupt |= c.interrupt();
+            dma_in = c.dma_in_request();
+            dma_out = c.dma_out_request();
+        }
+        interrupt |= m.rtc.as_ref().is_some_and(|r| r.interrupt());
+        (dma_in, dma_out, interrupt)
+    }
+
+    /// One byte as the CPU would read it, without side effects.
+    fn peek_byte(&self, addr: u16) -> u8 {
+        match &self.mini {
+            Some(m) => m.mem.peek_byte(&self.mem, addr),
+            None => self.mem.read(addr),
+        }
+    }
+
+    /// Debugger/file write of a block (wraps at FFFF), ignoring memory protect.
+    /// Returns the bytes that landed in memory.
+    pub(crate) fn poke(&mut self, addr: u16, bytes: &[u8]) -> usize {
+        match &mut self.mini {
+            Some(m) => bytes
+                .iter()
+                .enumerate()
+                .filter(|&(k, &b)| m.mem.poke_byte(&mut self.mem, addr.wrapping_add(k as u16), b))
+                .count(),
+            None => self.mem.poke(addr, bytes),
+        }
+    }
+
+    /// Debugger read of a block (wraps at FFFF), as the CPU would see it.
+    pub(crate) fn peek(&self, addr: u16, len: usize) -> Vec<u8> {
+        match &self.mini {
+            Some(m) => (0..len)
+                .map(|k| m.mem.peek_byte(&self.mem, addr.wrapping_add(k as u16)))
+                .collect(),
+            None => self.mem.peek(addr, len),
+        }
+    }
+
+    /// Something has memory at `addr`.
+    pub(crate) fn is_mapped(&self, addr: u16) -> bool {
+        match &self.mini {
+            Some(m) => m.mem.is_mapped(&self.mem, addr),
+            None => self.mem.is_mapped(addr),
         }
     }
 
@@ -107,6 +195,11 @@ impl System {
         if let Some(u) = &mut self.uart {
             u.reset();
         }
+        if let Some(m) = &mut self.mini {
+            if m.reset() {
+                self.events.push(Event::BankChanged(0));
+            }
+        }
     }
 }
 
@@ -120,6 +213,9 @@ impl Bus for System {
             }
             self.boot_remaining = 0;
         }
+        if let Some(m) = &mut self.mini {
+            return m.mem.read(&self.mem, addr, &mut self.events);
+        }
         self.mem.read(addr)
     }
 
@@ -130,18 +226,23 @@ impl Bus for System {
             // already in memory (the write is blocked). [verify] MP display behaviour.
             self.dma_in_write = false;
             let shown = if self.mem.protect {
-                self.mem.read(addr)
+                self.peek_byte(addr)
             } else {
                 val
             };
             self.show(shown);
         }
+        if let Some(m) = &mut self.mini {
+            m.mem.write(&mut self.mem, addr, val, &mut self.events);
+            return;
+        }
         self.mem.write(addr, val);
     }
 
     fn out(&mut self, port: u8, val: u8) {
-        let dev = self.ports.out.get(usize::from(port)).copied();
-        match dev.unwrap_or(Dev::None) {
+        let group = self.mini.as_ref().map_or(0, |m| m.group.value());
+        let dev = self.ports.resolve(Dir::Out, port, group);
+        match dev {
             Dev::Timer => {
                 if let Some(t) = &mut self.timer {
                     t.out(val);
@@ -197,6 +298,50 @@ impl Bus for System {
                     self.events.push(Event::BankChanged(self.mem.bank()));
                 }
             }
+            Dev::MiniGroup => {
+                if let Some(m) = &mut self.mini {
+                    m.group.write(val);
+                }
+            }
+            // The other Mini cards are modelled by later tasks of the Mini spec; until
+            // then their ports ignore writes.
+            Dev::Mini1854Data => {
+                let cycle = self.cycle + 1;
+                if let Some(s) = self.mini.as_mut().and_then(|m| m.serial.as_mut()) {
+                    s.data_out(cycle, val);
+                }
+            }
+            Dev::Mini1854Ctl => {
+                let cycle = self.cycle + 1;
+                if let Some(s) = self.mini.as_mut().and_then(|m| m.serial.as_mut()) {
+                    s.control_out(cycle, val);
+                }
+            }
+            Dev::MiniCfSelect => {
+                if let Some(c) = self.mini.as_mut().and_then(|m| m.cf.as_mut()) {
+                    c.select_out(val);
+                }
+            }
+            Dev::MiniCfData => {
+                if let Some(c) = self.mini.as_mut().and_then(|m| m.cf.as_mut()) {
+                    c.data_out(val);
+                }
+            }
+            Dev::MiniRtc => {
+                let cycle = self.cycle + 1;
+                if let Some(m) = self.mini.as_mut() {
+                    if let Some(r) = m.rtc.as_mut() {
+                        r.write(cycle, val, &mut m.mem);
+                    }
+                }
+            }
+            Dev::MiniBank => {
+                if let Some(m) = self.mini.as_mut() {
+                    if let Some(bank) = m.mem.bank_write(val) {
+                        self.events.push(Event::BankChanged(bank));
+                    }
+                }
+            }
             Dev::PKeyboard | Dev::None => {}
         }
         if self.trace_io {
@@ -204,15 +349,21 @@ impl Bus for System {
                 port,
                 value: val,
                 write: true,
-                device: dev.unwrap_or(Dev::None).name(),
+                device: dev.name(),
             });
         }
     }
 
     fn inp(&mut self, port: u8) -> u8 {
-        let floating = self.config.unmapped_read;
-        let dev = self.ports.inp.get(usize::from(port)).copied();
-        let value = match dev.unwrap_or(Dev::None) {
+        // A Mini bus floats to the opcode left by the instruction fetch.
+        let floating = if self.mini.is_some() {
+            crate::mini::MiniSystem::open_bus_inp(port)
+        } else {
+            self.config.unmapped_read
+        };
+        let group = self.mini.as_ref().map_or(0, |m| m.group.value());
+        let dev = self.ports.resolve(Dir::In, port, group);
+        let value = match dev {
             Dev::Timer => self.timer.as_mut().map_or(floating, |t| t.inp()),
             Dev::PKeyboard => self.pkeyboard.as_mut().map_or(floating, |k| k.read()),
             Dev::PixieSwitch => {
@@ -231,14 +382,47 @@ impl Bus for System {
             Dev::ExpA => self.expander.as_mut().map_or(floating, |e| e.a_in(floating)),
             Dev::ExpB => self.expander.as_mut().map_or(floating, |e| e.b_in(floating)),
             Dev::Bank => self.mem.bank_read(),
-            Dev::Printer | Dev::None => floating,
+            Dev::MiniGroup => self.mini.as_ref().map_or(floating, |m| m.group.read(floating)),
+            // The other Mini cards are modelled by later tasks of the Mini spec.
+            Dev::Mini1854Data => {
+                let cycle = self.cycle + 1;
+                self.mini
+                    .as_mut()
+                    .and_then(|m| m.serial.as_mut())
+                    .map_or(floating, |s| s.data_in(cycle))
+            }
+            Dev::Mini1854Ctl => {
+                let cycle = self.cycle + 1;
+                self.mini
+                    .as_mut()
+                    .and_then(|m| m.serial.as_mut())
+                    .map_or(floating, |s| s.status_in(cycle))
+            }
+            Dev::MiniCfData => self
+                .mini
+                .as_mut()
+                .and_then(|m| m.cf.as_mut())
+                .map_or(floating, |c| c.data_in()),
+            Dev::MiniRtc => {
+                let cycle = self.cycle + 1;
+                self.mini
+                    .as_mut()
+                    .and_then(|m| m.rtc.as_mut())
+                    .map_or(floating, |r| r.read(cycle, floating))
+            }
+            Dev::MiniBank => self
+                .mini
+                .as_ref()
+                .and_then(|m| m.mem.bank_read(floating))
+                .unwrap_or(floating),
+            Dev::MiniCfSelect | Dev::Printer | Dev::None => floating,
         };
         if self.trace_io {
             self.events.push(Event::Io {
                 port,
                 value,
                 write: false,
-                device: dev.unwrap_or(Dev::None).name(),
+                device: dev.name(),
             });
         }
         value
@@ -284,6 +468,26 @@ impl Bus for System {
                 level = true;
             }
         }
+        // Mini serial card, while its group is selected.
+        if let Some(m) = &self.mini {
+            if let Some(s) = &m.serial {
+                if s.ef_asserted(line, m.group.value()) {
+                    level = true;
+                }
+            }
+        }
+        if let Some(m) = &self.mini {
+            if let Some(c) = &m.cf {
+                if c.ef_asserted(line, m.group.value()) {
+                    level = true;
+                }
+            }
+            if let Some(r) = &m.rtc {
+                if r.ef_asserted(line, m.group.value()) {
+                    level = true;
+                }
+            }
+        }
         // Timer interrupt pending.
         if let Some(t) = &self.timer {
             if t.ef_asserted() && t.ef_line() == Some(line) {
@@ -308,6 +512,13 @@ impl Bus for System {
     }
 
     fn dma_in(&mut self) -> u8 {
+        if !self.panel.dma_in_pending {
+            if let Some(c) = self.mini.as_mut().and_then(|m| m.cf.as_mut()) {
+                if c.dma_in_request() {
+                    return c.dma_in_byte();
+                }
+            }
+        }
         self.panel.dma_in_pending = false;
         // Only the front panel raises DMA-IN in this machine.
         self.dma_in_write = true;
@@ -315,13 +526,19 @@ impl Bus for System {
     }
 
     fn dma_out(&mut self, val: u8) {
+        if let Some(c) = self.mini.as_mut().and_then(|m| m.cf.as_mut()) {
+            if c.dma_out_request() {
+                c.dma_out_byte(val);
+                return;
+            }
+        }
         if let Some(p) = &mut self.pixie {
             p.dma_out(val);
         }
     }
 
     fn signals(&self) -> Signals {
-        let (dma_out, mut interrupt) = match &self.pixie {
+        let (mut dma_out, mut interrupt) = match &self.pixie {
             Some(p) => (p.dma_request(), p.interrupt()),
             None => (false, false),
         };
@@ -334,8 +551,15 @@ impl Bus for System {
         if let Some(u) = &self.uart {
             interrupt |= u.interrupt(self.cycle);
         }
+        let mut dma_in = self.panel.dma_in_pending;
+        if self.mini.is_some() {
+            let (di, dout, int) = self.mini_signals();
+            dma_in |= di;
+            dma_out |= dout;
+            interrupt |= int;
+        }
         Signals {
-            dma_in: self.panel.dma_in_pending,
+            dma_in,
             dma_out,
             interrupt,
         }
@@ -379,6 +603,9 @@ impl Bus for System {
         if let Some(u) = &mut self.uart {
             u.tick();
         }
+        if self.mini.is_some() {
+            self.mini_tick();
+        }
     }
 
     fn interrupt_ack(&mut self) {
@@ -420,6 +647,12 @@ impl Machine {
         let ports = PortTable::from_config(&config);
         let config_expander = config.port_expander;
         let config_uart = config.uart;
+        let mini = config
+            .mini
+            .as_ref()
+            .map(|m| {
+                crate::mini::MiniSystem::new(m, config.unmapped_read, config.cycles_per_second())
+            });
         let mut sys = System {
             config,
             mem,
@@ -449,6 +682,7 @@ impl Machine {
             ports,
             expander: config_expander.map(|_| crate::expander::Expander::new()),
             uart: config_uart.map(|c| crate::uart::Uart::new(c, cycles_per_second)),
+            mini,
             trace_io: false,
             cycle: 0,
         };
@@ -553,11 +787,20 @@ impl Machine {
 
     /// Debugger/file write: ignores memory protect; unmapped addresses are skipped.
     pub fn poke(&mut self, addr: u16, bytes: &[u8]) -> usize {
-        self.sys.mem.poke(addr, bytes)
+        self.sys.poke(addr, bytes)
     }
 
     pub fn peek(&self, addr: u16, len: usize) -> Vec<u8> {
-        self.sys.mem.peek(addr, len)
+        self.sys.peek(addr, len)
+    }
+
+    /// What each memory would answer at `addr` on a Mini machine: the Processor card,
+    /// the bank card and the Expander card, and who wins. None on other machines.
+    pub fn peek_claimants(&self, addr: u16) -> Option<crate::ClaimView> {
+        self.sys
+            .mini
+            .as_ref()
+            .map(|m| m.mem.claim_view(&self.sys.mem, addr))
     }
 
     // ------------------------------------------------------------- disks
@@ -598,7 +841,17 @@ impl Machine {
         Some(store)
     }
 
+    /// The IDE drive: the Compact Flash card's on a Mini machine, else the one
+    /// behind the port expander.
     pub(crate) fn ide(&mut self) -> Option<&mut crate::ide::Ide> {
+        if self.sys.mini.as_ref().is_some_and(|m| m.cf.is_some()) {
+            return self
+                .sys
+                .mini
+                .as_mut()
+                .and_then(|m| m.cf.as_mut())
+                .map(|c| c.drive_mut());
+        }
         let group = self.sys.config.ide?.group;
         self.sys.expander.as_mut()?.find::<crate::ide::Ide>(group)
     }
@@ -627,6 +880,11 @@ impl Machine {
         Some(store)
     }
 
+    /// An IDE/CompactFlash drive is fitted: the generic `ide` or a Mini CF card.
+    pub fn ide_fitted(&self) -> bool {
+        self.sys.config.ide.is_some() || self.sys.mini.as_ref().is_some_and(|m| m.cf.is_some())
+    }
+
     /// An IDE image is inserted.
     pub fn ide_present(&mut self) -> bool {
         self.ide().is_some_and(|d| d.present())
@@ -646,43 +904,89 @@ impl Machine {
     /// Read memory as the CPU would see it with bank N in the window, without
     /// changing the bank latch. Common (0000-7FFF) is the same for every bank.
     pub fn peek_bank(&self, bank: u8, addr: u16, len: usize) -> Vec<u8> {
+        if let Some(m) = &self.sys.mini {
+            return (0..len)
+                .map(|k| {
+                    let a = addr.wrapping_add(k as u16);
+                    m.mem.peek_bank_byte(&self.sys.mem, bank, a)
+                })
+                .collect();
+        }
         self.sys.mem.peek_bank(bank, addr, len)
     }
 
     /// Write memory as the CPU would see it with bank N in the window, ignoring
     /// memory protect, without changing the latch. Returns bytes stored.
     pub fn poke_bank(&mut self, bank: u8, addr: u16, bytes: &[u8]) -> usize {
+        if let Some(m) = &mut self.sys.mini {
+            return bytes
+                .iter()
+                .enumerate()
+                .filter(|&(k, &b)| {
+                    m.mem
+                        .poke_bank_byte(&mut self.sys.mem, bank, addr.wrapping_add(k as u16), b)
+                })
+                .count();
+        }
         self.sys.mem.poke_bank(bank, addr, bytes)
+    }
+
+    /// Banks the debugger can look at: the generic bank switch's, or the bank
+    /// card's. 0 when there is no banked RAM.
+    pub fn bank_count(&self) -> u32 {
+        match &self.sys.mini {
+            Some(m) => m.mem.bank_count(),
+            None => self
+                .sys
+                .config
+                .bank_switch
+                .map_or(0, |b| u32::from(b.banks)),
+        }
     }
 
     /// The bank the window currently shows (0 without banked RAM).
     pub fn bank(&self) -> u8 {
-        self.sys.mem.bank()
+        match &self.sys.mini {
+            Some(m) => m.mem.bank_latch(),
+            None => self.sys.mem.bank(),
+        }
     }
 
     /// Size of physical memory in bytes: 64K, or `banks * 32K` with banked RAM.
     pub fn phys_len(&self) -> usize {
-        self.sys.mem.phys_len()
+        match &self.sys.mini {
+            Some(m) => m.mem.phys_len(),
+            None => self.sys.mem.phys_len(),
+        }
     }
 
     /// Read physical memory (bank `n` of the window starts at `n * 8000h`).
     /// Addresses past the end read as the floating-bus value.
     pub fn peek_phys(&self, phys: usize, len: usize) -> Vec<u8> {
-        self.sys.mem.peek_phys(phys, len)
+        match &self.sys.mini {
+            Some(m) => m.mem.peek_phys(phys, len),
+            None => self.sys.mem.peek_phys(phys, len),
+        }
     }
 
     /// Write physical memory, ignoring memory protect. Returns bytes stored.
     pub fn poke_phys(&mut self, phys: usize, bytes: &[u8]) -> usize {
-        self.sys.mem.poke_phys(phys, bytes)
+        match &mut self.sys.mini {
+            Some(m) => m.mem.poke_phys(phys, bytes),
+            None => self.sys.mem.poke_phys(phys, bytes),
+        }
     }
 
     /// Load `bytes` at CPU address `addr` as seen with `bank` in the window:
     /// addresses below 8000 are the common RAM, the rest go to that bank. Returns
     /// the bytes stored; 0 if the bank is not fitted.
     pub fn load_bin_bank(&mut self, bank: u8, addr: u16, bytes: &[u8]) -> usize {
+        if self.sys.mini.is_some() {
+            return self.poke_bank(bank, addr, bytes);
+        }
         if !self.sys.mem.is_banked() {
             return if bank == 0 {
-                self.sys.mem.poke(addr, bytes)
+                self.sys.poke(addr, bytes)
             } else {
                 0
             };
@@ -699,7 +1003,7 @@ impl Machine {
 
     /// Address has RAM or a ROM (otherwise it reads the floating-bus value).
     pub fn is_mapped(&self, addr: u16) -> bool {
-        self.sys.mem.is_mapped(addr)
+        self.sys.is_mapped(addr)
     }
 
     // ------------------------------------------------------------- front panel
@@ -757,8 +1061,11 @@ impl Machine {
     /// receive path (all 8 bits); otherwise it is queued for sending on the
     /// bit-banged serial RX line (7 bits).
     pub fn term_key(&mut self, ascii: u8) {
+        let cycle = self.sys.cycle;
         if let Some(u) = &mut self.sys.uart {
             u.host_bytes(&[ascii]);
+        } else if let Some(s) = self.sys.mini.as_mut().and_then(|m| m.serial.as_mut()) {
+            s.host_bytes(cycle, &[ascii]);
         } else if let Some(s) = &mut self.sys.serial {
             s.send(ascii & 0x7F, 0);
         }
@@ -767,19 +1074,58 @@ impl Machine {
     /// Raw bytes typed at the terminal (UART only; the bit-banged serial is
     /// text-based). Returns false if no UART is fitted.
     pub fn term_bytes(&mut self, bytes: &[u8]) -> bool {
-        match &mut self.sys.uart {
-            Some(u) => {
-                u.host_bytes(bytes);
+        let cycle = self.sys.cycle;
+        if let Some(u) = &mut self.sys.uart {
+            u.host_bytes(bytes);
+            true
+        } else if let Some(s) = self.sys.mini.as_mut().and_then(|m| m.serial.as_mut()) {
+            s.host_bytes(cycle, bytes);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// The time on the Expander-RTC card's clock, if the card is fitted.
+    pub fn rtc_time(&self) -> Option<crate::RtcTime> {
+        self.sys
+            .mini
+            .as_ref()
+            .and_then(|m| m.rtc.as_ref())
+            .map(|r| r.time())
+    }
+
+    /// Set the Expander-RTC card's clock. The next second comes a second later.
+    /// Returns false if no card is fitted or `t` is outside 2000-2099.
+    pub fn set_rtc_time(&mut self, t: crate::RtcTime) -> bool {
+        let cycle = self.sys.cycle;
+        match self.sys.mini.as_mut().and_then(|m| m.rtc.as_mut()) {
+            Some(r) if t.is_valid() => {
+                r.set_time(cycle, t);
                 true
             }
-            None => false,
+            _ => false,
         }
+    }
+
+    /// Set the clock from seconds since 1970-01-01 00:00:00 (limited to 2000-2099).
+    /// A host passes UTC, or local time as if it were UTC.
+    pub fn set_rtc_unix(&mut self, secs: i64) -> bool {
+        self.set_rtc_time(crate::RtcTime::from_unix(secs))
+    }
+
+    /// The machine has a byte-wide console UART (generic or CDP1854).
+    pub fn has_console_uart(&self) -> bool {
+        self.sys.uart.is_some() || self.sys.mini.as_ref().is_some_and(|m| m.serial.is_some())
     }
 
     /// Text pasted into the terminal, sent with the configured pacing.
     pub fn term_paste(&mut self, text: &str) {
+        let cycle = self.sys.cycle;
         if let Some(u) = &mut self.sys.uart {
             u.host_bytes(text.as_bytes());
+        } else if let Some(s) = self.sys.mini.as_mut().and_then(|m| m.serial.as_mut()) {
+            s.host_bytes(cycle, text.as_bytes());
         } else if let Some(s) = &mut self.sys.serial {
             s.paste(text);
         }
@@ -867,6 +1213,12 @@ impl Machine {
     pub fn term_pending(&self) -> usize {
         self.sys.serial.as_ref().map_or(0, |s| s.rx_pending())
             + self.sys.uart.as_ref().map_or(0, |u| u.rx_pending())
+            + self
+                .sys
+                .mini
+                .as_ref()
+                .and_then(|m| m.serial.as_ref())
+                .map_or(0, |s| s.rx_pending())
     }
 
     /// Hex key 0-F pressed.
@@ -934,7 +1286,7 @@ impl Machine {
     /// The breakpoint at `pc` has no bank condition, or the window shows that bank.
     #[inline]
     fn bank_condition_met(&self, pc: u16) -> bool {
-        self.bp_banks.is_empty() || self.bp_banks.get(&pc).is_none_or(|&b| b == self.sys.mem.bank())
+        self.bp_banks.is_empty() || self.bp_banks.get(&pc).is_none_or(|&b| b == self.bank())
     }
 
     /// Events produced by the last `run` or `step`.

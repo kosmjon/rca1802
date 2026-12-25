@@ -61,6 +61,9 @@ pub struct Config {
     /// port_expander); None = not fitted. The image is inserted with
     /// Machine::attach_ide.
     pub ide: Option<IdeConfig>,
+    /// A box of 1802/Mini cards; `None` = not a Mini machine. Cannot be combined
+    /// with the generic Fuzix devices above (see mini).
+    pub mini: Option<crate::mini::config::MiniConfig>,
 }
 
 /// An 8-bit IDE controller with one drive on a port-expander group. See ide.
@@ -215,6 +218,7 @@ impl Default for Config {
             uart: None,
             sd_card: None,
             ide: None,
+            mini: None,
         }
     }
 }
@@ -774,6 +778,7 @@ impl Config {
                 return bad("ide.group", "group 00 selects nothing".into());
             }
         }
+        self.validate_mini()?;
         self.check_group_claims()?;
         self.check_port_claims()
     }

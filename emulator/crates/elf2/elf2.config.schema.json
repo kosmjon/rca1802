@@ -148,6 +148,14 @@
         { "type": "null" },
         { "$ref": "#/$defs/timerConfig" }
       ]
+    },
+    "mini": {
+      "description": "A box of 1802/Mini cards. null means not a Mini machine. Cannot be combined with bank_switch, port_expander, uart, timer, sd_card, ide, pixie, parallel_1852, parallel_keyboard or printer. Needs pixie: null.",
+      "default": null,
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/miniConfig" }
+      ]
     }
   },
   "$defs": {
@@ -540,6 +548,147 @@
           "type": "boolean",
           "description": "CountRead only: the timer runs from reset. If false it stays stopped until a reload value is written. AnyAccess always starts stopped.",
           "default": true
+        }
+      }
+    },
+    "miniGroup": {
+      "description": "I/O group a Mini card answers in: \"all\" (always) or one of the Expander card's group values 0, 1, 2, 4, 8.",
+      "oneOf": [
+        { "const": "all" },
+        { "enum": [0, 1, 2, 4, 8] }
+      ]
+    },
+    "miniOptionalEf": {
+      "description": "An EF line (1-4) or null for none.",
+      "default": null,
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/efLine" }
+      ]
+    },
+    "miniConfig": {
+      "type": "object",
+      "description": "1802/Mini cards. Each section is one card and its options are that card's jumpers. See .kiro/specs/fuzix/mini-alignment.md.",
+      "additionalProperties": false,
+      "properties": {
+        "processor": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "reset_mirror": {
+              "type": "boolean",
+              "description": "After /CLEAR the high-socket ROM shows at 0000-7FFF until the first read at or above 8000.",
+              "default": true
+            }
+          }
+        },
+        "expander": {
+          "description": "Expander-RTC card: group register, RTC, optional expansion memory. null = not fitted.",
+          "default": null,
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "group_port": { "type": "integer", "minimum": 1, "maximum": 7, "default": 5, "description": "Group register port." },
+                "rtc_port": { "type": "integer", "minimum": 1, "maximum": 7, "default": 3, "description": "RTC port." },
+                "rtc_group": { "$ref": "#/$defs/miniGroup", "default": 1 },
+                "rtc_ef": { "$ref": "#/$defs/miniOptionalEf" },
+                "rtc_start": {
+                  "type": "string",
+                  "pattern": "^20[0-9][0-9]-[0-9][0-9]-[0-9][0-9][T ][0-9][0-9]:[0-9][0-9]:[0-9][0-9]$",
+                  "default": "2000-01-01T00:00:00",
+                  "description": "What the clock reads at power-on, YYYY-MM-DDTHH:MM:SS in 2000-2099. Hosts set the real time at run time."
+                },
+                "memory": {
+                  "description": "The 32K expansion memory. null = not fitted.",
+                  "default": null,
+                  "oneOf": [
+                    { "type": "null" },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "half": { "enum": ["low", "high"], "default": "low", "description": "LOW/HIG jumper." },
+                        "split": {
+                          "description": "Split size in bytes, a power of two from 256 to 16384, or null for no split.",
+                          "default": null,
+                          "oneOf": [
+                            { "type": "null" },
+                            { "enum": [256, 512, 1024, 2048, 4096, 8192, 16384] }
+                          ]
+                        },
+                        "from": { "enum": ["top", "bottom"], "default": "top", "description": "TOP/BOT jumper." },
+                        "position": { "enum": ["under", "over"], "default": "under", "description": "UND/OVR jumper." },
+                        "enabled_at_reset": { "type": "boolean", "default": false, "description": "ENA/DIS jumper." }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "serial_1854": {
+          "description": "CDP1854 serial card. null = not fitted.",
+          "default": null,
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "ports": { "enum": [2, 4, 6], "default": 6, "description": "Base port: data is the base, status/control is base + 1." },
+                "group": { "$ref": "#/$defs/miniGroup", "default": 0 },
+                "interrupt": { "enum": ["none", "rx", "all"], "default": "rx" },
+                "ef": { "$ref": "#/$defs/miniOptionalEf" },
+                "default_baud": {
+                  "enum": [300, 450, 600, 900, 1200, 1800, 2400, 3600, 4800, 7200, 9600, 14400, 19200, 28800, 38400, 57600],
+                  "default": 9600,
+                  "description": "Baud rate after /CLEAR (jumpers)."
+                },
+                "fast": { "type": "boolean", "default": false, "description": "Ignore the baud rate (for tests)." }
+              }
+            }
+          ]
+        },
+        "cf": {
+          "description": "Compact Flash card. null = not fitted.",
+          "default": null,
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "ports": { "enum": [2, 4, 6], "default": 2, "description": "Base port: select is the base, data is base + 1." },
+                "group": { "$ref": "#/$defs/miniGroup", "default": 0 },
+                "ef": { "$ref": "#/$defs/miniOptionalEf" },
+                "interrupt": { "type": "boolean", "default": false, "description": "The card's interrupt output is connected to /INT." }
+              }
+            }
+          ]
+        },
+        "bank": {
+          "description": "Banked RAM card with shadow ROM. null = not fitted. Needs ram_size 32768.",
+          "default": null,
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "port": { "type": "integer", "minimum": 1, "maximum": 7, "default": 1 },
+                "group": { "$ref": "#/$defs/miniGroup", "default": "all" },
+                "bank_bits": { "type": "integer", "minimum": 1, "maximum": 4, "default": 3 },
+                "ram_kib": { "type": "integer", "minimum": 64, "maximum": 512, "multipleOf": 32, "default": 256, "description": "RAM in KiB, 32 per bank counting bank 0 (the common RAM)." },
+                "enable_bit": { "type": "integer", "minimum": 0, "maximum": 7, "default": 7, "description": "Bit of the written byte that enables the card; not one of the bank bits." },
+                "write_once": { "type": "boolean", "default": true },
+                "readback": { "type": "boolean", "default": false }
+              }
+            }
+          ]
         }
       }
     }

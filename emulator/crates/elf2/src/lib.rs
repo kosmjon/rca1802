@@ -16,6 +16,7 @@ mod ide;
 mod keypad;
 mod machine;
 mod memory;
+mod mini;
 mod panel;
 pub mod parallel;
 pub mod pixie;
@@ -30,13 +31,19 @@ pub mod timer;
 mod uart;
 pub mod vid1;
 
-pub use snapshot::{SNAPSHOT_MAGIC, SNAPSHOT_VERSION};
+pub use snapshot::{SNAPSHOT_MAGIC, SNAPSHOT_VERSION, SNAPSHOT_VERSION_MINI};
 
 pub use config::{
     BankSwitchConfig, Config, IdeConfig, PortExpanderConfig, SdCardConfig, UartConfig, ControlCode, ParallelKeyboardConfig, Parity, PixieConfig, PrinterAction, PrinterArgs,
     PrinterCode, PrinterConfig, RomSlot,
     SerialConfig, TimerAck, TimerConfig, Vid1Action, Vid1Config, DEFAULT_CLOCK_HZ,
 };
+pub use mini::config::{
+    GroupSel, MemHalf, Mini1854Config, MiniBankConfig, MiniCfConfig, MiniConfig, MiniExpMemConfig,
+    MiniExpanderConfig, MiniIntMode, MiniProcessorConfig, SplitFrom, SplitPosition, BAUD_TABLE,
+};
+pub use mini::memory::ClaimView;
+pub use mini::rtc72421::RtcTime;
 pub use error::{ConfigError, MachineError};
 pub use blockstore::{BlockStore, MemStore, StoreError, BLOCK_SIZE};
 pub use event::{Event, MediaDevice, RunResult, StopReason};
@@ -102,3 +109,15 @@ mod tests_snapshot2;
 
 #[cfg(test)]
 mod tests_observe;
+#[cfg(test)]
+mod tests_mini_ports;
+#[cfg(test)]
+mod tests_mini_memory;
+#[cfg(test)]
+mod tests_mini_1854;
+#[cfg(test)]
+mod tests_mini_cf;
+#[cfg(test)]
+mod tests_mini_rtc;
+#[cfg(test)]
+mod tests_mini_bank;

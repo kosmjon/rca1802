@@ -43,6 +43,10 @@ Found special case in interrupt handler since SAV writes T to  M(RX) but does no
 
 RA.0,R7.0:STK produces an error, but should not        GLO RA STXD GLO R7 STXD
 
+STK:R9,R7.0,RA.0; should work but does not 
+error: a register half may be the only element of a `STK` chain, not one of several: `R9,R7.0,RA.0
+This should emit  IRX;LDXA;PHI R9;LDXA;PLO R9;LDXA;PLO R7;LDX;PLO RA
+
 No way to express LDX by itself -- should be able to say (RX):D   -> LDX
 and (RX++):D   -> LDXA
 
@@ -136,3 +140,6 @@ worthwhile improvements.
 
 Before making changes we need to build a test fixture of several working .m18 files to make sure
 that nothing breaks (unless we discuss it first.)
+
+## Repeats
+DLP:        IRX*3;   give error: `DLP` is already defined at line nnn

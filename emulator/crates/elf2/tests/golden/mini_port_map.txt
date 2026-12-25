@@ -1,0 +1,22 @@
+# Mini default box: which card answers each port for each group register value
+group register = 0
+  INP: mini.bank mini.cf.select mini.cf.data none mini.group mini.1854.data mini.1854.ctl
+  OUT: mini.bank mini.cf.select mini.cf.data none mini.group mini.1854.data mini.1854.ctl
+group register = 1
+  INP: mini.bank none mini.rtc none mini.group none none
+  OUT: mini.bank none mini.rtc none mini.group none none
+group register = 2
+  INP: mini.bank none none none mini.group none none
+  OUT: mini.bank none none none mini.group none none
+group register = 4
+  INP: mini.bank none none none mini.group none none
+  OUT: mini.bank none none none mini.group none none
+group register = 8
+  INP: mini.bank none none none mini.group none none
+  OUT: mini.bank none none none mini.group none none
+group register = 3
+  INP: mini.bank none mini.rtc none mini.group none none
+  OUT: mini.bank none mini.rtc none mini.group none none
+group register = F
+  INP: mini.bank none mini.rtc none mini.group none none
+  OUT: mini.bank none mini.rtc none mini.group none none

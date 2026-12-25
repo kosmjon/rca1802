@@ -5,3 +5,9 @@
 # server and GitHub Pages (which serve web/ as the root) can fetch it. The
 # single source of truth is config/default.json; never edit this copy.
 /web/config/
+# Third-party datasheets and the GPL Mini/ROM image for the 1802/Mini model.
+# See reference/mini/README.md for where to get them.
+/reference/mini/*.pdf
+/reference/mini/*.txt
+/reference/mini/*.bin
+/reference/mini/*.hex

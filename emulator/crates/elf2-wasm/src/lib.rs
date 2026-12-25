@@ -327,6 +327,8 @@ pub enum EventKind {
     DiskActivity = 12,
     /// value = (write << 16) | (port << 8) | byte; only while I/O tracing is on
     Io = 13,
+    /// value = the CPU address two Mini cards both claimed
+    BusConflict = 14,
 }
 
 /// Pack an event as `(kind << 24) | value`.
@@ -356,6 +358,7 @@ pub fn pack(e: &Event) -> u32 {
             EventKind::Io,
             (u32::from(write) << 16) | (u32::from(port) << 8) | u32::from(value),
         ),
+        Event::BusConflict { addr } => (EventKind::BusConflict, u32::from(addr)),
     };
     ((k as u32) << 24) | v
 }
@@ -581,7 +584,7 @@ impl Emulator {
 
     /// The configuration has an ide drive.
     pub fn ide_fitted(&self) -> bool {
-        self.m.config().ide.is_some()
+        self.m.ide_fitted()
     }
 
     fn disk(&self, device: u8) -> Option<&Rc<RefCell<MemStore>>> {
@@ -704,7 +707,7 @@ impl Emulator {
 
     /// A console UART is fitted (the page then shows the ANSI/VT100 console).
     pub fn uart_fitted(&self) -> bool {
-        self.m.config().uart.is_some()
+        self.m.has_console_uart()
     }
     /// Bytes still waiting to reach the Elf II (serial queue, or UART FIFO and host queue).
     pub fn term_pending(&self) -> u32 {
@@ -794,7 +797,7 @@ impl Emulator {
             "keypad": self.m.keypad_byte(),
             "pixie_on": self.m.pixie_on(),
             "bank": self.m.bank(),
-            "banks": self.m.config().bank_switch.map_or(0, |b| u32::from(b.banks)),
+            "banks": self.m.bank_count(),
         })
         .to_string()
     }
@@ -837,7 +840,7 @@ impl Emulator {
     }
     /// Number of banks (0 when the machine has no bank switch).
     pub fn bank_count(&self) -> u32 {
-        self.m.config().bank_switch.map_or(0, |b| u32::from(b.banks))
+        self.m.bank_count()
     }
 
     /// Address has RAM or a ROM.
@@ -1165,4 +1168,10 @@ mod tests {
         };
         assert_eq!((k(m), v(m)), (10, 0b11));
         assert_eq!(k(Event::StoreError(MediaDevice::Sd)), 11);
+    }
+
+    #[test]
+    fn bus_conflict_is_packed_with_its_address() {
+        let e = Event::BusConflict { addr: 0x8123 };
+        assert_eq!((pack(&e) >> 24, pack(&e) & 0xFF_FFFF), (14, 0x8123));
     }}

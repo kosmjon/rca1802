@@ -11,6 +11,8 @@
 //! | 16+N | M | physical memory: 65536 bytes in version 1; in version 2 `mem_len` bytes (RAM; `banks * 32768` when banked) |
 //! | 16+N+M | O | version 2 only: `overlay_len` bytes of ROM contents, kept apart from the RAM beneath when a ROM-disable bit is configured |
 //!
+//! | 16+N+M+O | B+E | version 3 only: the bank card's RAM (`mini.mem.bank_ram_len` bytes) then the Expander memory (`mini.mem.exp_ram_len` bytes) |
+//!
 //! Version 1 snapshots (no banking, no new devices) still load. Disk contents are
 //! never saved: an attached disk is recorded by its capacity, and a restore onto a
 //! machine with a different disk fails.
@@ -33,7 +35,11 @@ use cdp1802::{CpuInternals, CpuState};
 use serde::{Deserialize, Serialize};
 
 pub const SNAPSHOT_MAGIC: &[u8; 8] = b"ELF2SNAP";
+/// The newest version a machine without Mini cards writes.
 pub const SNAPSHOT_VERSION: u32 = 2;
+/// The version a Mini machine writes: version 2 plus the Mini cards' state and the
+/// card RAM after the overlay. This emulator reads versions 1, 2 and 3.
+pub const SNAPSHOT_VERSION_MINI: u32 = 3;
 
 #[derive(Serialize, Deserialize)]
 struct RomRecord {
@@ -136,6 +142,9 @@ struct State {
     sd: Option<SpiRecord>,
     #[serde(default)]
     ide: Option<IdeRecord>,
+    // Added in version 3: the 1802/Mini cards.
+    #[serde(default)]
+    mini: Option<crate::mini::MiniRecord>,
 }
 
 fn state_to_u8(s: CpuState) -> u8 {
@@ -168,7 +177,7 @@ impl Machine {
         }
         for k in 0..len {
             let a = base + k as u16;
-            if !self.sys.mem.is_mapped(a) {
+            if !self.sys.is_mapped(a) {
                 return Err(MachineError::OutsideMemory {
                     addr: a,
                     ram_size: self.sys.config.ram_size,
@@ -183,7 +192,7 @@ impl Machine {
     /// byte lands in RAM or ROM.
     pub fn load_bin(&mut self, base: u16, bytes: &[u8]) -> Result<usize, MachineError> {
         self.check_range(base, bytes.len())?;
-        Ok(self.sys.mem.poke(base, bytes))
+        Ok(self.sys.poke(base, bytes))
     }
 
     /// Load an Intel HEX file. Returns (lowest address, byte count). Nothing is written
@@ -197,7 +206,7 @@ impl Machine {
         let mut n = 0;
         for c in &chunks {
             low = low.min(c.addr);
-            n += self.sys.mem.poke(c.addr, &c.data);
+            n += self.sys.poke(c.addr, &c.data);
         }
         Ok((if n == 0 { 0 } else { low }, n))
     }
@@ -207,7 +216,7 @@ impl Machine {
         if end < start {
             return Vec::new();
         }
-        self.sys.mem.peek(start, usize::from(end - start) + 1)
+        self.sys.peek(start, usize::from(end - start) + 1)
     }
 
     /// Intel HEX for `start` to `end` inclusive.
@@ -285,18 +294,46 @@ impl Machine {
             bank: self.sys.mem.bank_state().map(|(latch, rom_enabled)| BankRecord { latch, rom_enabled }),
             timer: self.sys.timer.as_ref().map(|t| t.record()),
             uart: self.sys.uart.as_ref().map(|u| u.record()),
-            expander_group: self.sys.expander.as_ref().map_or(0, |e| e.group()),
+            // The Mini group register shares this field with the generic expander (a
+            // configuration has one or the other).
+            expander_group: self.sys.expander.as_ref().map_or_else(
+                || self.sys.mini.as_ref().map_or(0, |m| m.group.value()),
+                |e| e.group(),
+            ),
             sd: self.sys.config.sd_card.and_then(|c| self.sys.expander.as_ref()?.find_ref::<crate::spi::SpiSd>(c.group)).map(|s| s.record()),
-            ide: self.sys.config.ide.and_then(|c| self.sys.expander.as_ref()?.find_ref::<crate::ide::Ide>(c.group)).map(|d| d.record()),
+            ide: self
+                .sys
+                .config
+                .ide
+                .and_then(|c| self.sys.expander.as_ref()?.find_ref::<crate::ide::Ide>(c.group))
+                .map(|d| d.record())
+                .or_else(|| {
+                    let cf = self.sys.mini.as_ref()?.cf.as_ref()?;
+                    Some(cf.drive().record())
+                }),
+            mini: self.sys.mini.as_ref().map(|m| m.record()),
         };
         let json = serde_json::to_vec(&state).expect("state serialises");
-        let mut out = Vec::with_capacity(16 + json.len() + self.sys.mem.raw().len() + self.sys.mem.overlay().len());
+        let mini_rams = self.sys.mini.as_ref().map(|m| m.mem.rams());
+        let mini_len = mini_rams.map_or(0, |(b, e)| b.len() + e.len());
+        let mut out = Vec::with_capacity(
+            16 + json.len() + self.sys.mem.raw().len() + self.sys.mem.overlay().len() + mini_len,
+        );
+        let version = if mini_rams.is_some() {
+            SNAPSHOT_VERSION_MINI
+        } else {
+            SNAPSHOT_VERSION
+        };
         out.extend_from_slice(SNAPSHOT_MAGIC);
-        out.extend_from_slice(&SNAPSHOT_VERSION.to_le_bytes());
+        out.extend_from_slice(&version.to_le_bytes());
         out.extend_from_slice(&(json.len() as u32).to_le_bytes());
         out.extend_from_slice(&json);
         out.extend_from_slice(self.sys.mem.raw());
         out.extend_from_slice(self.sys.mem.overlay());
+        if let Some((bank, exp)) = mini_rams {
+            out.extend_from_slice(bank);
+            out.extend_from_slice(exp);
+        }
         out
     }
 
@@ -312,9 +349,9 @@ impl Machine {
             return Err(bad("not an Elf II snapshot"));
         }
         let version = u32::from_le_bytes(data[8..12].try_into().unwrap());
-        if version != 1 && version != SNAPSHOT_VERSION {
+        if !(1..=SNAPSHOT_VERSION_MINI).contains(&version) {
             return Err(MachineError::Snapshot(format!(
-                "format version {version}; this emulator reads versions 1 and {SNAPSHOT_VERSION}"
+                "format version {version}; this emulator reads versions 1 to {SNAPSHOT_VERSION_MINI}"
             )));
         }
         let n = u32::from_le_bytes(data[12..16].try_into().unwrap()) as usize;
@@ -328,11 +365,18 @@ impl Machine {
             state.mem_len = 0x10000;
             state.overlay_len = 0;
         }
-        if data.len() != 16 + n + state.mem_len + state.overlay_len {
+        let (bank_len, exp_len) = match (&state.mini, version) {
+            (Some(m), 3) => (m.mem.bank_ram_len, m.mem.exp_ram_len),
+            _ => (0, 0),
+        };
+        if data.len() != 16 + n + state.mem_len + state.overlay_len + bank_len + exp_len {
             return Err(bad("truncated or wrong size"));
         }
         let image = &data[16 + n..16 + n + state.mem_len];
-        let overlay = &data[16 + n + state.mem_len..];
+        let after_image = 16 + n + state.mem_len;
+        let overlay = &data[after_image..after_image + state.overlay_len];
+        let bank_ram = &data[after_image + state.overlay_len..after_image + state.overlay_len + bank_len];
+        let exp_ram = &data[after_image + state.overlay_len + bank_len..];
 
         // Fresh machine for the configuration, minus its ROM list: ROMs are placed
         // from the image below and re-added with their checksums.
@@ -429,6 +473,12 @@ impl Machine {
         }
         if let Some(e) = s.expander.as_mut() {
             e.restore_group(state.expander_group);
+        }
+        if let Some(m) = s.mini.as_mut() {
+            m.group.write(state.expander_group);
+            if let Some(rec) = &state.mini {
+                m.restore(rec, bank_ram, exp_ram).map_err(|e| bad(&e))?;
+            }
         }
         let mut saved = SavedMedia {
             sd_blocks: None,

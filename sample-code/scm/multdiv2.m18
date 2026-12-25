@@ -1,7 +1,6 @@
-;; ORG #3000
 ;
 ; TITLE('GN BINARY MULTIPLY/DIVIDE [A-0-0]')
-;*----------------------------------------------------*
+;----------------------------------------------------
 ;
 ; GENERAL ROUTINES: BINARY MULTIPLY AND DIVIDE.
 ;
@@ -68,7 +67,7 @@ MLP1:       LDX
             D:(R2);
             //MLP;       
 ;
-;*----------------------------------------------------*
+;----------------------------------------------------
 ;
 ; GENERAL: BINARY DIVISION.
 ;
@@ -81,79 +80,68 @@ MLP1:       LDX
 ;
 GNDIV:;     ENTRY.
 ;
-            GLO RA
-            STXD
-            GLO R7
-            STXD;      SAVE WORK REGISTERS.
+            RA.0:STK;               SAVE WORK REGISTERS.
+            R7.0:STK;
 ;
-            GLO R8
-            STXD
-            GHI R8
-            STR R2;    PUSH DIVIDEND TO STACK.
+            R8.0:STK;               PUSH DIVIDEND TO STACK.
+            R8.1:(R2);
 ;
-            SM
-            SHL;       CLEAR D, DF.
+            D-(X)<<1:D;             CLEAR D, DF.
 ;
-            DEC R2
-            STXD
-            STR R2;    CLEAR RESULT LOCATION TO ZER0S.
+            R2--;                   CLEAR RESULT LOCATION TO ZER0S.
+            D:STK;
+            D:(R2);                 MOLFIX: D:STK:(R2)
 ;
-            LDI #11 
-            PLO RA;    SET COUNT OF BITS.
+            #11:RA.0;               SET COUNT OF BITS.
 ;
-DLP:        IRX
-            IRX
-            IRX;       POINT TO FIRST BYTE TO BE SHIFTED.
+DLP:        IRX;                    POINT TO FIRST BYTE TO BE SHIFTED.
+            IRX*2;                  MOLFIX: ++RX*3
 ;
-            LDI #04
-            PLO R7;    SET COUNT OF BYTES TO SHIFT.
+            #04:R7.0;               SET COUNT OF BYTES TO SHIFT.
 ;
-DLP1:       LDX
-            SHLC
-            STXD;      SHIFT LEFT ONE BIT.
+DLP1:       LDX;                    MOLFIX: (RX):D<<DF:STK  or (RX):D<<DF:D:STK
+            D<<DF:D;                SHIFT LEFT ONE BIT.
+            D:STK;
 ;
-            DEC R7
-            GLO R7
-            LBNZ DLP1;  REPEAT FOR ALL BYTES.
+            R7--;
+            R7.0:D;
+            D<>0? //DLP1;           REPEAT FOR ALL BYTES.
 ;
-            IRX
-            IRX
-            DEC RA
-            GLO RA
-            LBZ DRTN;   REPEAT FOR ALL BITS.
+            IRX*2;
+            RA--;
+            RA.0:D;
+            D=0? //DRTN;            REPEAT FOR ALL BITS.
 ;
-            GLO R9
-            SD
-            STXD
-            GHI R9
-            SDB
-            STR R2;    SUBTRACT DIVISOR FROM ADJUSTED DIVIDEND.
+            R9.0:D;                 MOLFIX: these 3 lines should be R9.0:(X)-D:D:STK
+            SD;                     MOLFIX: SD by itself should be (X)-D:D;
+            D:STK;
+            R9.1:D                  
+            SDB;                    MOLFIX: SDB by itself should be (X)-D~DF:D
+            D:(R2);                 SUBTRACT DIVISOR FROM ADJUSTED DIVIDEND.
 ;
-            LBDF DLP;   IF LAST BIT SHIFTED OUT WAS A ONE
-;                      DON'T ADD DIVISOR TO PARTIAL REMAINDER.
+            DF=1? //DLP;            IF LAST BIT SHIFTED OUT WAS A ONE
+;                                   DON'T ADD DIVISOR TO PARTIAL REMAINDER.
 ;
             IRX
-            GLO R9
-            ADD
-            STXD
-            GHI R9
-            ADC
-            STR R2;    ADD DIVISOR TO PARTIAL REMAINDER.
+            R9.0:D;
+            D+(X):D;                MOLFIX: should really be (X)+D:D
+            D:STK;
+            R9.1:D;                 MOLFIX: ideally next 3 lines should be: R9.1+(X)+DF:STK
+            ADC;                    MOLFIX: technically should be (X)+D+DF:D
+            D:(R2);                 ADD DIVISOR TO PARTIAL REMAINDER.
 ;
-            ADI #00;   CLEAR DF
-            LBR DLP;     AND CONTINUE.
+            0:DF;                   CLEAR DF
+            //DLP;                  AND CONTINUE.
 ;
-DRTN:       DEC R2
+DRTN:       R2--;
             LDXA
-            SHRC;      (SHR LOST BIT 15 OF A REMAINDER >= #8000: DF HOLDS IT.)
-            PHI R8
+            D>>DF:R8.1;             (SHR LOST BIT 15 OF A REMAINDER >= #8000: DF HOLDS IT.)
             LDX
-            SHRC
-            PLO R8;    COPY ADJUSTED REMAINDER TO R8.
+            D>>DF:R8.0;             COPY ADJUSTED REMAINDER TO R8.
 ;
-;      BR CRTN;   JUMP TO COMMON RETURN.
+;           /CRTN;   JUMP TO COMMON RETURN.
 ;
-;*--------------------------------------------------*
+;---------------------------------------------------
 ;
 ; MULTIPLY/DIVIDE: COMMON EXIT.
 ;
@@ -170,19 +158,23 @@ DRTN:       DEC R2
 ;
 CRTN:;      ENTRY.
 ;
-            IRX
+            ;;STK:R9,R7.0,RA.0;
+            ;;RETN;
+
+
+            IRX;                    MOLFIX: (++RX++):R9.1
             LDXA
             PHI R9
-            LDXA
-            PLO R9;    COPY RESULT TO R9.
+            LDXA;                   MOLFIX: (RX++):R9.0;
+            PLO R9;                 COPY RESULT TO R9.
 ;
             LDXA
-            PLO R7
+            PLO R7;                 MOLFIX: (RX++):R7.0;
             LDX
-            PLO RA;    RESTORE WORK REGISTERS
-            RETN;       AND RETURN.
+            PLO RA;                 RESTORE WORK REGISTERS
+            RETN;                   AND RETURN.
 ;
-;* --- MODULE REVISION HISTORY -----------------------*
+; ---- MODULE REVISION HISTORY -----------------------
 ;
 ;      A-0-0  J. KOSMOSKI, AUGUST 15, 1982.
 ;      ADAPTED FROM PE ARTICLE FOR GENERAL USE.
