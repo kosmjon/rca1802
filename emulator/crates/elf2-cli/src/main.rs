@@ -53,7 +53,8 @@ RUNNING:
   --no-stdin           do not read stdin
   --trace-io           print every INP and OUT to stderr: direction, port, value and
                        the device that answered
-DISKS (the configuration needs sd_card or ide, and a port_expander):
+DISKS (the configuration needs sd_card or ide and a port_expander, or the
+       1802/Mini Compact Flash card, which takes --ide):
   --sd FILE            insert FILE as the SD card image
   --ide FILE           insert FILE as the IDE/CompactFlash image
   --disk-ro            open the images read-only
@@ -61,6 +62,9 @@ DISKS (the configuration needs sd_card or ide, and a port_expander):
                        instead of failing; an existing file is never overwritten
                        (images are a multiple of 512 bytes, written through to
                        the file and flushed on exit)
+REAL-TIME CLOCK (1802/Mini Expander-RTC card):
+  The clock starts at the host's local time.
+  --rtc TIME           start it at TIME instead (YYYY-MM-DDTHH:MM:SS, 2000-2099)
 CONSOLE UART (when the configuration has a uart):
   stdin/stdout are the UART. On a terminal, stdin is raw (every key goes to the
   guest, including Ctrl-C) and Ctrl-] quits.
@@ -92,6 +96,7 @@ struct Options {
     ide: Option<String>,
     disk_ro: bool,
     create_disk: Option<u64>,
+    rtc: Option<String>,
     help: bool,
 }
 
@@ -141,10 +146,11 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             "--screen" => o.screen = true,
             "--no-stdin" => o.no_stdin = true,
             "--trace-io" => o.trace_io = true,
-        "--sd" => o.sd = Some(val(a)?),
+            "--sd" => o.sd = Some(val(a)?),
             "--ide" => o.ide = Some(val(a)?),
             "--disk-ro" => o.disk_ro = true,
             "--create-disk" => o.create_disk = Some(parse_size(&val(a)?)?),
+            "--rtc" => o.rtc = Some(val(a)?),
             "--dump" | "--disasm" => {
                 let v = val(a)?;
                 let (s, e) = v
@@ -325,6 +331,29 @@ fn device_name(d: MediaDevice) -> &'static str {
         MediaDevice::Ide => "IDE",
     }
 }
+
+/// The host's local time as seconds since 1970, counted as if local time were UTC
+/// (the RTC chip has no time zone: it shows the wall-clock time).
+fn now_as_unix() -> i64 {
+    chrono::Local::now().naive_local().and_utc().timestamp()
+}
+
+/// Set the real-time clock from `--rtc`, or else from `host_now` (see `now_as_unix`).
+/// A machine without a clock ignores the host time and warns about `--rtc`.
+fn set_clock(o: &Options, m: &mut Machine, host_now: i64) -> Result<(), String> {
+    match &o.rtc {
+        Some(t) => {
+            let time: elf2::RtcTime = t.parse().map_err(|e: String| format!("--rtc: {e}"))?;
+            if !m.set_rtc_time(time) {
+                eprintln!("warning: --rtc ignored: the configuration has no real-time clock");
+            }
+        }
+        None => {
+            m.set_rtc_unix(host_now);
+        }
+    }
+    Ok(())
+}
 /// Ctrl-] : leaves the UART console.
 const QUIT_KEY: u8 = 0x1D;
 
@@ -347,6 +376,8 @@ impl Drop for RawMode {
 
 fn run(o: &Options) -> Result<(), String> {
     let mut m = setup(o)?;
+
+    set_clock(o, &mut m, now_as_unix())?;
     let cps = u64::from(m.config().cycles_per_second());
     let slice = cps / 100; // 10 ms of emulated time per pass
     let uart = m.has_console_uart();
@@ -605,6 +636,68 @@ mod tests {
         assert!(m.ide_present());
         drop(m.detach_ide());
         assert_eq!(std::fs::read(&img).unwrap(), vec![0x5Au8; 4096]);
+        let _ = std::fs::remove_file(&img);
+    }
+
+    fn mini_config_path() -> String {
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/mini.json").to_string()
+    }
+
+    fn mini_with(extra: &str) -> (Options, Machine) {
+        let o = parse_args(&args(&format!("--config {} {extra}", mini_config_path()))).unwrap();
+        let m = Machine::new(build_config(&o).unwrap()).unwrap();
+        (o, m)
+    }
+
+    #[test]
+    fn rtc_option_sets_a_fixed_time() {
+        let (o, mut m) = mini_with("--rtc 2024-12-15T14:30:45");
+        assert_eq!(o.rtc.as_deref(), Some("2024-12-15T14:30:45"));
+        set_clock(&o, &mut m, 0).unwrap();
+        assert_eq!(m.rtc_time().unwrap().to_string(), "2024-12-15T14:30:45");
+    }
+
+    #[test]
+    fn without_rtc_option_the_host_time_is_used() {
+        let (o, mut m) = mini_with("");
+        set_clock(&o, &mut m, 1_704_067_200).unwrap(); // 2024-01-01T00:00:00
+        assert_eq!(m.rtc_time().unwrap().to_string(), "2024-01-01T00:00:00");
+    }
+
+    #[test]
+    fn host_time_is_local_wall_clock_time() {
+        let local = chrono::Local::now().naive_local().and_utc().timestamp();
+        assert!((now_as_unix() - local).abs() <= 2);
+    }
+
+    #[test]
+    fn a_bad_rtc_time_is_an_error() {
+        for bad in ["2024-13-01T00:00:00", "1999-12-31T23:59:59", "noon"] {
+            let (o, mut m) = mini_with(&format!("--rtc {bad}"));
+            let e = set_clock(&o, &mut m, 0).unwrap_err();
+            assert!(e.starts_with("--rtc:"), "{e}");
+        }
+    }
+
+    #[test]
+    fn rtc_on_a_machine_without_a_clock_is_only_a_warning() {
+        let o = parse_args(&args("--rtc 2024-12-15T14:30:45")).unwrap();
+        let mut m = Machine::new(build_config(&o).unwrap()).unwrap();
+        set_clock(&o, &mut m, 0).unwrap();
+        assert!(m.rtc_time().is_none());
+    }
+
+    #[test]
+    fn sd_is_refused_on_a_mini_and_ide_goes_to_the_cf_card() {
+        let img = temp("mini.img");
+        let (o, mut m) = mini_with(&format!("--sd {img} --create-disk 1M"));
+        let e = attach_disks(&o, &mut m).unwrap_err();
+        assert!(e.starts_with("--sd") && e.contains("sd_card"), "{e}");
+        let _ = std::fs::remove_file(&img);
+        let (o, mut m) = mini_with(&format!("--ide {img} --create-disk 1M"));
+        attach_disks(&o, &mut m).unwrap();
+        assert!(m.ide_present(), "the CF card takes the --ide image");
+        drop(m.detach_ide());
         let _ = std::fs::remove_file(&img);
     }
 

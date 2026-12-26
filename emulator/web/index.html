@@ -12,6 +12,15 @@
     <span id="status" class="status">loading…</span>
     <label class="opt"><input type="checkbox" id="max-speed"> max speed</label>
     <span id="speed" class="dim"></span>
+    <span id="rtc-box" class="opt" hidden title="The 1802/Mini Expander-RTC card's clock. It is set at power-on; a restored machine keeps the time it was saved with.">
+      clock <span id="rtc-time" class="dim"></span>
+      <select id="rtc-mode" aria-label="clock source">
+        <option value="host">host clock</option>
+        <option value="fixed">fixed time</option>
+      </select>
+      <input id="rtc-fixed" type="text" size="19" placeholder="YYYY-MM-DDTHH:MM:SS" aria-label="fixed clock time" hidden>
+      <button id="rtc-set" title="Set the clock now">Set</button>
+    </span>
   </header>
 
   <main>
@@ -235,6 +244,6 @@
 
   <!-- BUILD VERSION: the ?v= below busts caches of the whole module graph on
        each deploy. build-web.cmd / the Pages workflow stamp a fresh value in. -->
-  <script type="module" src="js/main.js?v=20261224035658"></script>
+  <script type="module" src="js/main.js?v=20261225222229"></script>
 </body>
 </html>

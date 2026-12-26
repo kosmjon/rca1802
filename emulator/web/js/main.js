@@ -139,6 +139,7 @@ function frame() {
     term.update(u);
     updateConsole(u);
     updateDisks(u);
+    updateRtc(u);
     debug.update(u);
     speedLabel.textContent = u.rate ? `${(u.rate * 100).toFixed(0)}% speed` : '';
     showRoms(u.roms);
@@ -492,6 +493,43 @@ function updateConsole(u) {
     );
   });
 }
+// ------------------------------------------------------------------ real-time clock
+// Shown only for a machine with a clock (the 1802/Mini Expander-RTC card). The
+// source is remembered: the host's local time, or a fixed time. The worker sets the
+// clock at each fresh power-on and when Set is clicked; a restored machine keeps
+// its own time.
+const RTC_KEY = 'elf2.rtc';
+function rtcChoice() {
+  const saved = JSON.parse(localStorage.getItem(RTC_KEY) || 'null');
+  return { mode: saved && saved.mode === 'fixed' ? 'fixed' : 'host', time: (saved && saved.time) || '' };
+}
+{
+  const c = rtcChoice();
+  $('rtc-mode').value = c.mode;
+  $('rtc-fixed').value = c.time;
+  $('rtc-fixed').hidden = c.mode !== 'fixed';
+  const save = () => {
+    const choice = { mode: $('rtc-mode').value, time: $('rtc-fixed').value.trim() };
+    localStorage.setItem(RTC_KEY, JSON.stringify(choice));
+    return choice;
+  };
+  $('rtc-mode').addEventListener('change', () => {
+    const fixed = $('rtc-mode').value === 'fixed';
+    $('rtc-fixed').hidden = !fixed;
+    // Start a fixed time from what the clock shows, so it is easy to edit.
+    if (fixed && !$('rtc-fixed').value) $('rtc-fixed').value = $('rtc-time').textContent.replace(' ', 'T');
+    if (!fixed) send({ type: 'rtc', rtc: save() });
+    else save();
+  });
+  $('rtc-set').addEventListener('click', () => send({ type: 'rtc', rtc: save() }));
+  $('rtc-fixed').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') send({ type: 'rtc', rtc: save() });
+  });
+}
+function updateRtc(u) {
+  $('rtc-box').hidden = !u.rtc;
+  if (u.rtc) $('rtc-time').textContent = u.rtc.replace('T', ' ');
+}
 // ------------------------------------------------------------------ options, terminal
 $('max-speed').addEventListener('change', (e) => send({ type: 'speed', max: e.target.checked }));
 $('term-clear').addEventListener('click', () => send({ type: 'term-clear' }));
@@ -804,6 +842,6 @@ async function initialConfig() {
 
 setStatus('starting…');
 initialConfig().then((config) => {
-  send({ type: 'init', config, fresh: params.get('fresh') === '1' });
+  send({ type: 'init', config, fresh: params.get('fresh') === '1', rtc: rtcChoice() });
 });
 $('front-panel').focus();

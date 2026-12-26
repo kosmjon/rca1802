@@ -121,3 +121,5 @@ mod tests_mini_cf;
 mod tests_mini_rtc;
 #[cfg(test)]
 mod tests_mini_bank;
+#[cfg(test)]
+mod tests_mini_snapshot;

@@ -61,7 +61,7 @@ Rebuild step 1 whenever the web emulator or the debug core changes.
 | `config` | Emulator configuration JSON. Default: the stock Elf II. |
 | `roms` | ROM images, each a path or `{ "file": ..., "base": "F000" }`. |
 | `entry` | Hex address or symbol to start at; `LBR entry` is keyed in at 0000. Default: the lowest loaded address, unless that is 0000. `"none"` leaves 0000 alone. |
-| `sd`, `ide` | Disk images (a multiple of 512 bytes) for a configuration with an `sd_card` or `ide` drive, such as `config/fuzix.json`. With `"target": "standalone"` writes go through to the file. In the emulator panel the image is a copy in memory and writes are **not** saved. |
+| `sd`, `ide` | Disk images (a multiple of 512 bytes) for a configuration with an `sd_card` or `ide` drive, such as `config/fuzix.json`. On an 1802/Mini configuration `ide` goes to the Compact Flash card and `sd` is refused. With `"target": "standalone"` writes go through to the file. In the emulator panel the image is a copy in memory and writes are **not** saved. |
 | `diskReadOnly` | Write-protect the `sd` and `ide` images. |
 | `stopOnEntry` | Stop before the first instruction (default true). |
 | `scrt` | The program uses SCRT (`SEP R4` + address to call, `SEP R5` to return); default true. |
@@ -132,3 +132,22 @@ left unmapped.
   same address, a stop in the window shows the lines of whichever listing was loaded last. Tagging each
   listing and symbol file with its bank is the follow-up; wait for real banked programs with
   listings to decide the shape (one listing per process, or per bank).
+
+## Debugging the 1802/Mini (`config/mini.json`, `config/mini-rom.json`)
+
+The Mini presets model real 1802/Mini cards (Processor, Expander-RTC, CDP1854 serial,
+Compact Flash) plus the bank card. `mini.json` runs programs from RAM at 0000; `mini-rom.json`
+has the reset mirror on, for the Mini/ROM image at 8000 (pass it in `roms` with `"base": "8000"`).
+
+* `"ide"` is the Compact Flash image. There is no SD card.
+* The console is the CDP1854 (ports 6 and 7). What the program sends appears in the Debug
+  Console, and a `>` line types into it.
+* The bank card has 8 banks of 32K in 8000-FFFF. `BANK`, `b<N>:` references, `bankImages`
+  and `bank==N` conditions work as on the Fuzix machine, with two differences:
+  * Bank 0 is the card's own RAM, not the Processor card's low RAM.
+  * The card is off after reset, and `BANK` shows its latch (0). While the card is off,
+    8000-FFFF is the Processor card's high socket, which holds ROM only: put code there with
+    `roms`. A `bankImages` image always goes to the card.
+* The real-time clock: in the emulator panel (`"target": "webview"`) it is set as the page
+  sets it (host clock or the fixed time chosen there). With `"target": "standalone"` it
+  starts at the configuration's `rtc_start` (2000-01-01 by default).

@@ -939,6 +939,140 @@ STACK   EQU 0x01FF
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    // ---------------------------------------------------------------- 1802/Mini
+
+    fn mini_config() -> String {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../config/mini.json")
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// A launch of the test program on the 1802/Mini preset with extra arguments.
+    fn mini_launch(tag: &str, extra: Value) -> (Rig, Vec<Value>) {
+        let mut r = Rig::new(tag);
+        r.body("initialize", json!({}));
+        let mut args = json!({
+            "program": r.dir.join("prog.hex").to_string_lossy(),
+            "config": mini_config(),
+            "fast": true,
+        });
+        for (k, v) in extra.as_object().unwrap() {
+            args[k] = v.clone();
+        }
+        let msgs = r.req("launch", args);
+        (r, msgs)
+    }
+
+    #[test]
+    fn a_mini_launch_puts_the_ide_image_in_the_cf_card_and_shows_the_bank() {
+        let ide = std::env::temp_dir().join(format!("dap1802-minicf-{}.img", std::process::id()));
+        std::fs::write(&ide, vec![0u8; 64 * 512]).unwrap();
+        let (mut r, msgs) = mini_launch("minicf", json!({"ide": ide.to_string_lossy()}));
+        assert!(msgs.iter().any(|m| m["event"] == "initialized"), "{msgs:?}");
+        r.req("configurationDone", json!({}));
+        assert_eq!(r.wait_stop(), "entry");
+        let vars = r.body("variables", json!({"variablesReference": 1}));
+        let bank = vars["variables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["name"] == "BANK")
+            .expect("a BANK variable on a Mini with the bank card");
+        assert_eq!(bank["value"], "0");
+        let regs = r.body("rca1802/registers", json!({}));
+        assert_eq!(regs["banked"], true);
+        assert_eq!(regs["banks"], 8, "256K on the bank card");
+        // b<N>: writes and reads a bank of the card without switching it on.
+        r.body(
+            "writeMemory",
+            json!({"memoryReference": "b5:0x8000", "data": b64_encode(&[0x5A, 0xA5])}),
+        );
+        let m = r.body(
+            "readMemory",
+            json!({"memoryReference": "b5:0x8000", "count": 2}),
+        );
+        assert_eq!(
+            b64_decode(m["data"].as_str().unwrap()).unwrap(),
+            [0x5A, 0xA5]
+        );
+        let m = r.body(
+            "readMemory",
+            json!({"memoryReference": "b4:0x8000", "count": 2}),
+        );
+        assert_eq!(b64_decode(m["data"].as_str().unwrap()).unwrap(), [0, 0]);
+        drop(r);
+        let _ = std::fs::remove_file(&ide);
+    }
+
+    #[test]
+    fn mini_bank_images_and_bank_conditions_use_the_bank_card() {
+        let dir = std::env::temp_dir().join(format!("dap1802-minib-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("b7.bin"), [0xB7, 0x77]).unwrap();
+        let (mut r, msgs) = mini_launch(
+            "minibimg",
+            json!({"bankImages": [
+                {"file": dir.join("b7.bin").to_string_lossy(), "bank": 7, "loadAddress": "9000"},
+            ]}),
+        );
+        assert!(msgs.iter().any(|m| m["event"] == "initialized"), "{msgs:?}");
+        let m = r.body(
+            "readMemory",
+            json!({"memoryReference": "b7:0x9000", "count": 2}),
+        );
+        assert_eq!(
+            b64_decode(m["data"].as_str().unwrap()).unwrap(),
+            [0xB7, 0x77]
+        );
+
+        // The card is off after reset with its latch at 0: bank==0 stops, bank==3 does not.
+        let main_bp = |r: &mut Rig, cond: &str| {
+            let path = r.dir.join("prog.asm").to_string_lossy().into_owned();
+            let line = r.src_line("MAIN    LDI");
+            r.body(
+                "setBreakpoints",
+                json!({"source": {"path": path}, "breakpoints": [{"line": line, "condition": cond}]}),
+            )
+        };
+        r.req("configurationDone", json!({}));
+        assert_eq!(r.wait_stop(), "entry");
+        main_bp(&mut r, "bank==3");
+        r.body("continue", json!({"threadId": 1}));
+        assert_eq!(r.wait_stop(), "pause", "ran on to IDL");
+        let (mut r, _) = mini_launch("minibp0", json!({}));
+        r.req("configurationDone", json!({}));
+        assert_eq!(r.wait_stop(), "entry");
+        main_bp(&mut r, "bank==0");
+        r.body("continue", json!({"threadId": 1}));
+        assert_eq!(r.wait_stop(), "breakpoint");
+
+        // A bank past the 256K fitted is refused.
+        let (_, msgs) = mini_launch(
+            "minibad",
+            json!({"bankImages": [
+                {"file": dir.join("b7.bin").to_string_lossy(), "bank": 8, "loadAddress": "8000"},
+            ]}),
+        );
+        let resp = msgs.iter().find(|m| m["type"] == "response").unwrap();
+        assert_eq!(resp["success"], false, "{msgs:?}");
+        assert!(
+            resp["message"].as_str().unwrap().contains("not fitted"),
+            "{msgs:?}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_sd_image_is_refused_on_a_mini() {
+        let sd = std::env::temp_dir().join(format!("dap1802-minisd-{}.img", std::process::id()));
+        std::fs::write(&sd, vec![0u8; 1 << 20]).unwrap();
+        let (_, msgs) = mini_launch("minisd", json!({"sd": sd.to_string_lossy()}));
+        let resp = msgs.iter().find(|m| m["type"] == "response").unwrap();
+        assert_eq!(resp["success"], false, "{msgs:?}");
+        let _ = std::fs::remove_file(&sd);
+    }
+
     #[test]
     fn bad_disk_images_fail_the_launch_with_a_clear_message() {
         let mut r = Rig::new("baddisk");

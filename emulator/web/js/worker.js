@@ -19,6 +19,8 @@
 //   {type: 'disk-eject', device} / {type: 'disk-download', device}
 //   {type: 'disk-read-only', device, on} / {type: 'disk-delete', name} / {type: 'disk-library'}
 //   {type: 'console-input', text}          UART console: keys (ANSI sequences) and paste
+//   {type: 'rtc', rtc: {mode, time}}       real-time clock source ('host' or 'fixed' at time); sets it now
+//                                          (init also takes rtc; it is applied at every fresh power-on)
 //   {type: 'speed', max}                   max-speed mode
 //   {type: 'load', name, base, bytes, hex} load a program into RAM
 //   {type: 'rom-add', name, base, bytes}   add a ROM (loaded now, stored for later)
@@ -40,7 +42,8 @@
 // Messages to the page:
 //   {type: 'ready', version, cps, restored}
 //   {type: 'update', ...}                  about 60 per second; with a console UART,
-//                                          uart = true and uartOut = bytes it transmitted since the last update
+//                                          uart = true and uartOut = bytes it transmitted since the last update;
+//                                          rtc = the clock's time (YYYY-MM-DDTHH:MM:SS), or null without a clock
 //   {type: 'disk-library', images: [{name, size}]}   the saved disk images
 //   {type: 'roms', roms, missing}          stored ROMs and ROMs the config lacks
 //   {type: 'config-ok', config}            a new configuration was accepted
@@ -80,6 +83,7 @@ const diskActivity = { sd: false, ide: false };
 let flushing = null;
 let dapBuilding = false;   // a debug session's machine is being built: leave the saved disks alone
 let termOut = [];          // bytes the UART transmitted since the last update
+let rtcSetting = { mode: 'host', time: '' };   // where the real-time clock is set from
 let rateCycles = 0;
 let rateStart = 0;
 let rate = 0;
@@ -129,6 +133,7 @@ function sendUpdate() {
     printerText,
     pending: emu.term_pending(),
     uart: emu.uart_fitted(),
+    rtc: emu.rtc_fitted() ? emu.rtc_time() : null,
     disks: diskStatus(),
     uartOut,
     // Running from an address with no RAM or ROM: the CPU is executing FF bytes.
@@ -361,6 +366,30 @@ function noteEvent(e) {
   else if (kind === 8) printerDirty = true; // PrinterChar: paper changed
   else if (kind === 12) diskActivity[(e & 0xFF) === 1 ? 'ide' : 'sd'] = true; // DiskActivity
   else if (kind === 11) post({ type: 'error', msg: `The ${(e & 0xFF) === 1 ? 'IDE' : 'SD'} disk image could not be read or written; the guest saw an error.` });
+  // BusConflict: reported once until a memory card is switched on or off again.
+  else if (kind === 14) post({ type: 'error', msg: `Bus conflict at ${hex4(e & 0xFFFF)}: the bank card and the Expander memory both answer this address. The bank card wins; on real cards they would fight.` });
+}
+
+// ------------------------------------------------------------------ real-time clock
+// The host's local time as seconds since 1970, counted as if local time were UTC
+// (the clock chip has no time zone: it shows the wall-clock time).
+function hostClockSeconds() {
+  const now = new Date();
+  return Math.floor((now.getTime() - now.getTimezoneOffset() * 60000) / 1000);
+}
+
+// Set the clock from the chosen source. Machines without a clock ignore this.
+function applyRtc() {
+  if (!emu.rtc_fitted()) return;
+  if (rtcSetting.mode === 'fixed') {
+    try {
+      emu.set_rtc_time(String(rtcSetting.time || '').trim());
+    } catch (e) {
+      post({ type: 'error', msg: `Clock not set: ${errorText(e)}` });
+    }
+  } else {
+    emu.set_rtc_unix(hostClockSeconds());
+  }
 }
 
 // ------------------------------------------------------------------ persistence
@@ -539,6 +568,9 @@ async function powerOn(useSnapshot) {
       }
     }
   }
+  // A fresh machine's clock is set now. A restored one keeps the time it was saved
+  // with, and its sub-second phase, so it does not jump.
+  if (!restored) applyRtc();
   if (!restored && db) {
     for (const r of await getAllRoms(db)) {
       if (!r.enabled) continue;
@@ -797,6 +829,10 @@ async function handle(m) {
       }
       break;
     case 'console-input': emu.term_paste(m.text); break;   // UART console keys and paste
+    case 'rtc':
+      if (m.rtc) rtcSetting = { mode: m.rtc.mode === 'fixed' ? 'fixed' : 'host', time: String(m.rtc.time || '') };
+      applyRtc();
+      break;
     case 'speed': maxSpeed = !!m.max; break;
     case 'continue': stoppedAt = -1; lastStoppedAt = -1; paused = false; break;
     case 'stop': paused = true; break;
@@ -911,6 +947,7 @@ self.onmessage = (ev) => {
         // init() loads elf2_wasm_bg.wasm next to the glue module.
         wasm = await init();
         config = m.config || '{}';
+        if (m.rtc) rtcSetting = { mode: m.rtc.mode === 'fixed' ? 'fixed' : 'host', time: String(m.rtc.time || '') };
         try {
           db = await openDb();
         } catch (e) {

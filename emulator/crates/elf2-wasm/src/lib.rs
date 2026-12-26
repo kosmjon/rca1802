@@ -10,9 +10,9 @@ use elf2::{
     BlockStore, Config, Event, Machine, MediaDevice, MemStore, StopReason, StoreError, Switch,
     BLOCK_SIZE,
 };
+use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
-use serde_json::json;
 use wasm_bindgen::prelude::*;
 
 #[cfg(feature = "dap")]
@@ -350,10 +350,7 @@ pub fn pack(e: &Event) -> u32 {
         Event::StoreError(d) => (EventKind::StoreError, u32::from(d == MediaDevice::Ide)),
         Event::DiskActivity(d) => (EventKind::DiskActivity, u32::from(d == MediaDevice::Ide)),
         Event::Io {
-            port,
-            value,
-            write,
-            ..
+            port, value, write, ..
         } => (
             EventKind::Io,
             (u32::from(write) << 16) | (u32::from(port) << 8) | u32::from(value),
@@ -669,13 +666,18 @@ impl Emulator {
     /// Block numbers the guest wrote since the last call.
     pub fn take_dirty_blocks(&mut self, device: u8) -> Vec<u32> {
         self.disk(device).map_or_else(Vec::new, |d| {
-            d.borrow_mut().take_dirty().into_iter().map(|b| b as u32).collect()
+            d.borrow_mut()
+                .take_dirty()
+                .into_iter()
+                .map(|b| b as u32)
+                .collect()
         })
     }
 
-    /// Number of blocks written since the last 	ake_dirty_blocks.
+    /// Number of blocks written since the last `take_dirty_blocks`.
     pub fn dirty_block_count(&self, device: u8) -> u32 {
-        self.disk(device).map_or(0, |d| d.borrow().dirty_count() as u32)
+        self.disk(device)
+            .map_or(0, |d| d.borrow().dirty_count() as u32)
     }
 
     /// Write-protect or unprotect the inserted image.
@@ -708,6 +710,33 @@ impl Emulator {
     /// A console UART is fitted (the page then shows the ANSI/VT100 console).
     pub fn uart_fitted(&self) -> bool {
         self.m.has_console_uart()
+    }
+
+    // ---------------------------------------------------------------- real-time clock
+
+    /// The machine has a real-time clock (the 1802/Mini Expander-RTC card).
+    pub fn rtc_fitted(&self) -> bool {
+        self.m.rtc_time().is_some()
+    }
+
+    /// The clock's time as `YYYY-MM-DDTHH:MM:SS`, or an empty string without a clock.
+    pub fn rtc_time(&self) -> String {
+        self.m
+            .rtc_time()
+            .map_or_else(String::new, |t| t.to_string())
+    }
+
+    /// Set the clock from seconds since 1970 (a host passes local time as if it were
+    /// UTC). False without a clock or outside 2000-2099.
+    pub fn set_rtc_unix(&mut self, secs: f64) -> bool {
+        self.m.set_rtc_unix(secs as i64)
+    }
+
+    /// Set the clock from `YYYY-MM-DDTHH:MM:SS`. False without a clock; an error if
+    /// the text is not a time in 2000-2099.
+    pub fn set_rtc_time(&mut self, text: &str) -> Result<bool, JsError> {
+        let t: elf2::RtcTime = text.parse().map_err(|e: String| JsError::new(&e))?;
+        Ok(self.m.set_rtc_time(t))
     }
     /// Bytes still waiting to reach the Elf II (serial queue, or UART FIFO and host queue).
     pub fn term_pending(&self) -> u32 {
@@ -1110,6 +1139,30 @@ mod tests {
     }
 
     #[test]
+    fn rtc_bindings_set_and_read_the_mini_clock() {
+        let mut e = Emulator::new(include_str!("../../../config/mini.json")).unwrap();
+        assert!(e.rtc_fitted());
+        assert_eq!(
+            e.rtc_time(),
+            "2000-01-01T00:00:00",
+            "the configured start time"
+        );
+        assert!(e.set_rtc_time("2024-12-15T14:30:45").unwrap());
+        assert_eq!(e.rtc_time(), "2024-12-15T14:30:45");
+        // Bad text, or a year outside 2000-2099, gives a JsError, which only a wasm
+        // target can build; the parser's own tests cover those cases.
+        // 2024-01-01T00:00:00 is 1704067200 seconds after 1970.
+        assert!(e.set_rtc_unix(1_704_067_200.0));
+        assert_eq!(e.rtc_time(), "2024-01-01T00:00:00");
+
+        let mut plain = Emulator::new("{}").unwrap();
+        assert!(!plain.rtc_fitted());
+        assert_eq!(plain.rtc_time(), "");
+        assert!(!plain.set_rtc_unix(1_704_067_200.0));
+        assert!(!plain.set_rtc_time("2024-01-01T00:00:00").unwrap());
+    }
+
+    #[test]
     fn video_pointers() {
         let e = Emulator::new("{}").unwrap();
         assert_ne!(e.pixie_frame_ptr(), 0);
@@ -1174,4 +1227,5 @@ mod tests {
     fn bus_conflict_is_packed_with_its_address() {
         let e = Event::BusConflict { addr: 0x8123 };
         assert_eq!((pack(&e) >> 24, pack(&e) & 0xFF_FFFF), (14, 0x8123));
-    }}
+    }
+}

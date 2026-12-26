@@ -12,6 +12,8 @@ path = "src/main.rs"
 [dependencies]
 elf2 = { workspace = true }
 crossterm = { version = "0.28", default-features = false, features = ["windows"] }
+# Local time for the real-time clock (the RTC keeps local time, as a DOS-era clock does).
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [dev-dependencies]
 asm1802 = { workspace = true }
