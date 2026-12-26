@@ -43,9 +43,9 @@
 ;   W n        Print n lines from the cursor (default 1).
 ;   K n        Delete n lines at the cursor (default 1).
 ;   P          Run the program from the start.
-;   S          Send the program text, byte by byte with a LF after each CR, to the
-;              monitor routine at #81A4.
-;   L          Read text from the monitor routine at #8140 and append it at the end
+;   S          Save to Cassette Send the program text, byte by byte with a LF
+;              after each CR, to the monitor routine at #81A4.
+;   L          Load Read text from the monitor routine at #8140 and append it at the end
 ;              of the program, dropping LFs, until an ETX arrives.
 ;   M          Jump to the monitor at #F000.
 ; Line entry keys: BS (#08) deletes a character, CTRL-X (#18) cancels the line,
