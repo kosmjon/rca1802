@@ -171,7 +171,9 @@ little-endian. Reset: status 50, mode 8-bit on.
   exchange returns FF.
 - **IDE.** One drive. Selecting drive 1 reads as no device (status 00, registers read
   00). With no image attached, drive 0's status reads 00 but its scratch registers
-  still read back. IDENTIFY strings are plain ASCII in byte order. Words 82 and 83
+  still read back. IDENTIFY strings are in ATA order, as on a real drive: two
+  characters to a word, the first in the high byte, so swap each byte pair to read
+  them (the model is `ELF2 EMULATED DISK`, the serial `ELF2-0001`). Words 82 and 83
   are 0000, so a driver will not use a write cache. Addresses past the end give ERR
   with IDNF; unknown commands give ERR with ABRT; CHS addressing is refused.
 - **Media.** Images can be inserted and removed while the machine runs. Inserting

@@ -276,7 +276,11 @@ is set. S. A device in "group n" answers when bit n of the register is set.
 ## 8. Remaining unknowns (validate on real cards, spec task 9)
 
 1. Polarity and exact function of the 1854 handshake-output bit and the ES input
-   (status bit 4).
+   (status bit 4). ES: B, settled by Mini/BIOS 2.4.0 (its UART output routine at
+   FB17 waits for status bits 7 and 4 both set), so ES = 1 means the peer is ready
+   to receive; the model reads 1. Found by the BIOS conformance test, which hung on
+   the first echo while ES read 0. Still `?`: the handshake output's polarity, and
+   what ES reads with no cable.
 2. Whether the RTC read-back buffer on BUS6 returns the interrupt-enable bit.
 3. CF interrupt gating (INT_EN, ZERO, INTRQ) and whether INTRQ is the raw CF line.
    The model raises INTRQ on a command write and at the end of a DMA transfer, clears

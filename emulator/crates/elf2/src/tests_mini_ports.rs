@@ -336,6 +336,60 @@ fn decode_table() -> String {
     s
 }
 
+/// Rows of the "Port map" table in `docs/mini-hardware.md`: (port, group, device).
+fn documented_port_map() -> Vec<(u8, GroupSel, String)> {
+    let doc = include_str!("../../../docs/mini-hardware.md");
+    let section = doc
+        .split("\n## Port map")
+        .nth(1)
+        .expect("mini-hardware.md has a \"## Port map\" section");
+    let section = section.split("\n## ").next().unwrap();
+    let mut rows = Vec::new();
+    for line in section.lines().filter(|l| l.starts_with('|')) {
+        let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
+        let Ok(port) = cells[0].parse::<u8>() else {
+            continue; // the header and the separator
+        };
+        assert_eq!(cells.len(), 5, "port map row: {line}");
+        let group = match cells[1] {
+            "all" => GroupSel::All,
+            g => GroupSel::Group(g.parse().unwrap_or_else(|_| panic!("group in: {line}"))),
+        };
+        let device = cells[4].trim_matches('`').to_string();
+        rows.push((port, group, device));
+    }
+    assert!(!rows.is_empty(), "no rows in the port map table");
+    rows
+}
+
+#[test]
+fn the_port_map_in_mini_hardware_md_matches_the_preset() {
+    let m = Machine::new(Config::from_json(include_str!("../../../config/mini.json")).unwrap())
+        .unwrap();
+    let rows = documented_port_map();
+    for reg in [0u8, 1, 2, 4, 8, 3, 15] {
+        for port in 1..=7u8 {
+            let documented: Vec<&str> = rows
+                .iter()
+                .filter(|(p, g, _)| *p == port && g.matches(reg))
+                .map(|(_, _, d)| d.as_str())
+                .collect();
+            assert!(
+                documented.len() <= 1,
+                "port {port}, group register {reg:X}: the doc lists {documented:?}"
+            );
+            let documented = documented.first().copied().unwrap_or("none");
+            for dir in [Dir::In, Dir::Out] {
+                assert_eq!(
+                    m.sys.ports.resolve(dir, port, reg).name(),
+                    documented,
+                    "port {port} {dir:?} with group register {reg:X}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn mini_port_map_matches_golden() {
     let actual = decode_table();

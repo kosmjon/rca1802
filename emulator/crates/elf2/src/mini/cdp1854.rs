@@ -92,13 +92,14 @@ impl Cdp1854 {
     }
 
     /// /CLEAR: control, status, receive register and interrupt flip-flop reset; a
-    /// character in the middle of transmission is lost. The clock rate is not
-    /// part of the chip and is kept. Text still waiting in the host queue is
-    /// dropped, like the generic UART's.
+    /// character in the middle of transmission is lost. The clock rate and the ES
+    /// input level are not chip state and are kept. Text still waiting in the host
+    /// queue is dropped, like the generic UART's.
     pub(crate) fn reset(&mut self) {
-        let clk = self.clk;
+        let (clk, es) = (self.clk, self.es);
         *self = Cdp1854::new();
         self.clk = clk;
+        self.es = es;
     }
 
     /// Set the 16x clock period (machine cycles `<< Q`; 0 = instantaneous).
@@ -300,9 +301,8 @@ impl Cdp1854 {
         self.control
     }
 
-    /// The external status input (status bit 4); a host hook for the handshake
-    /// input, not yet connected.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// The external status input (status bit 4): on the Mini serial card, the peer's
+    /// handshake line. The card sets it to 1 (see `Mini1854::new`).
     pub(crate) fn set_external_status(&mut self, level: bool) {
         self.es = level;
     }

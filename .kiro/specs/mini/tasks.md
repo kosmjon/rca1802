@@ -161,22 +161,37 @@ and behaves as before for existing configs.
     `Machine::peek_claimants` is not exposed in DAP (optional; left for later).
     - _Requirements: 9.4_
 
-- [ ] 8. Documentation and conformance (stage 8)
-  - [ ] 8.1 `docs/mini-hardware.md` with a test that the port table in the doc
-    matches the code. (M)
+- [x] 8. Documentation and conformance (stage 8)
+  - [x] 8.1 `docs/mini-hardware.md` with a test that the port table in the doc
+    matches the code. (M) Test:
+    `tests_mini_ports::the_port_map_in_mini_hardware_md_matches_the_preset` (checks
+    `mini.json` for every group register value; shown to fail on a wrong row).
     - _Requirements: 10.1, 10.4_
-  - [ ] 8.2 Mini BIOS conformance test (skips if the ROM is absent) and
+  - [x] 8.2 Mini BIOS conformance test (skips if the ROM is absent) and
     `reference/mini/README.md` on obtaining the image. (M)
+    `crates/elf2/tests/mini_bios.rs`, on `mini-rom.json`, image from
+    `reference/mini/mini.bin` or `MINI_ROM`. Passes with a Mini/ROM 4.8.2 / BIOS 2.4.0
+    image: banner, CDP1802 at a measured 4.000 MHz, UART, RTC, 32 KB RAM, 1 MB CF.
+    Findings: (1) the BIOS sends only while the 1854's ES input is 1, so the model now
+    reads ES = 1 (golden port map: `INP 7` C0 -> D0 on the Mini presets); (2) the
+    drive's IDENTIFY strings were in plain byte order and the BIOS expects ATA word
+    order; the drive now uses ATA order for both the Mini and the Fuzix machine
+    (`fuzix-hardware.md` updated) and the test checks `Disk: 1 MB CF (ELF2 EMULATED
+    DISK)`; (3) the image's own checksum was wrong because of the build's `hexdump`
+    (README has the fix).
     - _Requirements: 10.2_
-  - [ ] 8.3 Mini variant of the smoke ROM on `mini.json`: bank switching, CF
-    sector round trip by PIO and DMA, RTC tick. (M)
+    - _Requirements: 10.2_
+  - [x] 8.3 Mini variant of the smoke ROM on `mini.json`: bank switching, CF
+    sector round trip by PIO and DMA, RTC tick. (M) `tests/programs/mini_smoke.asm`,
+    test `crates/asm1802/tests/mini_smoke.rs`; also the RTC as interrupts and the 1854.
     - _Requirements: 10.3_
-  - [ ] 8.4 Bank-card hardware notes for the PCB design (pins, MEN, TPA latch,
-    decode, timing). (S)
+  - [x] 8.4 Bank-card hardware notes for the PCB design (pins, MEN, TPA latch,
+    decode, timing). (S) The "Bank card hardware" section of `docs/mini-hardware.md`;
+    the timing items are marked ? there and are checks D2 and D5 of the validation doc.
     - _Requirements: 10.4_
 
 - [ ] 9. Real-card validation (stage 9)
-  - [ ] 9.1 Write `docs/mini-validation.md`: per `?` item, the on-hardware check
+  - [x] 9.1 Write `docs/mini-validation.md`: per `?` item, the on-hardware check
     and the expected value. (S)
     - _Requirements: 11.2_
   - [ ] 9.2 When the cards arrive: run the checks, record results, correct the
@@ -190,7 +205,9 @@ and behaves as before for existing configs.
 - Hefner SPI-DMA card for SD storage.
 - Fuzix kernel platform for the Mini bank card.
 
-## Progress note (task 7 in progress)
+## Progress note
+
+Tasks 0-8 are done. 9.1 is done; 9.2 waits for the cards.
 
 Task 7 is done and tested; 7.3 was checked in a browser. `bench_memory_hot_path`
 (release) on the new machine: best of 5 = 2.061 s for 200M machine cycles (2.10 s

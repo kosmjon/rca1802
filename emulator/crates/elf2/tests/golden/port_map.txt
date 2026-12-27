@@ -101,7 +101,7 @@ INP 3: ret=00
 INP 4: ret=6C
 INP 5: ret=60
 INP 6: ret=00
-INP 7: ret=C0
+INP 7: ret=D0
 OUT 1: -
 OUT 2: -
 OUT 3: -
@@ -117,7 +117,7 @@ INP 3: ret=00
 INP 4: ret=6C
 INP 5: ret=60
 INP 6: ret=00
-INP 7: ret=C0
+INP 7: ret=D0
 OUT 1: -
 OUT 2: -
 OUT 3: -

@@ -48,9 +48,14 @@ impl Mini1854 {
             .iter()
             .position(|&b| b == cfg.default_baud)
             .unwrap_or(10) as u8;
+        // ES (status bit 4) is the peer's handshake input. Mini/BIOS sends only while
+        // it is 1 (its output routine waits for THRE and ES), so 1 is "the peer is
+        // ready to receive". The host terminal always is.
+        let mut chip = Cdp1854::new();
+        chip.set_external_status(true);
         let mut s = Mini1854 {
             cfg: *cfg,
-            chip: Cdp1854::new(),
+            chip,
             cps,
             jumper_code,
             code: 0,

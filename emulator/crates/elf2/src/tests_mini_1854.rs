@@ -337,6 +337,17 @@ fn clear_drops_pending_text() {
 }
 
 #[test]
+fn the_peer_is_always_ready_to_receive() {
+    // ES (status bit 4) is the peer's handshake input; Mini/BIOS sends only while it
+    // is 1 (its output routine waits for THRE and ES). The host terminal is always
+    // ready, through /CLEAR too.
+    let mut m = machine(Mini1854Config::default());
+    assert_eq!(m.sys.inp(STATUS) & 0x10, 0x10);
+    clear(&mut m);
+    assert_eq!(m.sys.inp(STATUS) & 0x90, 0x90, "THRE and ES after /CLEAR");
+}
+
+#[test]
 fn the_machine_reports_a_console() {
     assert!(machine(Mini1854Config::default()).has_console_uart());
     assert!(!Machine::new(Config::default()).unwrap().has_console_uart());

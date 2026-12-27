@@ -293,7 +293,7 @@ impl Ide {
             self.buf[2 * i] = *v as u8;
             self.buf[2 * i + 1] = (*v >> 8) as u8;
         }
-        // Strings are plain ASCII in byte order (no word swapping).
+        // Strings in ATA order, as real drives give them (see `put_ascii`).
         put_ascii(&mut self.buf[20..40], "ELF2-0001");
         put_ascii(&mut self.buf[54..94], "ELF2 EMULATED DISK");
         self.pos = 0;
@@ -376,10 +376,16 @@ impl Default for Ide {
     }
 }
 
+/// An IDENTIFY string in ATA order: space-padded, two characters to a word with the
+/// first in the high byte. The buffer holds each word low byte first, so each pair
+/// of characters is stored swapped (a driver swaps them back, as real drives need).
 fn put_ascii(dst: &mut [u8], s: &str) {
     dst.fill(b' ');
     for (d, c) in dst.iter_mut().zip(s.bytes()) {
         *d = c;
+    }
+    for pair in dst.as_chunks_mut::<2>().0 {
+        pair.swap(0, 1);
     }
 }
 
@@ -740,15 +746,26 @@ mod tests {
         assert_eq!(w[53] & 1, 1);
     }
 
+    /// Undo the ATA word order: swap each pair of bytes.
+    fn ata_string(b: &[u8]) -> String {
+        let mut s: Vec<u8> = b.to_vec();
+        for pair in s.as_chunks_mut::<2>().0 {
+            pair.swap(0, 1);
+        }
+        String::from_utf8(s).unwrap()
+    }
+
     #[test]
-    fn identify_strings_are_plain_ascii_in_byte_order() {
+    fn identify_strings_are_in_ata_word_order() {
         let mut d = drive(64);
         wr(&mut d, DEV, 0xE0);
         wr(&mut d, CMD, CMD_IDENTIFY);
         let b = sector(&mut d);
-        assert_eq!(&b[54..72], b"ELF2 EMULATED DISK");
-        assert_eq!(b[72], b' ');
-        assert_eq!(&b[20..29], b"ELF2-0001");
+        // Word 27 holds "EL": 'E' in the high byte, read second.
+        assert_eq!(&b[54..58], b"LE2F");
+        assert_eq!(ata_string(&b[54..94]).trim_end(), "ELF2 EMULATED DISK");
+        assert_eq!(ata_string(&b[54..94]).len(), 40, "padded with spaces");
+        assert_eq!(ata_string(&b[20..40]).trim_end(), "ELF2-0001");
     }
 
     #[test]
