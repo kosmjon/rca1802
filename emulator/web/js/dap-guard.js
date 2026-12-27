@@ -5,7 +5,7 @@
 
 export const DAP_BLOCKED = new Set([
   // RUN, LOAD and MP (hidden while attached; the R, L and M keys would still send them)
-  'switch',
+  'switch', 'reset-in',
   // web debugger
   'continue', 'stop', 'step', 'debug-reset', 'debug-open', 'dis-at', 'mem-at',
   'bp', 'set-reg', 'poke', 'serial-clear',
@@ -18,7 +18,7 @@ export const DAP_BLOCKED = new Set([
 // The blocked messages a user can trigger from a control that is still visible
 // (a dropped file, say). These get an explanation; the rest are ignored silently.
 export const DAP_EXPLAIN = new Set([
-  'load', 'rom-add', 'rom-enable', 'rom-remove', 'power-cycle', 'boot-f000',
+  'load', 'rom-add', 'rom-enable', 'rom-remove', 'power-cycle', 'boot-f000', 'reset-in',
 ]);
 
 export const DAP_BLOCKED_MESSAGE = 'VS Code is debugging this machine. End the debug session to use this.';

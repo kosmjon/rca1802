@@ -50,6 +50,10 @@ export class FrontPanel {
     this.swButtons = ['sw-run', 'sw-load', 'sw-mp'].map((id) => document.getElementById(id));
     this.swButtons.forEach((b, i) => b.addEventListener('click', () => this.toggle(i)));
 
+    // One click: reset with IN held (the worker lets IN go shortly after).
+    document.getElementById('btn-reset-in')
+      .addEventListener('click', () => this.send({ type: 'reset-in' }));
+
     const inBtn = document.getElementById('btn-in');
     this.inBtn = inBtn;
     inBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); this.setIn(true); });

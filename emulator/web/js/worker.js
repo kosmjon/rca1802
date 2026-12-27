@@ -10,6 +10,7 @@
 //   {type: 'init', config, fresh}          start; fresh = ignore the saved snapshot
 //   {type: 'switch', sw, on}               0 RUN, 1 LOAD, 2 MP
 //   {type: 'in', down}                     IN button
+//   {type: 'reset-in'}                     reset (RUN off, then on) with IN held, IN released shortly after
 //   {type: 'hex', nibble}                  hex key 0-F
 //   {type: 'key', code} / {type: 'paste', text} / {type: 'term-clear'}   VID-1
 //   {type: 'pkey', code}                    parallel keyboard only (Pixie screen)
@@ -804,6 +805,16 @@ async function handle(m) {
     case 'dap-launch': await dapLaunch(m); break;
     case 'dap-request': await dapRequest(m); break;
     case 'in': pressIn(m.down); break;
+    case 'reset-in':
+      // IN held through a reset (RUN off, then on); released once it has been down
+      // MIN_IN_MS of emulated time, long after the reset code has tested EF4.
+      inDownAt = totalCycles;
+      emu.press_in(true);
+      emu.set_switch(0, false);
+      emu.set_switch(0, true);
+      inReleasePending = true;
+      stoppedAt = -1;
+      break;
     case 'hex': emu.hex_key(m.nibble); break;
     case 'key':
       // One keyboard drives both inputs: VID-1 serial RX and (if fitted) the
