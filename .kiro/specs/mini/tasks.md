@@ -204,6 +204,14 @@ and behaves as before for existing configs.
 - Retire the generic Fuzix devices once the Fuzix port uses the Mini hardware.
 - Hefner SPI-DMA card for SD storage.
 - Fuzix kernel platform for the Mini bank card.
+- Network card with a WIZnet chip (idea, after the bank card and a booting Fuzix). The
+  chip runs TCP/IP itself, so the 1802 only moves bytes, as with the CF card; telnet
+  logins also give more terminals than the one CDP1854. Lean towards the W5100: its
+  parallel "indirect" mode (2 address lines, 8-bit data) fits a two-port I/O card,
+  where the W5500 is SPI only (it would need an SPI card such as the Hefner one).
+  Both are 3.3 V: check the levels against the 5 V bus. To check first: the state of
+  Fuzix's WIZnet driver. Emulator: a socket-register model bridged to host sockets in
+  the CLI; the web page cannot open raw TCP and would need a WebSocket relay.
 
 ## Progress note
 
