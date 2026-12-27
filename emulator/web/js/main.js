@@ -496,8 +496,8 @@ function updateConsole(u) {
 // ------------------------------------------------------------------ real-time clock
 // Shown only for a machine with a clock (the 1802/Mini Expander-RTC card). The
 // source is remembered: the host's local time, or a fixed time. The worker sets the
-// clock at each fresh power-on and when Set is clicked; a restored machine keeps
-// its own time.
+// clock at each fresh power-on and when Set is clicked. A restored machine catches
+// up to the host clock; with a fixed time it keeps the time it was saved with.
 const RTC_KEY = 'elf2.rtc';
 function rtcChoice() {
   const saved = JSON.parse(localStorage.getItem(RTC_KEY) || 'null');

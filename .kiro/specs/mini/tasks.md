@@ -139,14 +139,16 @@ and behaves as before for existing configs.
     in the window it would otherwise be fetching from. (S)
     - _Requirements: 6.4_
 
-- [ ] 7. Host plumbing and presets (stage 7)
+- [x] 7. Host plumbing and presets (stage 7)
   - [x] 7.1 `mini.json`, `presets.json`, web UI list. (S)
     - _Requirements: 1.4_
   - [x] 7.2 CLI disk options mapped to CF (works since task 4); `--sd` rejected with a
     message for configs without SD; the CLI sets the RTC from the host clock at
     start (`set_rtc_unix`) and takes `--rtc YYYY-MM-DDTHH:MM:SS` for a fixed time. (S)
     - _Requirements: 9.2_
-  - [ ] 7.3 Web: Disks tab for CF only, console binding, RTC options. (M)
+  - [x] 7.3 Web: Disks tab for CF only, console binding, RTC options. (M) Checked in a
+    browser. On the host clock a restored machine catches up to the host time; with a
+    fixed time it keeps the time it was saved with.
     - _Requirements: 9.3_
   - [x] 7.4 Snapshot version 3 with all Mini state, including the reset-mirror flag,
     the bank card's RAM and latch, the Expander memory, the RTC (registers, sub-second
@@ -190,12 +192,9 @@ and behaves as before for existing configs.
 
 ## Progress note (task 7 in progress)
 
-7.1, 7.2, 7.4 and 7.5 are done and tested. 7.3 is written (wasm RTC bindings with a
-native test; `worker.js`, `main.js`, `index.html`: host clock or fixed time, set at a
-fresh power-on and not on restore, a `BusConflict` message) and both wasm packages
-(`web/pkg`, `web/pkg-dap`) and the extension bundle are built. Left for 7.3: the check in
-a browser (`runem.bat`, preset "1802/Mini + bank card"). Also not run yet: the
-`bench_memory_hot_path` benchmark on this machine (no core code changed since it last ran).
+Task 7 is done and tested; 7.3 was checked in a browser. `bench_memory_hot_path`
+(release) on the new machine: best of 5 = 2.061 s for 200M machine cycles (2.10 s
+before the Mini work).
 
 `cargo clippy --workspace --all-targets` fails on two lints in
 `crates/elf2/examples/boardgame` (committed code, untouched by this task, probably a newer

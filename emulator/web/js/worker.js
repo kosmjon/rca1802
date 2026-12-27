@@ -20,7 +20,8 @@
 //   {type: 'disk-read-only', device, on} / {type: 'disk-delete', name} / {type: 'disk-library'}
 //   {type: 'console-input', text}          UART console: keys (ANSI sequences) and paste
 //   {type: 'rtc', rtc: {mode, time}}       real-time clock source ('host' or 'fixed' at time); sets it now
-//                                          (init also takes rtc; it is applied at every fresh power-on)
+//                                          (init also takes rtc; it is applied at every fresh power-on,
+//                                          and in host mode after a restore too)
 //   {type: 'speed', max}                   max-speed mode
 //   {type: 'load', name, base, bytes, hex} load a program into RAM
 //   {type: 'rom-add', name, base, bytes}   add a ROM (loaded now, stored for later)
@@ -568,9 +569,10 @@ async function powerOn(useSnapshot) {
       }
     }
   }
-  // A fresh machine's clock is set now. A restored one keeps the time it was saved
-  // with, and its sub-second phase, so it does not jump.
-  if (!restored) applyRtc();
+  // A fresh machine's clock is set now. A restored machine did not run while the page
+  // was closed, so on the host clock it catches up (as a battery-backed clock keeps
+  // time while the machine is off). A fixed time keeps the time it was saved with.
+  if (!restored || rtcSetting.mode === 'host') applyRtc();
   if (!restored && db) {
     for (const r of await getAllRoms(db)) {
       if (!r.enabled) continue;
