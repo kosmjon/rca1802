@@ -281,6 +281,14 @@ is set. S. A device in "group n" answers when bit n of the register is set.
    to receive; the model reads 1. Found by the BIOS conformance test, which hung on
    the first echo while ES read 0. Still `?`: the handshake output's polarity, and
    what ES reads with no cable.
+8. Processor card bit-bang input (S, Rev C schematic): J9 receive -> JP11 RX_IDL (47K
+   to VCC or GND, the no-cable level) -> two 4049 inverters, JP10 RX_INV choosing one or
+   two -> D9 -> JP9 (EF1/EF3) or JP16 (EF2/EF4). Mini/BIOS tests EF2 with `BN2` at reset:
+   EF2 not asserted means a cable is present and the BIOS waits for a key, discarding it.
+   The model's `processor.serial_ef`/`serial_idle` default to EF2 at space (asserted):
+   found when the BIOS swallowed the first key at every boot. `?`: which JP11/JP10
+   setting reads low on the real board (validation B1a). EF4 on this card is only a
+   pull-up; the IN button that selects the Mini/ROM utility at reset is elsewhere.
 2. Whether the RTC read-back buffer on BUS6 returns the interrupt-enable bit.
 3. CF interrupt gating (INT_EN, ZERO, INTRQ) and whether INTRQ is the raw CF line.
    The model raises INTRQ on a command write and at the end of a DMA transfer, clears

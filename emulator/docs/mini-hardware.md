@@ -285,6 +285,30 @@ feature 01 for 8-bit mode). One drive, LBA only. B
 - /CLEAR: latch and counter cleared, the drive reset; an inserted image stays. The CLI
   `--ide` option and the web Disks tab insert the CF image. There is no SD card.
 
+## Processor card serial input and the IN button
+
+The Processor card has a bit-banged serial port (TTL header J9: transmit from Q,
+receive into an EF line). No bit-bang terminal is modelled, only what the receive input
+does to its EF line with no cable. S (Rev C schematic)
+
+| Option | Jumpers | Meaning | Default |
+|---|---|---|---|
+| `processor.serial_ef` | RX_SEL: JP9 (EF1/EF3), JP16 (EF2/EF4) | EF line the input drives through D9, or `null` with both off | 2 |
+| `processor.serial_idle` | RX_IDL (JP11) with RX_INV (JP10) | what that line reads with no cable: `space` (asserted) or `mark` | `space` |
+
+- Mini/BIOS and the Mini/ROM utility test EF2 (`BN2`) before choosing the console. EF2
+  at mark looks like a connected, idle cable: the BIOS waits for a key on either port
+  and discards it. EF2 at space means no bit-bang terminal, so the BIOS uses the CDP1854
+  at once. With a CDP1854 console, jumper RX_IDL so that EF2 reads asserted with no
+  cable (check with a meter, validation item B1a).
+- A card's EF output cannot share the line while the input holds it asserted; the
+  configuration is refused. Idle at mark, or with RX_SEL off, the line is free.
+- **IN button (EF4).** Held while RUN goes on (reset), it makes the reset code run the
+  Mini/ROM utility (`boot rom`, `boot disk`, ROM writing) instead of booting the disk.
+  The button is the Elf front panel's IN (Enter on the web page's front panel); the
+  Processor card itself has only a pull-up on EF4. `boot rom` starts Mini/DOS from the
+  ROM disk in the Mini/ROM image.
+
 ## CPU, interrupts and reset
 
 - Clock 4 MHz in the presets: a machine cycle is 8 clocks, 2 us; 500,000 machine

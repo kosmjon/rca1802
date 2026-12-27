@@ -40,7 +40,8 @@ pub use config::{
 };
 pub use mini::config::{
     GroupSel, MemHalf, Mini1854Config, MiniBankConfig, MiniCfConfig, MiniConfig, MiniExpMemConfig,
-    MiniExpanderConfig, MiniIntMode, MiniProcessorConfig, SplitFrom, SplitPosition, BAUD_TABLE,
+    MiniExpanderConfig, MiniIntMode, MiniProcessorConfig, SerialIdle, SplitFrom, SplitPosition,
+    BAUD_TABLE,
 };
 pub use mini::memory::ClaimView;
 pub use mini::rtc72421::RtcTime;

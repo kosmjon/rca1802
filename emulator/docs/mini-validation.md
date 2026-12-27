@@ -57,6 +57,17 @@ echoes one typed character, and stops with IDL. It leaves its results at 1000-10
 - **Model:** stores the bit and reports it to the host; no polarity.
 - **Record:** the voltage for 40 and for 00, and which one means "ready to receive".
 
+### B1a. Bit-bang serial input with no cable
+
+With JP16 on EF2 and no cable on J9, read EF2 (a meter on the bus, or a program with
+`B2`/`BN2`), for each RX_IDL (JP11) setting.
+
+- **Model:** `processor.serial_idle` = `space` (the default) holds EF2 asserted (low).
+  Mini/BIOS then uses the CDP1854 without waiting for a key.
+- **Record:** EF2 for each JP11 position, with the JP10 setting used. Set the board to
+  the position that reads low, and note it; if it reads high, the BIOS waits for one key
+  at each reset (the model does the same with `serial_idle` = `mark`).
+
 ### B2. CDP1854 ES input (status bit 4)
 
 1. Drive the peer's handshake line into the card asserted, then deasserted.
@@ -160,6 +171,7 @@ Remove the RTC's backup (or use a fresh chip), power on and read registers 0-F.
 | A2 | | | |
 | A3 | | | |
 | B1 | | | |
+| B1a | | | |
 | B2 | | | |
 | B3 | | | |
 | B4 | | | |

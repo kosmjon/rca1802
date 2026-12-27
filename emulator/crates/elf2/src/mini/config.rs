@@ -127,6 +127,18 @@ pub enum SplitPosition {
     Over,
 }
 
+/// What the Processor card's bit-bang serial input reads with no cable on J9.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SerialIdle {
+    /// The EF line is asserted (low). Mini/BIOS then knows no bit-bang terminal is
+    /// connected and uses the CDP1854 at once.
+    Space,
+    /// The EF line is not asserted, as with a connected, idle cable. Mini/BIOS then
+    /// waits for a key on either port, and discards it, before choosing the console.
+    Mark,
+}
+
 /// Processor card options.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -137,11 +149,29 @@ pub struct MiniProcessorConfig {
     /// The sockets' contents are the configuration's `ram_size` (the low 32K
     /// socket, RAM) and `roms` (images at 8000 and above).
     pub reset_mirror: bool,
+    /// EF line (1-4) the bit-bang serial input drives through D9 (RX_SEL: JP9 for
+    /// EF1/EF3, JP16 for EF2/EF4), or `None` with both jumpers off. Default 2, where
+    /// Mini/BIOS looks for it.
+    pub serial_ef: Option<u8>,
+    /// What that line reads with no cable (RX_IDL, JP11, with RX_INV, JP10). No
+    /// bit-bang terminal is modelled, so this is the line's level. Default space.
+    pub serial_idle: SerialIdle,
 }
 
 impl Default for MiniProcessorConfig {
     fn default() -> Self {
-        MiniProcessorConfig { reset_mirror: true }
+        MiniProcessorConfig {
+            reset_mirror: true,
+            serial_ef: Some(2),
+            serial_idle: SerialIdle::Space,
+        }
+    }
+}
+
+impl MiniProcessorConfig {
+    /// Is EF `line` held asserted by the bit-bang input (no cable, idle at space)?
+    pub(crate) fn serial_asserts(&self, line: u8) -> bool {
+        self.serial_ef == Some(line) && self.serial_idle == SerialIdle::Space
     }
 }
 
@@ -451,8 +481,17 @@ impl Config {
             }
         }
 
-        // Two cards on one EF line.
+        // Two cards on one EF line. The Processor card's bit-bang input counts only
+        // while it holds its line asserted (no cable, idle at space); idle at mark it
+        // leaves the line to the cards.
+        ef_ok("mini.processor.serial_ef", m.processor.serial_ef)?;
         let efs: Vec<(&'static str, u8)> = [
+            (
+                "mini.processor.serial_ef",
+                m.processor
+                    .serial_ef
+                    .filter(|_| m.processor.serial_idle == SerialIdle::Space),
+            ),
             ("mini.serial_1854.ef", m.serial_1854.and_then(|s| s.ef)),
             ("mini.cf.ef", m.cf.and_then(|c| c.ef)),
             ("mini.expander.rtc_ef", m.expander.and_then(|e| e.rtc_ef)),

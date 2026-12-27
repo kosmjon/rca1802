@@ -517,7 +517,10 @@ fn the_ef_line_follows_the_same_condition_in_the_cards_group() {
     sel(&mut m, INT_EN | R_STAT);
     m.sys.out(DATA, 0xEC);
     assert!(m.ef(3));
-    assert!(!m.ef(2));
+    assert!(
+        !m.ef(4),
+        "only the jumpered line (EF2 is the bit-bang input's)"
+    );
     assert!(!interrupt(&m), "the INT jumper is off");
     m.sys.out(5, 0x02);
     assert!(!m.ef(3), "group 0 not selected");

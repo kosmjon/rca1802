@@ -12,7 +12,7 @@ use cdp1802::Bus;
 use crate::ports::Dir;
 use crate::{
     Config, GroupSel, Machine, Mini1854Config, MiniBankConfig, MiniCfConfig, MiniConfig,
-    MiniExpMemConfig, MiniExpanderConfig, Switch, UartConfig,
+    MiniExpMemConfig, MiniExpanderConfig, MiniProcessorConfig, SerialIdle, Switch, UartConfig,
 };
 
 /// Every Mini card at its default jumpers (the target box).
@@ -235,6 +235,82 @@ fn two_cards_on_one_ef_line_are_rejected() {
 }
 
 // ------------------------------------------------------------------ the machine
+
+// ------------------------------------------------------------------ bit-bang serial input
+
+fn processor(serial_ef: Option<u8>, serial_idle: SerialIdle) -> MiniConfig {
+    MiniConfig {
+        processor: MiniProcessorConfig {
+            serial_ef,
+            serial_idle,
+            ..MiniProcessorConfig::default()
+        },
+        ..full_mini()
+    }
+}
+
+#[test]
+fn with_no_cable_the_bit_bang_input_holds_ef2_asserted() {
+    // Mini/BIOS reads that as "no bit-bang terminal" and uses the 1854 at once.
+    let m = machine(full_mini());
+    assert!(m.ef(2));
+    assert!(!m.ef(1) && !m.ef(3) && !m.ef(4));
+}
+
+#[test]
+fn the_bit_bang_jumpers_move_or_release_the_line() {
+    let m = machine(processor(Some(2), SerialIdle::Mark));
+    assert!(
+        !m.ef(2),
+        "idle at mark, as with a cable: the BIOS waits for a key"
+    );
+    let m = machine(processor(None, SerialIdle::Space));
+    assert!((1..=4).all(|l| !m.ef(l)), "JP9 and JP16 off");
+    let m = machine(processor(Some(4), SerialIdle::Space));
+    assert!(m.ef(4) && !m.ef(2));
+}
+
+#[test]
+fn a_card_cannot_share_the_line_the_bit_bang_input_holds() {
+    let mut m = full_mini();
+    m.cf = Some(MiniCfConfig {
+        ef: Some(2),
+        ..MiniCfConfig::default()
+    });
+    let e = err(&config(m));
+    assert!(
+        e.contains("mini.processor.serial_ef") && e.contains("mini.cf.ef") && e.contains("EF2"),
+        "{e}"
+    );
+    // Idle at mark the input leaves the line alone; with JP16 off it is not there.
+    m.processor.serial_idle = SerialIdle::Mark;
+    config(m).validate().unwrap();
+    m.processor = MiniProcessorConfig {
+        serial_ef: None,
+        ..MiniProcessorConfig::default()
+    };
+    config(m).validate().unwrap();
+    m.processor.serial_ef = Some(5);
+    assert!(err(&config(m)).contains("mini.processor.serial_ef"));
+}
+
+#[test]
+fn the_bit_bang_options_parse_from_json() {
+    let c = Config::from_json(
+        r#"{"pixie": null, "serial": null,
+            "mini": {"processor": {"serial_ef": null, "serial_idle": "mark"}}}"#,
+    )
+    .unwrap();
+    let p = c.mini.unwrap().processor;
+    assert_eq!((p.serial_ef, p.serial_idle), (None, SerialIdle::Mark));
+    assert!(p.reset_mirror, "the other options keep their defaults");
+    let p = Config::from_json(r#"{"pixie": null, "serial": null, "mini": {}}"#)
+        .unwrap()
+        .mini
+        .unwrap()
+        .processor;
+    assert_eq!((p.serial_ef, p.serial_idle), (Some(2), SerialIdle::Space));
+}
 
 #[test]
 fn group_register_reads_back_and_clears_on_reset() {

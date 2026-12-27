@@ -148,6 +148,7 @@ fn the_mirror_can_be_left_off() {
     let mut m = with_rom(MiniConfig {
         processor: MiniProcessorConfig {
             reset_mirror: false,
+            ..MiniProcessorConfig::default()
         },
         ..MiniConfig::default()
     });

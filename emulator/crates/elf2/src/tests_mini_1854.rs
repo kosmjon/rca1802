@@ -420,10 +420,14 @@ fn no_interrupts_when_the_jumper_is_off() {
 
 #[test]
 fn the_ef_line_follows_the_interrupt_but_only_in_the_cards_group() {
-    let mut m = machine(Mini1854Config {
+    // EF2 is free for the card: the Processor card's bit-bang input is off it (JP16
+    // removed).
+    let mut cfg = config(Mini1854Config {
         ef: Some(2),
         ..Mini1854Config::default()
     });
+    cfg.mini.as_mut().unwrap().processor.serial_ef = None;
+    let mut m = Machine::new(cfg).unwrap();
     m.sys.out(STATUS, 0x39);
     assert!(!m.ef(2));
     m.term_key(b'k');

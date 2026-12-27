@@ -477,6 +477,15 @@ impl Bus for System {
             }
         }
         if let Some(m) = &self.mini {
+            // The Processor card's bit-bang serial input, no cable on J9.
+            if self
+                .config
+                .mini
+                .as_ref()
+                .is_some_and(|c| c.processor.serial_asserts(line))
+            {
+                level = true;
+            }
             if let Some(c) = &m.cf {
                 if c.ef_asserted(line, m.group.value()) {
                     level = true;
