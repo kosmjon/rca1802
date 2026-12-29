@@ -305,7 +305,8 @@ does to its EF line with no cable. S (Rev C schematic)
   configuration is refused. Idle at mark, or with RX_SEL off, the line is free.
 - **IN button (EF4).** Held while RUN goes on (reset), it makes the reset code run the
   Mini/ROM utility (`boot rom`, `boot disk`, ROM writing) instead of booting the disk.
-  The button is the Elf front panel's IN (Enter on the web page's front panel); the
+  The button is the Elf front panel's IN (Enter on the web page's front panel, or its
+  RESET+IN button; `elf2-cli --hold-in` on the command line); the
   Processor card itself has only a pull-up on EF4. `boot rom` starts Mini/DOS from the
   ROM disk in the Mini/ROM image.
 

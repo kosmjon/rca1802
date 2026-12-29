@@ -200,6 +200,12 @@ and behaves as before for existing configs.
 
 ## Follow-ons (not in this spec)
 
+- Turn the Mini/DOS-on-CF setup into a test. It was done by hand in the emulator: with IN
+  held, `boot rom`, then `format //1` (answer `YES`), `mkdir //1/os`,
+  `copy //0/os/kernel //1/os/kernel`, `sys //1`; a reset without IN then boots Mini/DOS
+  from the card. Drives are `//0` (the ROM disk when booted with `boot rom`) and `//1`.
+- A second CDP1854 card in another group, for a second terminal (the model has one
+  `serial_1854`; it would become a list).
 - Second CF drive (group 4).
 - Retire the generic Fuzix devices once the Fuzix port uses the Mini hardware.
 - Hefner SPI-DMA card for SD storage.
@@ -215,11 +221,20 @@ and behaves as before for existing configs.
 
 ## Progress note
 
-Tasks 0-8 are done. 9.1 is done; 9.2 waits for the cards.
+Tasks 0-8 are done. 9.1 is done; 9.2 waits for the cards. See `handoff.md`.
+
+After task 8 the real Mini/ROM image (Mini/BIOS 2.4.0) was booted on `mini-rom.json`, and
+Mini/DOS 4.3.6 runs from its ROM disk. That found and fixed three model errors: the
+1854's ES status bit (the BIOS sends only while it is 1), IDENTIFY strings in ATA word
+order, and the Processor card's bit-bang input on EF2 (new options
+`mini.processor.serial_ef` and `serial_idle`; with no cable EF2 reads asserted, so the
+BIOS uses the 1854 at once). New: the web page's RESET+IN button, the test
+`with_in_held_at_reset_mini_dos_boots_from_the_rom_disk`, and validation item B1a.
 
 Task 7 is done and tested; 7.3 was checked in a browser. `bench_memory_hot_path`
 (release) on the new machine: best of 5 = 2.061 s for 200M machine cycles (2.10 s
-before the Mini work).
+before the Mini work). It has not been rerun since the three fixes above, which do not
+touch the memory path.
 
 `cargo clippy --workspace --all-targets` fails on two lints in
 `crates/elf2/examples/boardgame` (committed code, untouched by this task, probably a newer

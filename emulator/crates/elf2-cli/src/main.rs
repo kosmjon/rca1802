@@ -44,6 +44,10 @@ RUNNING:
                        or until --exit-after-input)
   --exit-after-input MS  after stdin ends and all input has been sent, run MS more
                        milliseconds of emulated time, then stop
+  --hold-in            hold the IN button (EF4) while the machine starts, and let go after
+                       50 ms of emulated time. On an 1802/Mini this makes the reset
+                       code run the Mini/ROM utility (type `boot rom` to start Mini/DOS
+                       from the ROM disk) instead of booting the disk
   --fast               do not pace to real time
   --show-display       print hex display changes to stderr
   --show-q             print Q changes to stderr
@@ -84,6 +88,7 @@ struct Options {
     columns: Option<u8>,
     cycles: Option<u64>,
     exit_after_input_ms: Option<u64>,
+    hold_in: bool,
     fast: bool,
     show_display: bool,
     show_q: bool,
@@ -140,6 +145,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                         .map_err(|_| "--exit-after-input: milliseconds")?,
                 )
             }
+            "--hold-in" => o.hold_in = true,
             "--fast" => o.fast = true,
             "--show-display" => o.show_display = true,
             "--show-q" => o.show_q = true,
@@ -354,6 +360,10 @@ fn set_clock(o: &Options, m: &mut Machine, host_now: i64) -> Result<(), String> 
     }
     Ok(())
 }
+/// How long `--hold-in` keeps IN down, in milliseconds of emulated time. The reset code
+/// tests EF4 within microseconds; this is the same margin as the web page's button.
+const HOLD_IN_MS: u64 = 50;
+
 /// Ctrl-] : leaves the UART console.
 const QUIT_KEY: u8 = 0x1D;
 
@@ -390,6 +400,11 @@ fn run(o: &Options) -> Result<(), String> {
     let start = Instant::now();
     let mut total: u64 = 0;
     let mut framing_errors = 0u64;
+    // IN is held through the reset, as a person holds the button while pressing RUN.
+    let mut hold_in_until = o.hold_in.then(|| HOLD_IN_MS * cps / 1000);
+    if o.hold_in {
+        m.press_in(true);
+    }
 
     m.set_switch(Switch::Run, true);
     'run: loop {
@@ -425,6 +440,10 @@ fn run(o: &Options) -> Result<(), String> {
         let budget = o.cycles.map_or(slice, |l| slice.min(l - total));
         let r = m.run(budget.max(1));
         total += r.cycles;
+        if hold_in_until.is_some_and(|t| total >= t) {
+            m.press_in(false);
+            hold_in_until = None;
+        }
         let mut wrote = false;
         for e in m.events() {
             match *e {
@@ -544,7 +563,7 @@ mod tests {
     fn parses_options() {
         let o = parse_args(&args(
             "--rom mon.hex --rom a.bin@F000 --load p.bin@0x0100 --boot-f000 --baud 110 \
-             --rx-ef 4 --tx-inverted --cycles 1000 --fast --dump 0000-00FF --screen",
+             --rx-ef 4 --tx-inverted --cycles 1000 --fast --hold-in --dump 0000-00FF --screen",
         ))
         .unwrap();
         assert_eq!(
@@ -552,7 +571,8 @@ mod tests {
             [("mon.hex".into(), None), ("a.bin".into(), Some(0xF000))]
         );
         assert_eq!(o.loads, [("p.bin".into(), Some(0x0100))]);
-        assert!(o.boot_f000 && o.tx_inverted && o.fast && o.screen);
+        assert!(o.boot_f000 && o.tx_inverted && o.fast && o.screen && o.hold_in);
+        assert!(!parse_args(&args("--fast")).unwrap().hold_in);
         assert_eq!(
             (o.baud, o.rx_ef, o.cycles),
             (Some(110), Some(4), Some(1000))
