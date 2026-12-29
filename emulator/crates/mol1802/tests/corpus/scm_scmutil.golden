@@ -1,3 +1,7 @@
+; WARNINGS: 3
+;   line 90: `(X)` is deprecated; write `(RX)`
+;   line 175: `(X)` is deprecated; write `(RX)`
+;   line 178: `(X)` is deprecated; write `(RX)`
 ; ASSEMBLE: 25 error(s)
 ;   line 2: INCLUDE needs a file to include from
 ;   line 4: `EXTRN` needs object mode (assemble with --obj)

@@ -1,3 +1,8 @@
+; WARNINGS: 4
+;   line 102: `(X)` is deprecated; write `(RX)`
+;   line 151: `(X)` is deprecated; write `(RX)`
+;   line 154: `(X)` is deprecated; write `(RX)`
+;   line 264: `(X)` is deprecated; write `(RX)`
 ; ASSEMBLE: 4 error(s)
 ;   line 43: undefined symbol `BSINIT`
 ;   line 328: undefined symbol `SEROUT`

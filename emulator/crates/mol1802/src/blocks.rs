@@ -180,12 +180,12 @@ fn split_line(line: &str) -> (Option<&str>, &str, Option<&str>) {
     } else {
         (None, line)
     };
-    let (before, comment) = match rest.find(';') {
-        Some(i) => {
-            let c = rest[i + 1..].trim();
-            (&rest[..i], (!c.is_empty()).then_some(c))
+    let (before, comment) = match crate::scan::split_comment_raw(rest) {
+        (code, Some(c)) => {
+            let c = c.trim();
+            (code, (!c.is_empty()).then_some(c))
         }
-        None => (rest, None),
+        (code, None) => (code, None),
     };
     (label, before.trim(), comment)
 }
@@ -393,43 +393,25 @@ fn invert_condition(cond: &str) -> Result<String, String> {
             return Ok((*a).to_string());
         }
     }
-    // `D<op>#k` compares: invert the relation, same immediate.
+    // Compares and zero tests on any left-hand side (`D<#10`, `R9.1=#2D`,
+    // `(RA)<>0`, `R7--<>0`): invert the relation, same operands.
     //   =  <-> <>      <  <-> >=      >  <-> <=
-    let compares: &[(&str, &str)] = &[("<>", "="), ("<=", ">"), (">=", "<")];
-    for (a, b) in compares {
-        if let Some(imm) = strip_d_compare(cond, a) {
-            return Ok(format!("D{b}{imm}"));
+    if let Some((lhs, op, rhs)) = crate::parser::split_relation(cond) {
+        let inverse = match op {
+            "=" => "<>",
+            "<>" => "=",
+            "<" => ">=",
+            ">=" => "<",
+            ">" => "<=",
+            _ => ">",
+        };
+        if !rhs.trim().is_empty() {
+            return Ok(format!("{}{inverse}{}", lhs.trim(), rhs.trim()));
         }
-        if let Some(imm) = strip_d_compare(cond, b) {
-            return Ok(format!("D{a}{imm}"));
-        }
-    }
-    // Counted-loop and operand-first zero tests: invert the `=0`/`<>0` suffix.
-    if let Some(lhs) = cond.strip_suffix("<>0") {
-        return Ok(format!("{lhs}=0"));
-    }
-    if let Some(lhs) = cond.strip_suffix("=0") {
-        return Ok(format!("{lhs}<>0"));
     }
     Err(format!(
         "cannot invert condition `{cond}?` for a block guard"
     ))
-}
-
-/// If `cond` is `D<op><imm>` for the given two/one-character operator, return
-/// the immediate text. The operators are checked longest-first by the caller.
-fn strip_d_compare<'a>(cond: &'a str, op: &str) -> Option<&'a str> {
-    let rest = cond
-        .strip_prefix('D')
-        .or_else(|| cond.strip_prefix('d'))?
-        .trim_start();
-    // Reject a longer operator masquerading as a shorter one (`<=` vs `<`): the
-    // immediate must not itself start with another relational character.
-    let imm = rest.strip_prefix(op)?.trim();
-    if imm.starts_with(['<', '>', '=']) {
-        return None;
-    }
-    (!imm.is_empty()).then_some(imm)
 }
 
 /// Split a one-line group's inner text into elements on top-level commas,

@@ -1,3 +1,6 @@
+; WARNINGS: 2
+;   line 120: `(X)` is deprecated; write `(RX)`
+;   line 130: `(X)` is deprecated; write `(RX)`
 ; ASSEMBLE: 11 error(s)
 ;   line 29: INCLUDE needs a file to include from
 ;   line 32: unknown mnemonic `PTR`

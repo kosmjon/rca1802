@@ -79,6 +79,16 @@ pub(crate) fn tokenize(body: &str) -> Vec<Token> {
     };
 
     while i < bytes.len() {
+        // A quoted string (`DB 'Enter data: ', 0`) is opaque word text: a `:`,
+        // `,`, `/`, ... inside it is not structure (see `scan.rs`).
+        let prev = if i == 0 { b' ' } else { bytes[i - 1] };
+        if let Some(end) = crate::scan::quoted_end(bytes, i, prev) {
+            if word_start.is_none() {
+                word_start = Some(i);
+            }
+            i = end;
+            continue;
+        }
         // Multi-byte markers first (`//`, `==`), then single-byte ones.
         let two = if i + 1 < bytes.len() {
             Some(&bytes[i..i + 2])
@@ -221,6 +231,17 @@ mod tests {
             toks("(R3++):PORT(4)"),
             vec![w("(R3++)"), Token::Colon, w("PORT(4)")]
         );
+    }
+
+    #[test]
+    fn quoted_strings_are_opaque_words() {
+        assert_eq!(
+            toks("DB 'Enter data: ', 0"),
+            vec![w("DB 'Enter data: '"), Token::Comma, w("0")]
+        );
+        assert_eq!(toks("DB \"a/b{c}\""), vec![w("DB \"a/b{c}\"")]);
+        // The high-byte suffix is not a quote.
+        assert_eq!(toks("R3':D"), vec![w("R3'"), Token::Colon, w("D")]);
     }
 
     #[test]

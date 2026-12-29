@@ -111,17 +111,13 @@ fn is_ws(b: u8) -> bool {
 /// A bare trailing `;` with nothing after it (or only whitespace) is
 /// treated the same as no comment at all, rather than an empty one.
 fn split_comment(s: &str) -> (&str, Option<&str>) {
-    match s.find(';') {
-        Some(idx) => {
-            let comment = s[idx + 1..].trim();
-            let comment = if comment.is_empty() {
-                None
-            } else {
-                Some(comment)
-            };
-            (&s[..idx], comment)
+    // A `;` inside a quoted string (`DB 'a;b'`) is not a comment.
+    match crate::scan::split_comment_raw(s) {
+        (code, Some(c)) => {
+            let c = c.trim();
+            (code, (!c.is_empty()).then_some(c))
         }
-        None => (s, None),
+        (code, None) => (code, None),
     }
 }
 
@@ -177,6 +173,14 @@ fn is_return_word(w: &str) -> bool {
 /// non-register.
 fn is_reg_shorthand(body: &str) -> bool {
     let body = body.trim();
+    // Prefix form `++Rn` / `--Rn`: the marker, then a single identifier.
+    if let Some(rest) = body.strip_prefix("++").or_else(|| body.strip_prefix("--")) {
+        return rest
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    }
     // The leading run must be a single identifier (no spaces): a bare mnemonic
     // with operands (`SEP R3`) must not be mistaken for shorthand.
     let head_len = body

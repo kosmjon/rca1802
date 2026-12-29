@@ -1,3 +1,5 @@
+; WARNINGS: 1
+;   line 45: `(X)` is deprecated; write `(RX)`
 ; ASSEMBLE: 6 error(s)
 ;   line 24: undefined symbol `SCALL`
 ;   line 26: undefined symbol `SRETN`

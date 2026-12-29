@@ -399,8 +399,13 @@ fn transpile_tree(
         .map(asm1802::decode_source)
         .map_err(|e| format!("{}: {e}", source.display()))?;
 
-    let generated = match mol1802::transpile(&source_text) {
-        Ok(text) => text,
+    let generated = match mol1802::transpile_with_warnings(&source_text) {
+        Ok(t) => {
+            for w in &t.warnings {
+                eprintln!("{}:{}: warning: {}", source.display(), w.line, w.message);
+            }
+            t.text
+        }
         Err(diags) => {
             report_diagnostics(&diags, &source.to_string_lossy(), None, max_errors);
             return Ok(None);

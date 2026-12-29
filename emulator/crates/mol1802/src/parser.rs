@@ -11,8 +11,8 @@
 
 use crate::alias::AliasTable;
 use crate::ast::{
-    Adjust, AluOp, AluStep, BranchLength, BranchTest, CallArgs, Condition, Half, Operand, RegRef,
-    Skip, StackDirection, StackElement, Statement, CONDITION_TOKENS,
+    Adjust, AluOp, AluStep, BranchLength, BranchTest, CallArgs, ChainOp, Condition, Half, Operand,
+    RegRef, Skip, StackDirection, StackElement, Statement, Step, CONDITION_TOKENS,
 };
 
 /// Parse one operand token with no alias resolution (the core matcher).
@@ -104,18 +104,17 @@ pub(crate) fn parse_mem(token: &str) -> Result<Operand, String> {
         .strip_prefix('(')
         .and_then(|s| s.strip_suffix(')'))
         .ok_or_else(|| format!("unrecognized memory operand `{token}`"))?;
-    let upper = inner.to_ascii_uppercase();
-    let (adjust, reg_part) = if let Some(r) = upper.strip_prefix("++") {
-        (Adjust::PreInc, r)
-    } else if let Some(r) = upper.strip_prefix("--") {
-        (Adjust::PreDec, r)
-    } else if let Some(r) = upper.strip_suffix("++") {
-        (Adjust::PostInc, r)
-    } else if let Some(r) = upper.strip_suffix("--") {
-        (Adjust::PostDec, r)
-    } else {
-        (Adjust::None, upper.as_str())
-    };
+    let upper = inner.trim().to_ascii_uppercase();
+    // An optional step before the register (`++`/`--`) and an optional step
+    // after it, independently: `(++R7--)` is legal.
+    let (pre, rest) = strip_step_prefix(&upper);
+    let (reg_part, post) = strip_step_suffix(rest);
+    let adjust = Adjust::new(pre, post);
+    let reg_part = reg_part.trim();
+    // `(RX)` / `(STK)`: the byte at R(X).
+    if reg_part == "RX" || reg_part == "STK" {
+        return Ok(Operand::XMem(adjust));
+    }
     let Some(reg_part) = reg_part.strip_prefix('R') else {
         return Err(format!("unrecognized memory operand `{token}`"));
     };
@@ -124,6 +123,28 @@ pub(crate) fn parse_mem(token: &str) -> Result<Operand, String> {
         RegShape::OutOfRange | RegShape::NotRegister => {
             Err(format!("unrecognized memory operand `{token}`"))
         }
+    }
+}
+
+/// Splits a leading `++`/`--` off `s`.
+fn strip_step_prefix(s: &str) -> (Step, &str) {
+    if let Some(r) = s.strip_prefix("++") {
+        (Step::Inc, r)
+    } else if let Some(r) = s.strip_prefix("--") {
+        (Step::Dec, r)
+    } else {
+        (Step::None, s)
+    }
+}
+
+/// Splits a trailing `++`/`--` off `s`.
+fn strip_step_suffix(s: &str) -> (&str, Step) {
+    if let Some(r) = s.strip_suffix("++") {
+        (r, Step::Inc)
+    } else if let Some(r) = s.strip_suffix("--") {
+        (r, Step::Dec)
+    } else {
+        (s, Step::None)
     }
 }
 
@@ -282,6 +303,9 @@ pub(crate) fn parse_statement_line_in(
 /// MOL1802 statement shapes `body` has. Callers only ever pass a `body`
 /// the line classifier already confirmed is one of these shapes.
 fn parse_statement_body(body: &str, aliases: &AliasTable) -> Result<Statement, String> {
+    if let Some(stmt) = parse_chain_then_condition(body, aliases)? {
+        return Ok(stmt);
+    }
     if body.contains(':') {
         return parse_chain_in(body, aliases);
     }
@@ -295,6 +319,35 @@ fn parse_statement_body(body: &str, aliases: &AliasTable) -> Result<Statement, S
         return Ok(stmt);
     }
     parse_branch_in(body, aliases)
+}
+
+/// A chain whose last element is tested: `A:...:Z<op>k? action`, e.g.
+/// `(R7):D<<DF:D<>0? /LOOP` or `R7.0:D<>0? /JUMP`. It is the chain `A:...:Z`
+/// followed by the condition. When `Z` is a byte (`D`, a register half, a
+/// memory byte) `D` still holds its value after the chain, so the condition
+/// tests `D` without reloading. `None` when `body` has no `:` before its `?`.
+fn parse_chain_then_condition(
+    body: &str,
+    aliases: &AliasTable,
+) -> Result<Option<Statement>, String> {
+    let Some(q) = crate::scan::find_unquoted(body, b'?') else {
+        return Ok(None);
+    };
+    let Some(c) = crate::scan::rfind_unquoted(&body[..q], b':') else {
+        return Ok(None);
+    };
+    let (chain_text, tested, tail) = (&body[..c], &body[c + 1..q], &body[q..]);
+    let (lhs, op, rhs) = split_relation(tested)
+        .ok_or_else(|| format!("expected a test such as `D<>0?` after the last `:`: `{body}`"))?;
+    let lhs = lhs.trim();
+    let chain = parse_chain_in(&format!("{chain_text}:{lhs}"), aliases)?;
+    let tested_operand = chain_operand(lhs, false, aliases)?;
+    let cond_lhs = match tested_operand {
+        Operand::D | Operand::RegHalf(..) | Operand::Mem(..) | Operand::XMem(_) => "D",
+        _ => lhs,
+    };
+    let cond = parse_statement_body(&format!("{cond_lhs}{op}{}{tail}", rhs.trim()), aliases)?;
+    Ok(Some(Statement::Seq(vec![chain, cond])))
 }
 
 /// Parse a call or conditional return (Requirement 10), returning `Ok(None)`
@@ -396,10 +449,24 @@ fn parse_call_action(rest: &str, cond: Option<Condition>) -> Result<Statement, S
 /// Returns `Ok(None)` if `body` is not one of these shapes.
 fn parse_reg_adjust(body: &str, aliases: &AliasTable) -> Result<Option<Statement>, String> {
     let body = body.trim();
-    // `Rn++` / `Rn--`: a step of 1.
-    for (suffix, is_add) in [("++", true), ("--", false)] {
-        if let Some(reg_text) = body.strip_suffix(suffix) {
-            let Operand::Reg(reg) = parse_operand_in(reg_text.trim(), aliases)? else {
+    // `Rn++` / `Rn--` / `++Rn` / `--Rn`: a step of 1. Outside a memory operand
+    // pre vs. post makes no difference, so both spellings mean `INC`/`DEC`.
+    for (marker, is_add) in [("++", true), ("--", false)] {
+        let reg_text = body
+            .strip_suffix(marker)
+            .or_else(|| body.strip_prefix(marker));
+        if let Some(reg_text) = reg_text {
+            let reg_text = reg_text.trim();
+            if is_x_name(&aliases.resolve(reg_text)) {
+                if is_add {
+                    return Ok(Some(Statement::IncX));
+                }
+                return Err(format!(
+                    "`{body}`: the 1802 has no instruction that only decrements \
+                     R(X) (`STXD` stores as it decrements; write `D:(RX--)`)"
+                ));
+            }
+            let Operand::Reg(reg) = parse_operand_in(reg_text, aliases)? else {
                 return Ok(None);
             };
             return Ok(Some(Statement::RegAdjust {
@@ -427,6 +494,11 @@ fn parse_reg_adjust(body: &str, aliases: &AliasTable) -> Result<Option<Statement
         }
     }
     Ok(None)
+}
+
+/// `RX` or `STK` (case-insensitive): the register `X` designates.
+fn is_x_name(text: &str) -> bool {
+    text.eq_ignore_ascii_case("RX") || text.eq_ignore_ascii_case("STK")
 }
 
 /// A skip statement (Requirement 7): `>` (`SKP`), `>>` (`LSKP`), or a
@@ -501,28 +573,31 @@ pub(crate) fn parse_chain_in(body: &str, aliases: &AliasTable) -> Result<Stateme
     // consecutive `Colon` tokens.
     let parts = split_on_top_level_colons(body);
 
+    // `list:STK` / `STK:list`: the multi-register push/pop. When the other
+    // side is not a register list (`(RA++):STK`, `R9.0+(RX):STK`), `STK` is
+    // just one byte pushed or popped, handled with the other chains below.
     if parts.len() == 2 {
         let (left, right) = (parts[0], parts[1]);
-        if right.eq_ignore_ascii_case("STK") {
-            return Ok(Statement::Stack {
-                elements: parse_stack_list(left, aliases)?,
-                direction: StackDirection::Push,
-            });
-        }
-        if left.eq_ignore_ascii_case("STK") {
-            return Ok(Statement::Stack {
-                elements: parse_stack_list(right, aliases)?,
-                direction: StackDirection::Pop,
-            });
+        for (stk, other, direction) in [
+            (right, left, StackDirection::Push),
+            (left, right, StackDirection::Pop),
+        ] {
+            if !is_stk(stk) {
+                continue;
+            }
+            match parse_stack_list(other, aliases) {
+                Ok(elements) => {
+                    return Ok(Statement::Stack {
+                        elements,
+                        direction,
+                    })
+                }
+                Err(e) if other.contains(',') => return Err(e),
+                Err(_) => {}
+            }
         }
     }
 
-    if parts.iter().any(|p| p.eq_ignore_ascii_case("STK")) {
-        return Err(format!(
-            "`STK` is only valid in a two-element chain (`list:STK` or \
-             `STK:list`), not as one destination among several: `{body}`"
-        ));
-    }
     if parts.iter().any(|p| p.contains(',')) {
         return Err(format!(
             "`,` is only valid next to `STK` (e.g. `R10,R9:STK`): `{body}`"
@@ -534,23 +609,64 @@ pub(crate) fn parse_chain_in(body: &str, aliases: &AliasTable) -> Result<Stateme
     // or more destinations following (Requirement 4). Detected before the
     // plain-chain path, but after the register/constant-arithmetic sugar, which
     // has a *full register* source and is handled in `lower.rs`.
-    if let Some((first, steps)) = try_parse_alu_source(parts[0], aliases)? {
-        let dests = parts[1..]
-            .iter()
-            .map(|p| parse_operand_in(p, aliases))
-            .collect::<Result<_, _>>()?;
-        return Ok(Statement::Accumulator {
-            first,
-            steps,
-            dests,
-        });
+    // A later segment that starts with `D` and has ALU steps continues the
+    // computation in place (`(RA):D-#2A:D`); every other later segment is a
+    // destination `D` is stored to.
+    let first_alu = try_parse_alu_source(parts[0], aliases)?;
+    let later: Vec<Option<Vec<AluStep>>> = parts[1..]
+        .iter()
+        .map(|p| continuation_steps(p, aliases))
+        .collect::<Result<_, _>>()?;
+    if first_alu.is_some() || later.iter().any(Option::is_some) {
+        let (first, steps) = match first_alu {
+            Some(found) => found,
+            None => {
+                let first = chain_operand(parts[0], true, aliases)?;
+                if !is_byte_loadable(&first) {
+                    return Err(format!(
+                        "`{}` can't start a computing chain (it needs a byte \
+                         source: D, an immediate, Rn.0/Rn.1, or a memory byte)",
+                        parts[0]
+                    ));
+                }
+                (first, Vec::new())
+            }
+        };
+        let mut ops: Vec<ChainOp> = steps.into_iter().map(ChainOp::Alu).collect();
+        for (part, cont) in parts[1..].iter().zip(later) {
+            match cont {
+                Some(steps) => ops.extend(steps.into_iter().map(ChainOp::Alu)),
+                None => ops.push(ChainOp::Store(chain_operand(part, false, aliases)?)),
+            }
+        }
+        return Ok(Statement::Accumulator { first, ops });
     }
 
     let operands: Vec<Operand> = parts
         .iter()
-        .map(|p| parse_operand_in(p, aliases))
+        .enumerate()
+        .map(|(i, p)| chain_operand(p, i == 0, aliases))
         .collect::<Result<_, _>>()?;
     Ok(Statement::Chain(operands))
+}
+
+/// One chain element. A bare `STK` is a one-byte pop as the source
+/// (`(++RX)`: `IRX`/`LDX`) and a one-byte push as a destination (`(RX--)`:
+/// `STXD`), matching the `STK:D` / `D:STK` forms.
+fn chain_operand(part: &str, is_source: bool, aliases: &AliasTable) -> Result<Operand, String> {
+    if is_stk(part) {
+        return Ok(Operand::XMem(if is_source {
+            Adjust::PreInc
+        } else {
+            Adjust::PostDec
+        }));
+    }
+    parse_operand_in(part, aliases)
+}
+
+/// A bare `STK` (any case).
+fn is_stk(part: &str) -> bool {
+    part.trim().eq_ignore_ascii_case("STK")
 }
 
 /// Split a chain body on its top-level `:` separators, returning the trimmed
@@ -596,31 +712,136 @@ fn try_parse_alu_source(
         return Ok(None);
     }
 
-    // First term: `~D`/`-D` unary, or a D-loadable byte operand.
+    // First term: `~D`/`-D` unary, a reversed subtract (`(RX)-D`, `#k-R9.0`),
+    // or a D-loadable byte operand.
     let mut steps = Vec::new();
+    let mut ops: &[(&str, &str)] = &segments.ops;
     let first = if segments.leading_unary {
-        if !aliases.resolve(first_text).eq_ignore_ascii_case("D") {
-            return Err(format!("unary `~`/`-` applies only to `D` here: `{src}`"));
+        // `~T`/`-T`: load the byte term `T` into `D`, then complement/negate.
+        // A unary on a constant (`-5:D`) is an assembler expression instead.
+        let term = parse_operand_in(first_text, aliases)?;
+        if matches!(term, Operand::Imm(_)) && segments.ops.is_empty() {
+            return Ok(None);
+        }
+        if !is_byte_loadable(&term) || matches!(term, Operand::Imm(_)) {
+            return Err(format!(
+                "unary `~`/`-` applies to `D`, a register half, or a memory \
+                 byte: `{src}`"
+            ));
         }
         steps.push(if segments.unary_is_not {
             AluStep::Not
         } else {
             AluStep::Neg
         });
-        Operand::D
+        term
     } else {
-        parse_operand_in(first_text, aliases)?
+        let term = parse_operand_in(first_text, aliases)?;
+        match reversed_subtract(&term, ops, aliases) {
+            Some((subtrahend, step)) => {
+                steps.push(step);
+                ops = &ops[1..];
+                subtrahend
+            }
+            None => term,
+        }
     };
     // The first term must be a byte operand that can go into `D`.
     if !is_byte_loadable(&first) {
         return Ok(None);
     }
 
-    for (op_ch, operand_text) in segments.ops {
-        steps.push(parse_alu_step(op_ch, operand_text.trim(), src)?);
+    for (op_ch, operand_text) in ops {
+        let operand_text = operand_text.trim();
+        if operand_text.eq_ignore_ascii_case("DF") && matches!(*op_ch, "+" | "-" | "~") {
+            apply_carry(&mut steps, op_ch)?;
+            continue;
+        }
+        if *op_ch == "~" {
+            return Err(format!(
+                "`~` between terms is only the borrow marker `~DF`: `{src}`"
+            ));
+        }
+        steps.push(parse_alu_step(op_ch, operand_text, src)?);
     }
 
     Ok(Some((first, steps)))
+}
+
+/// A reversed subtract at the start of an ALU source: `(RX)-x` -> `SD` or
+/// `#k-x` -> `SDI #k`, where `x` (what is subtracted) is `D`, a register half,
+/// or `(Rn)` and is loaded into `D` first. Returns the operand to load and the
+/// subtract step, or `None` if `term` and the first operator are not this shape.
+fn reversed_subtract(
+    term: &Operand,
+    ops: &[(&str, &str)],
+    aliases: &AliasTable,
+) -> Option<(Operand, AluStep)> {
+    let (op, rhs) = ops.first()?;
+    if *op != "-" {
+        return None;
+    }
+    let step = match term {
+        Operand::XMem(Adjust::None) => AluStep::Mem(AluOp::RevSub),
+        Operand::Imm(k) => AluStep::Imm(AluOp::RevSub, k.clone()),
+        _ => return None,
+    };
+    let subtrahend = parse_operand_in(rhs.trim(), aliases).ok()?;
+    matches!(
+        subtrahend,
+        Operand::D | Operand::RegHalf(..) | Operand::Mem(..)
+    )
+    .then_some((subtrahend, step))
+}
+
+/// Applies a carry/borrow term (`+DF`, `~DF`) to the steps so far. Directly
+/// after the matching step it fuses with it (`+(RX)+DF` -> `ADC`, `-#5~DF` ->
+/// `SMBI #5`, `(RX)-D~DF` -> `SDB`); anywhere else it adds the carry (`ADCI
+/// #00`) or subtracts the borrow (`SMBI #00`). `-DF` is rejected: the 1802
+/// subtract-with-borrow subtracts NOT DF, which is what `~DF` says.
+fn apply_carry(steps: &mut Vec<AluStep>, op: &str) -> Result<(), String> {
+    if op == "-" {
+        return Err(
+            "write `~DF`, not `-DF`: the 1802 subtract-with-borrow (`SMB`/`SDB`) \
+             subtracts NOT DF"
+                .to_string(),
+        );
+    }
+    let fused = match (op, steps.last()) {
+        ("+", Some(AluStep::Imm(AluOp::Add, k))) => Some(AluStep::Imm(AluOp::AddCarry, k.clone())),
+        ("+", Some(AluStep::Mem(AluOp::Add))) => Some(AluStep::Mem(AluOp::AddCarry)),
+        ("~", Some(AluStep::Imm(AluOp::Sub, k))) => Some(AluStep::Imm(AluOp::SubCarry, k.clone())),
+        ("~", Some(AluStep::Mem(AluOp::Sub))) => Some(AluStep::Mem(AluOp::SubCarry)),
+        ("~", Some(AluStep::Imm(AluOp::RevSub, k))) => {
+            Some(AluStep::Imm(AluOp::RevSubCarry, k.clone()))
+        }
+        ("~", Some(AluStep::Mem(AluOp::RevSub))) => Some(AluStep::Mem(AluOp::RevSubCarry)),
+        _ => None,
+    };
+    match fused {
+        Some(step) => {
+            *steps
+                .last_mut()
+                .expect("a fused step replaces the last one") = step;
+        }
+        None if op == "+" => steps.push(AluStep::Imm(AluOp::AddCarry, "#00".to_string())),
+        None => steps.push(AluStep::Imm(AluOp::SubCarry, "#00".to_string())),
+    }
+    Ok(())
+}
+
+/// The ALU steps of a later chain segment that continues the computation
+/// (`D-#2A`, `D<<DF`, `~D`), or `None` for a plain destination. A computing
+/// segment must start with `D`: the value being computed is in `D`.
+fn continuation_steps(part: &str, aliases: &AliasTable) -> Result<Option<Vec<AluStep>>, String> {
+    match try_parse_alu_source(part, aliases)? {
+        None => Ok(None),
+        Some((Operand::D, steps)) => Ok(Some(steps)),
+        Some(_) => Err(format!(
+            "a computing segment after the first must start with `D` (the value \
+             so far): `{part}`"
+        )),
+    }
 }
 
 /// Whether an operand can be loaded into `D` as the first term of an
@@ -628,7 +849,7 @@ fn try_parse_alu_source(
 fn is_byte_loadable(op: &Operand) -> bool {
     matches!(
         op,
-        Operand::D | Operand::RegHalf(..) | Operand::Mem(..) | Operand::Imm(_)
+        Operand::D | Operand::RegHalf(..) | Operand::Mem(..) | Operand::XMem(_) | Operand::Imm(_)
     )
 }
 
@@ -660,15 +881,22 @@ fn parse_alu_step(op: &str, operand: &str, lhs: &str) -> Result<AluStep, String>
         _ => return Err(format!("unknown ALU operator `{op}` in `{lhs}`")),
     };
 
-    // The memory operand `(X)`.
+    // The memory operand `(RX)` / `(STK)` (and the legacy `(X)`, which
+    // `transpile` rewrites to `(RX)` with a deprecation warning).
     if operand.eq_ignore_ascii_case("(X)") {
         return Ok(AluStep::Mem(alu_op));
     }
     // A register half or `(Rn)` is not a legal ALU operand (Req 3.8).
     match parse_operand_raw(operand) {
+        Ok(Operand::XMem(Adjust::None)) => Ok(AluStep::Mem(alu_op)),
+        Ok(Operand::XMem(adjust)) => Err(format!(
+            "`{}` can't be an ALU operand; the 1802 ALU reads `(RX)` without \
+             moving X -- step RX in a separate statement (`++RX`)",
+            adjust.spell("RX")
+        )),
         Ok(Operand::RegHalf(..)) | Ok(Operand::Mem(..)) | Ok(Operand::Reg(_)) => Err(format!(
             "`{operand}` can't be an ALU operand; the 1802 ALU takes only an \
-             immediate or `(X)` -- load it through `D` first"
+             immediate or `(RX)` -- load it through `D` first"
         )),
         _ => Ok(AluStep::Imm(alu_op, operand.to_string())),
     }
@@ -717,7 +945,9 @@ fn split_alu(lhs: &str) -> AluSplit<'_> {
                 seg_start = i;
                 continue;
             }
-            b'+' | b'-' | b'&' | b'|' | b'^' if depth == 0 => {
+            // `~` between terms is the borrow marker (`D-(RX)~DF`); a leading
+            // `~` was already taken as the unary complement above.
+            b'+' | b'-' | b'&' | b'|' | b'^' | b'~' if depth == 0 => {
                 let op = &lhs[i..i + 1];
                 record_segment(lhs, &mut ops, &mut first_end, seg_start, i, op);
                 i += 1;
@@ -793,13 +1023,6 @@ fn parse_stack_list(list: &str, aliases: &AliasTable) -> Result<Vec<StackElement
     if elements.is_empty() {
         return Err(format!("empty `STK` list: `{list}`"));
     }
-    // A register half must stand alone -- never one element of several.
-    if elements.len() > 1 && elements.iter().any(|e| matches!(e, StackElement::Half(..))) {
-        return Err(format!(
-            "a register half may be the only element of a `STK` chain, \
-             not one of several: `{list}`"
-        ));
-    }
     Ok(elements)
 }
 
@@ -852,49 +1075,12 @@ fn parse_condition(text: &str, aliases: &AliasTable) -> Option<Condition> {
         }
     }
 
-    // `D <op> #imm` compares (Requirement 5.2). Order matters: check the
-    // two-character operators (`<>`, `<=`, `>=`) before the one-character ones.
-    if let Some(imm) = strip_d_op(text, "<>") {
-        return Some(Condition::CompareImm {
-            setup: "XRI",
-            imm,
-            test: BranchTest::Zero(false),
-        });
-    }
-    if let Some(imm) = strip_d_op(text, "<=") {
-        return Some(Condition::CompareImm {
-            setup: "SDI",
-            imm,
-            test: BranchTest::Df(true),
-        });
-    }
-    if let Some(imm) = strip_d_op(text, ">=") {
-        return Some(Condition::CompareImm {
-            setup: "SMI",
-            imm,
-            test: BranchTest::Df(true),
-        });
-    }
-    if let Some(imm) = strip_d_op(text, "=") {
-        return Some(Condition::CompareImm {
-            setup: "XRI",
-            imm,
-            test: BranchTest::Zero(true),
-        });
-    }
-    if let Some(imm) = strip_d_op(text, "<") {
-        return Some(Condition::CompareImm {
-            setup: "SMI",
-            imm,
-            test: BranchTest::Df(false),
-        });
-    }
-    if let Some(imm) = strip_d_op(text, ">") {
-        return Some(Condition::CompareImm {
-            setup: "SDI",
-            imm,
-            test: BranchTest::Df(false),
-        });
+    // `X <op> imm` compares (Requirement 5.2), where `X` is `D` or a byte
+    // operand loaded into `D` first (`R9.1=#2D?`, `(RA)=#2D?`, `(RX)<#10?`).
+    // A zero test on a loaded operand (`R7.0=0?`) is left to the cheaper
+    // operand-first zero form below.
+    if let Some(cond) = parse_compare(text, aliases) {
+        return Some(cond);
     }
 
     // Counted-loop tests (Requirement 9.3/9.4): `Rn--<>0?` / `Rn.0--<>0?`.
@@ -968,14 +1154,73 @@ fn resolve_condition_lhs(text: &str, aliases: &AliasTable) -> String {
     }
 }
 
-/// If `text` is `D<op><rest>` (e.g. `D=#2C`), return the trimmed `<rest>` (the
-/// immediate). The leading term must be exactly `D`.
-fn strip_d_op(text: &str, op: &str) -> Option<String> {
-    let rest = text.strip_prefix('D').or_else(|| text.strip_prefix('d'))?;
-    let rest = rest.trim_start();
-    let imm = rest.strip_prefix(op)?;
-    let imm = imm.trim();
-    (!imm.is_empty()).then(|| imm.to_string())
+/// `X <op> imm` for the six relations: `=`/`<>` (`XRI`, then `BZ`/`BNZ`),
+/// `<`/`>=` (`SMI`, then `BNF`/`BDF`), `>`/`<=` (`SDI`, then `BNF`/`BDF`).
+/// `X` is `D` (compared as it is) or a register half / memory byte (loaded
+/// first). `None` if `text` is not this shape.
+fn parse_compare(text: &str, aliases: &AliasTable) -> Option<Condition> {
+    let (lhs, op, imm) = split_relation(text)?;
+    let (lhs, imm) = (lhs.trim(), imm.trim());
+    if imm.is_empty() {
+        return None;
+    }
+    let load = if lhs.eq_ignore_ascii_case("D") {
+        None
+    } else {
+        match parse_operand_in(lhs, aliases).ok()? {
+            operand @ (Operand::RegHalf(..) | Operand::Mem(..) | Operand::XMem(_)) => {
+                // `R7.0=0?` / `R7.0<>0?` is the operand zero test (no compare).
+                if imm == "0" && matches!(op, "=" | "<>") {
+                    return None;
+                }
+                Some(operand)
+            }
+            _ => return None,
+        }
+    };
+    let (setup, test) = match op {
+        "<>" => ("XRI", BranchTest::Zero(false)),
+        "=" => ("XRI", BranchTest::Zero(true)),
+        "<=" => ("SDI", BranchTest::Df(true)),
+        ">" => ("SDI", BranchTest::Df(false)),
+        ">=" => ("SMI", BranchTest::Df(true)),
+        "<" => ("SMI", BranchTest::Df(false)),
+        _ => return None,
+    };
+    Some(Condition::CompareImm {
+        load,
+        setup,
+        imm: imm.to_string(),
+        test,
+    })
+}
+
+/// Splits `text` at its first relational operator outside parentheses into
+/// `(lhs, op, rhs)`; the two-character operators `<>`, `<=`, `>=` are matched
+/// before `=`, `<`, `>`.
+pub(crate) fn split_relation(text: &str) -> Option<(&str, &'static str, &str)> {
+    let bytes = text.as_bytes();
+    let mut depth = 0i32;
+    for i in 0..bytes.len() {
+        match bytes[i] {
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            b'=' | b'<' | b'>' if depth == 0 => {
+                let two = bytes.get(i + 1).copied();
+                let op = match (bytes[i], two) {
+                    (b'<', Some(b'>')) => "<>",
+                    (b'<', Some(b'=')) => "<=",
+                    (b'>', Some(b'=')) => ">=",
+                    (b'=', _) => "=",
+                    (b'<', _) => "<",
+                    _ => ">",
+                };
+                return Some((&text[..i], op, &text[i + op.len()..]));
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Tolerates whitespace between a condition and the `/`/`//` (e.g.
@@ -1160,9 +1405,24 @@ mod tests {
     }
 
     #[test]
-    fn stk_in_the_middle_of_a_fanout_chain_is_an_error() {
-        assert!(parse_chain("R3:STK:R4").is_err());
-        assert!(parse_chain("STK:R3:R4").is_err());
+    fn stk_in_a_fanout_chain_is_a_one_byte_push_or_pop() {
+        // A destination `STK` pushes one byte; a source `STK` pops one.
+        assert_eq!(
+            parse_chain("D:STK:R4.0"),
+            Ok(Statement::Chain(vec![
+                Operand::D,
+                Operand::XMem(Adjust::PostDec),
+                Operand::RegHalf(reg(4), Half::Low),
+            ]))
+        );
+        assert_eq!(
+            parse_chain("STK:D:R4.0"),
+            Ok(Statement::Chain(vec![
+                Operand::XMem(Adjust::PreInc),
+                Operand::D,
+                Operand::RegHalf(reg(4), Half::Low),
+            ]))
+        );
     }
 
     #[test]
@@ -1350,9 +1610,16 @@ mod tests {
 
     #[test]
     fn stk_list_with_an_invalid_element_is_an_error() {
-        assert!(parse_chain("(R3):STK").is_err());
-        assert!(parse_chain("PORT(4):STK").is_err());
         assert!(parse_chain("R10,,R9:STK").is_err());
+        assert!(parse_chain("(R3),R9:STK").is_err());
+        // A single non-list element is a one-byte push instead.
+        assert_eq!(
+            parse_chain("(R3):STK"),
+            Ok(Statement::Chain(vec![
+                Operand::Mem(reg(3), Adjust::None),
+                Operand::XMem(Adjust::PostDec),
+            ]))
+        );
     }
 
     #[test]
@@ -1374,10 +1641,18 @@ mod tests {
     }
 
     #[test]
-    fn stk_half_register_may_not_be_mixed_with_other_elements() {
-        assert!(parse_chain("R3.1,D:STK").is_err());
-        assert!(parse_chain("R3,R4.0:STK").is_err());
-        assert!(parse_chain("STK:R4.1,R5").is_err());
+    fn stk_half_registers_mix_with_other_elements() {
+        assert_eq!(
+            parse_chain("R3.1,D,R4:STK"),
+            Ok(Statement::Stack {
+                elements: vec![
+                    StackElement::Half(reg(3), Half::High),
+                    StackElement::D,
+                    StackElement::Reg(reg(4)),
+                ],
+                direction: StackDirection::Push,
+            })
+        );
     }
 
     #[test]

@@ -1,3 +1,8 @@
+; WARNINGS: 4
+;   line 33: `(X)` is deprecated; write `(RX)`
+;   line 63: `(X)` is deprecated; write `(RX)`
+;   line 89: `(X)` is deprecated; write `(RX)`
+;   line 127: `(X)` is deprecated; write `(RX)`
 ; ASSEMBLE: 3 error(s)
 ;   line 22: `PROC` needs object mode (assemble with --obj)
 ;   line 23: `PUBLIC` needs object mode (assemble with --obj)

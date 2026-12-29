@@ -30,21 +30,61 @@ pub enum Half {
     High,
 }
 
-/// How `(Rn)` adjusts the register around the memory access (Requirement
-/// 2.5). None of these touch `X`; all four are valid both as a source and
-/// as a destination.
+/// One register step around a memory access: nothing, `++`, or `--`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Adjust {
-    /// `(Rn)`.
+pub enum Step {
     None,
+    Inc,
+    Dec,
+}
+
+impl Step {
+    /// The source spelling: `""`, `"++"`, or `"--"`.
+    pub fn text(self) -> &'static str {
+        match self {
+            Step::None => "",
+            Step::Inc => "++",
+            Step::Dec => "--",
+        }
+    }
+}
+
+/// How `(Rn)` adjusts the register around the memory access (Requirement
+/// 2.5): an optional step before the access (`++Rn`/`--Rn`) and an optional
+/// step after it (`Rn++`/`Rn--`), so `(++R7--)` is pre-increment,
+/// post-decrement. A plain `(Rn)` never touches `X`.
+///
+/// The single-step forms are named constants (`Adjust::PostInc`, ...) so they
+/// read like the enum variants they replaced and still work in patterns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Adjust {
+    pub pre: Step,
+    pub post: Step,
+}
+
+// Not every single-step constant is named in non-test code.
+#[allow(non_upper_case_globals, dead_code)]
+impl Adjust {
+    /// `(Rn)`.
+    pub const None: Adjust = Adjust::new(Step::None, Step::None);
     /// `(Rn++)`: access, then increment.
-    PostInc,
+    pub const PostInc: Adjust = Adjust::new(Step::None, Step::Inc);
     /// `(Rn--)`: access, then decrement.
-    PostDec,
+    pub const PostDec: Adjust = Adjust::new(Step::None, Step::Dec);
     /// `(++Rn)`: increment, then access.
-    PreInc,
+    pub const PreInc: Adjust = Adjust::new(Step::Inc, Step::None);
     /// `(--Rn)`: decrement, then access.
-    PreDec,
+    pub const PreDec: Adjust = Adjust::new(Step::Dec, Step::None);
+
+    pub const fn new(pre: Step, post: Step) -> Self {
+        Adjust { pre, post }
+    }
+
+    /// The source spelling of a memory operand on `reg` with this adjust,
+    /// e.g. `(++R7--)`.
+    pub fn spell(self, reg: &str) -> String {
+        format!("({}{reg}{})", self.pre.text(), self.post.text())
+    }
 }
 
 /// A numeric or label expression, copied through to `asm1802` unevaluated
@@ -65,6 +105,11 @@ pub enum Operand {
     RegHalf(RegRef, Half),
     /// `(Rn)` and its adjust variants: direct memory, never through `X`.
     Mem(RegRef, Adjust),
+    /// `(RX)` (also spelled `(STK)`) and its adjust variants: the byte at
+    /// `R(X)`, reached with the X-relative instructions (`LDX`, `LDXA`,
+    /// `STXD`, `IRX`) and the `M(R(X))` ALU operand. Which register `X` is
+    /// stays the programmer's business.
+    XMem(Adjust),
     /// `PORT(n)`, `n` = 1-7 (the only ports `INP`/`OUT` opcodes can encode).
     /// Valid only in the two chain shapes defined by Requirement 4.
     Port(Expr),
@@ -104,7 +149,10 @@ pub enum Condition {
     /// `D <op> #imm` (Requirement 5.2): a compare instruction against an
     /// immediate, then a branch. `setup` is the compare mnemonic (`XRI`/`SMI`/
     /// `SDI`), `imm` its operand text (passed through), `test` the branch.
+    /// `load`, when present, is a byte operand loaded into `D` first
+    /// (`R9.1=#2D?` -> `GHI R9` / `XRI #2D`); `None` compares `D` as it is.
     CompareImm {
+        load: Option<Operand>,
         setup: &'static str,
         imm: Expr,
         test: BranchTest,
@@ -176,7 +224,7 @@ pub enum AluStep {
     /// `+imm` / `-imm` / `imm-D` / `&imm` / `|imm` / `^imm` — a binary op with
     /// an immediate. `ADI`/`SMI`/`SDI`/`ANI`/`ORI`/`XRI`.
     Imm(AluOp, Expr),
-    /// `+(X)` / `-(X)` / `(X)-D` / `&(X)` / `|(X)` / `^(X)` and the carry
+    /// `+(RX)` / `-(RX)` / `(RX)-D` / `&(RX)` / `|(RX)` / `^(RX)` and the carry
     /// forms — a binary op with the memory operand `M(R(X))`.
     /// `ADD`/`SM`/`SD`/`AND`/`OR`/`XOR` and `ADC`/`SMB`/`SDB`.
     Mem(AluOp),
@@ -190,14 +238,18 @@ pub enum AluStep {
     ShiftDf { left: bool },
 }
 
+/// One action of an accumulator chain, applied to the running value in `D`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChainOp {
+    /// Compute: one ALU step.
+    Alu(AluStep),
+    /// Store `D` (unchanged) to a byte destination.
+    Store(Operand),
+}
+
 /// The ALU operation of an [`AluStep::Imm`] / [`AluStep::Mem`] step. The
 /// reversed/carry distinctions matter only for the memory and immediate
 /// lowering tables (Requirement 3.3/3.4).
-///
-/// `RevSub` (`imm-D`/`(X)-D`) and the three carry ops (`ADC`/`SMB`/`SDB`) have
-/// lowering-table entries but no parser recognition yet (the acceptance target
-/// does not use them); allow them until that parsing lands.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AluOp {
     /// `D + x` -> `ADI`/`ADD`.
@@ -212,11 +264,11 @@ pub enum AluOp {
     Or,
     /// `D ^ x` -> `XRI`/`XOR`.
     Xor,
-    /// `D + x + DF` -> `ADC`.
+    /// `D + x + DF` -> `ADCI`/`ADC`.
     AddCarry,
-    /// `D - x - DF` -> `SMB`.
+    /// `D - x ~DF` -> `SMBI`/`SMB` (D minus operand minus NOT DF).
     SubCarry,
-    /// `x - D - DF` -> `SDB`.
+    /// `x - D ~DF` -> `SDBI`/`SDB` (operand minus D minus NOT DF).
     RevSubCarry,
 }
 
@@ -259,15 +311,16 @@ pub enum Statement {
         amount: Option<Expr>,
         is_add: bool,
     },
+    /// Several statements lowered one after the other (a chain followed by a
+    /// test of its last element, `(R7):D<<DF:D<>0? /LOOP`).
+    Seq(Vec<Statement>),
+    /// `++RX` / `RX++` (also `STK`) -> `IRX`: increment whichever register `X`
+    /// designates.
+    IncX,
     /// An accumulator expression (Requirement 3): a first term loaded into
-    /// `D`, a sequence of ALU steps, and one or more destinations the final
-    /// value is stored to (Requirement 4 assignment chaining lets the computed
-    /// `D` fan out to several destinations).
-    Accumulator {
-        first: Operand,
-        steps: Vec<AluStep>,
-        dests: Vec<Operand>,
-    },
+    /// `D`, then ALU steps and stores in the order they were written
+    /// (`(R7):R9.0:D+#01:R9.1` stores before it adds).
+    Accumulator { first: Operand, ops: Vec<ChainOp> },
     /// A conditional (`Some`) or bare (`None`) branch.
     Branch {
         cond: Option<Condition>,

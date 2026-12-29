@@ -111,6 +111,28 @@ line that merely looks like a chain but has a typo (an unknown operand, a
 second `:`, ...) is still handed to the parser and reported as an error,
 not silently passed through as broken `asm1802`.
 
+Text inside a quoted string (`'...'` or `"..."`) is data. A `:`, `;`, `*`,
+`/`, `,` or brace inside it is never read as MOL1802 syntax, so
+`DB 'Enter data: ', 0` passes through unchanged.
+
+### Several statements on one line
+
+Statements separated by whitespace can share a line. Write each statement
+without spaces inside it:
+
+```
+TOP:    R9.0:D SD D:STK    ; GLO R9 / SD / STXD
+        R7++ R8-- D=0? /TOP
+```
+
+The label goes on the first statement and the comment on the last. A `cond?`
+stays attached to the branch, call, or skip after it, and spaces around a `:`
+or `,` (`R3.0 : D`) still make one statement. A line is split only when every
+piece is a MOL1802 statement or an operand-free 1802 instruction (`IRX`, `SD`,
+`SHLC`, ...). Any other line (`LDI 5`, `SEX R2`, `@PUTS "Hi",0`) is read as
+one statement, as before. Lines with `{`/`}` are never split, and nothing is
+split inside parentheses.
+
 ### Including `.m18` files
 
 `INCLUDE` works for MOL1802 source too. `INCLUDE "x.m18"` (the extension
@@ -234,11 +256,33 @@ Everywhere else, what you write is what `asm1802` sees.
 | `(Rn--)` | `(Rn)`, then decrement `Rn` | |
 | `(++Rn)` | increment `Rn`, then `(Rn)` | |
 | `(--Rn)` | decrement `Rn`, then `(Rn)` | |
+| `(++Rn++)` ... | a step before **and** after | any pair: `(++Rn--)`, `(--Rn++)`, ... |
+| `(RX)` or `(STK)` | the byte `R(X)` points at | uses `LDX`/`LDXA`/`STXD`/`IRX`; see below |
 | `PORT(n)` | I/O port `n` | `n` = 1-7; only valid in an `INP`/`OUT` chain, see below |
 | `EF1`-`EF4` | a flag input line | readable only as a branch condition |
 | `Q` | the `Q` output line | readable as a condition; writable (below) |
 | `EI` | interrupt enable/disable | write-only, see below |
 | anything else | an opaque expression | a number, a label, `LOW x`, `HIGH x`, ... copied through to `asm1802` untouched and unevaluated |
+
+`(RX)` is the byte at whichever register `X` currently designates. `(STK)`
+is a synonym, for code that uses `X` as the stack pointer. Setting `X` (with
+`SEX Rn` or `Rn:X`) is your job. Only the forms the 1802 has instructions for
+are accepted:
+
+| Write | Emits |
+|---|---|
+| `(RX):D` | `LDX` |
+| `(RX++):D` | `LDXA` |
+| `(++RX):D` | `IRX` / `LDX` |
+| `(++RX++):D` | `IRX` / `LDXA` |
+| `D:(RX--)` | `STXD` |
+| `D:(++RX--)` | `IRX` / `STXD` |
+
+`D:(RX)`, `D:(RX++)`, `(RX--):D` and `(--RX)` are errors: the only store
+through `X` is `STXD`, and nothing decrements `R(X)` without storing.
+
+The old ALU spelling `(X)` still works as `(RX)`, with a deprecation
+warning.
 
 `(Rn)` is deliberately the common, simple case: it's just "the memory
 `Rn` points at," compiling to `LDN`/`STR`/`LDA`/`INC`/`DEC` as needed, and
@@ -280,6 +324,7 @@ either side of the `:`. The compiler picks the real instruction(s):
 | `D` | `(--Rn)` | `DEC Rn` / `STR Rn` |
 | `(Rn...)` | `Rm.0` / `Rm.1` | the matching `(Rn) <-> D` row above, then `PLO Rm` / `PHI Rm` |
 | `Rm.0` / `Rm.1` | `(Rn...)` | `GLO Rm` / `GHI Rm`, then the matching `D <-> (Rn)` row above |
+| any byte | any byte | load the source into `D`, then store `D` (`R7.0:R8.0` is `GLO R7` / `PLO R8`; `(R3):(R4)` is `LDN R3` / `STR R4`) |
 | `1` | `DF` | `SMI 0` (forces `DF`=1) |
 | `0` | `DF` | `ADI 0` (forces `DF`=0) |
 | `1` | `Q` | `SEQ` |
@@ -360,12 +405,21 @@ chain of steps on `D`, each step exactly one 1802 ALU instruction:
     D|#80:D              ; ORI #80
     D^#FF:D              ; XRI #FF
     R3.0&#0F|#80:D       ; GLO R3 / ANI #0F / ORI #80
-    NIB|(X):CH           ; GLO RF.0 / OR / PHI RF.1  (via aliases)
+    NIB|(RX):CH          ; GLO RF.0 / OR / PHI RF.1  (via aliases)
     ~D:D                 ; XRI #FF   (ones' complement)
     -D:D                 ; SDI #00   (negate)
+    ~R7.0:R7.0           ; GLO R7 / XRI #FF / PLO R7
     D<<4:D               ; SHL SHL SHL SHL
     D>>1:D               ; SHR
     D>>DF:D              ; SHRC      (rotate through carry)
+    D+(RX)+DF:D          ; ADC
+    R7.1+DF:R7.1         ; GHI R7 / ADCI #00 / PHI R7   (propagate a carry)
+    D-(RX)~DF:D          ; SMB
+    D-#05~DF:D           ; SMBI #05
+    (RX)-D:D             ; SD
+    (RX)-R9.1~DF:(R2)    ; GHI R9 / SDB / STR R2
+    #05-D:D              ; SDI #05
+    (RA):D-'*':D         ; LDN RA / SMI #2A
 ```
 
 - **Strictly left to right, no precedence, no parentheses.** Each step operates
@@ -374,11 +428,26 @@ chain of steps on `D`, each step exactly one 1802 ALU instruction:
   is loaded into `D` if not already there.
 - **Later terms:** an operator with an immediate (`+ - & | ^`), a shift
   (`<<n`/`>>n` with a literal count 1-7, or `<<DF`/`>>DF`), or the memory
-  operand `(X)` (`M(R(X))` -- see [`INP`/`OUT`](#inpout) and `HOMEX` for how `X`
-  is managed). A register half or `(Rn)` as a *later* term is an error: the ALU
-  takes only an immediate or `(X)`, so load it through `D` first.
-- **Destination:** `D`, `Rn.0`, `Rn.1`, or `(Rn...)` (reusing the transfer
-  table's `D ->` store). A full register is not a valid destination here.
+  operand `(RX)` (`M(R(X))`; `(STK)` and the deprecated `(X)` mean the same).
+  A register half or `(Rn)` as a *later* term is an error: the ALU takes only
+  an immediate or `(RX)`, so load it through `D` first.
+- **Unary `~`/`-`** applies to the first term, which may be `D`, a register
+  half, or a memory byte. On a constant (`-5:D`) it is passed to the
+  assembler as an expression.
+- **Carry and borrow.** `+DF` right after an add makes it add-with-carry;
+  `~DF` right after a subtract makes it subtract-with-borrow. The 1802
+  subtracts NOT DF, which is what `~` says; `-DF` is an error. On their own,
+  `+DF` adds the carry (`ADCI #00`) and `~DF` subtracts the borrow
+  (`SMBI #00`).
+- **Reversed subtract.** `(RX)-x` is `SD` and `#k-x` is `SDI #k`, where `x`
+  (what is subtracted) is `D`, a register half, or `(Rn)`, loaded into `D`
+  first.
+- **Destination:** `D`, `Rn.0`, `Rn.1`, `(Rn...)`, or `(RX--)` (reusing the
+  transfer table's `D ->` store). A full register is not a valid destination
+  here.
+- **Later segments.** A chain segment after the first that starts with `D`
+  and has steps continues the computation at that point. Stores happen in
+  the order written, so `(R7):R9.0:D+#01:R9.1` stores before it adds.
 - **`1:Q` / `0:Q`** emit `SEQ` / `REQ`.
 - Every ALU step **clobbers `D`**. `ADI`/`SMI`/`SDI` and the shifts leave `DF`
   set; `ANI`/`ORI`/`XRI` do not.
@@ -503,6 +572,15 @@ Compare `D` against an immediate (emits the compare, then the branch):
 | `D>#k?` | `SDI #k` / `BNF` |
 | `D<=#k?` | `SDI #k` / `BDF` |
 
+In place of `D`, a compare can name a register half or a memory byte. It is
+loaded into `D` first, so naming `D` is optional:
+
+| Condition | Emits |
+|---|---|
+| `R9.1='-'?` | `GHI R9` / `XRI #2D` / `BZ` |
+| `(RA)='-'?` | `LDN RA` / `XRI #2D` / `BZ` |
+| `(RX)<#10?` | `LDX` / `SMI #10` / `BNF` |
+
 Operand-first zero tests load/compute the operand into `D`, then branch:
 
 | Condition | Emits |
@@ -512,6 +590,16 @@ Operand-first zero tests load/compute the operand into `D`, then branch:
 
 A bare `/LABEL` or `//LABEL` (no condition) is an unconditional `BR
 LABEL` or `LBR LABEL`.
+
+**A chain can end in a test.** The last element of a chain can carry the
+condition. `D` still holds that element's value after the chain, so it isn't
+loaded again:
+
+```
+    (R7):D<<DF:D<>0? /LOOP    ; LDN R7 / SHLC / BNZ LOOP
+    R7.0:D<>0? /JUMP          ; GLO R7 / BNZ JUMP
+    (R7++):R9.0='-'? //X      ; LDA R7 / PLO R9 / XRI #2D / LBZ X
+```
 
 **Every compare clobbers `D`.** `D=#0F?` leaves `D` XORed with `#0F`, so a
 second `D=#08?` right after it would test the wrong value -- use a switch for
@@ -785,15 +873,30 @@ low then high, the mirror image. `D` alone is a single byte each way:
     STK:D          ; IRX / LDX
 ```
 
-A single register half (`Rn.0`/`Rn.1`) is also one byte each way -- staged
-through `D` on the way in and out. It must be the *only* element of the chain
-(mixing a half with other elements is rejected):
+A register half (`Rn.0`/`Rn.1`) is also one byte each way, staged through
+`D` on the way in and out. Halves mix freely with other elements:
 
 ```
-    RF.1:STK       ; GHI RF / STXD
-    STK:RF.1       ; IRX / LDX / PHI RF
-    RF.0:STK       ; GLO RF / STXD
+    RF.1:STK            ; GHI RF / STXD
+    STK:RF.1            ; IRX / LDX / PHI RF
+    RA.0,R7.0:STK       ; GLO RA / STXD / GLO R7 / STXD
+    STK:R9,R7.0,RA.0    ; IRX / LDXA / PLO R9 / LDXA / PHI R9 / LDXA / PLO R7 / LDX / PLO RA
 ```
+
+**`STK` as one byte anywhere in a chain.** Outside the list forms, `STK` as a
+destination pushes one byte (`STXD`, the same as `(RX--)`), and `STK` as the
+source pops one (`IRX` / `LDX`, the same as `(++RX)`):
+
+```
+    D<<DF:D:STK         ; SHLC / STXD
+    D:STK:(R2)          ; STXD / STR R2
+    R9.0+(RX):STK       ; GLO R9 / ADD / STXD
+    (RA++):STK          ; LDA RA / STXD
+    STK:D:R9.0          ; IRX / LDX / PLO R9
+```
+
+For other stack layouts (popping a high byte first, say), use the byte forms
+`(++RX++)`, `(RX++)` and `(RX)` from [Operands](#operands).
 
 Chain more than one element, comma-separated, to save/restore a whole
 group in one statement -- the push list and the pop list are mirror
@@ -901,7 +1004,8 @@ pointer copies a byte to another:
 
 | Write | Emits |
 |---|---|
-| `Rn++` / `Rn--` | `INC Rn` / `DEC Rn` |
+| `Rn++` or `++Rn` / `Rn--` or `--Rn` | `INC Rn` / `DEC Rn` |
+| `RX++` or `++RX` (also `STK`) | `IRX` |
 | `Rn+=k` / `Rn-=k` | the same as `Rn+k:Rn` / `Rn-k:Rn` |
 | `Rn:P` | `SEP Rn` |
 | `Rn:X` | `SEX Rn` |
@@ -927,8 +1031,11 @@ that leaves `Rn.1` alone (and clobbers `DF`).
 ```
 
 `LDI 2*5` stays an arithmetic expression (two tokens, mnemonic + operand), not a
-repeat. A `*n` statement can't carry a label (it would define the label `n`
-times).
+repeat. A label on a `*n` line goes on the first copy only:
+
+```
+DLP:    IRX*3          ; DLP: IRX / IRX / IRX
+```
 
 ## Comments
 

@@ -1,3 +1,5 @@
+; WARNINGS: 1
+;   line 37: `(X)` is deprecated; write `(RX)`
 ; ASSEMBLE: 6 error(s)
 ;   line 5: `EXTRN` needs object mode (assemble with --obj)
 ;   line 6: `PROC` needs object mode (assemble with --obj)

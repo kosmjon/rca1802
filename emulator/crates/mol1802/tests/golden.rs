@@ -31,8 +31,15 @@ fn corpus_dir() -> PathBuf {
 /// Renders one program's transpile + assemble outcome as stable text.
 fn render(source: &str) -> String {
     let mut out = String::new();
-    match mol1802::transpile(source) {
-        Ok(generated) => {
+    match mol1802::transpile_with_warnings(source) {
+        Ok(t) => {
+            let generated = t.text;
+            if !t.warnings.is_empty() {
+                let _ = writeln!(out, "; WARNINGS: {}", t.warnings.len());
+                for w in &t.warnings {
+                    let _ = writeln!(out, ";   line {}: {}", w.line, w.message);
+                }
+            }
             // In-memory assembly has no INCLUDE loader, so programs that
             // include other files report that here; that is expected and is
             // recorded like any other assembler message.

@@ -202,7 +202,15 @@ fn branch_parts(line: &str) -> Option<(String, String, String)> {
     // `/` run is fragile; instead find the first `/` that is followed by a
     // target character, not division (MOL1802 has no `/` operator).
     let mut i = 0;
+    let mut prev = b' ';
     while i < bytes.len() {
+        // A `/` or `;` inside a quoted string (`DB 'a/b'`) is not structure.
+        if let Some(end) = crate::scan::quoted_end(bytes, i, prev) {
+            prev = bytes[end - 1];
+            i = end;
+            continue;
+        }
+        prev = bytes[i];
         if bytes[i] == b';' {
             break; // a comment: no branch after here
         }

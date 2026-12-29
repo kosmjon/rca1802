@@ -20,8 +20,10 @@ mod classify;
 mod includes;
 mod labels;
 mod lower;
+mod multi;
 mod parser;
 mod prelex;
+mod scan;
 mod tokens;
 mod xtrack;
 
@@ -38,9 +40,24 @@ use xtrack::EmittedLine;
 /// for in-memory source -- callers with a real file name set it on each
 /// diagnostic afterward).
 pub fn transpile(source: &str) -> Result<String, Vec<Diagnostic>> {
+    transpile_with_warnings(source).map(|t| t.text)
+}
+
+/// A successful transpile: the generated `asm1802` text plus any warnings
+/// (deprecated syntax and the like) that did not stop it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Transpiled {
+    pub text: String,
+    pub warnings: Vec<Diagnostic>,
+}
+
+/// Like [`transpile`], also returning warnings on success. On failure only the
+/// errors are returned.
+pub fn transpile_with_warnings(source: &str) -> Result<Transpiled, Vec<Diagnostic>> {
     let mnemonic_col = detect_mnemonic_column(source);
     let mut output: Vec<EmittedLine> = Vec::new();
     let mut errors: Vec<Diagnostic> = Vec::new();
+    let mut warnings: Vec<Diagnostic> = Vec::new();
     let mut needs_scratch = false;
     // Register aliases, per file (Decision D3: aliases do not cross INCLUDE).
     let mut aliases = alias::AliasTable::new();
@@ -59,22 +76,50 @@ pub fn transpile(source: &str) -> Result<String, Vec<Diagnostic>> {
         .iter()
         .map(|l| prelex::rewrite_char_literals(l))
         .collect();
-    let prelexed_refs: Vec<&str> = prelexed.iter().map(String::as_str).collect();
+    // Split lines holding several whitespace-separated statements into one
+    // line per statement (`multi.rs`). `split_src[i]` is the 1-based source
+    // line that split line `i` came from.
+    let mut split_lines: Vec<String> = Vec::with_capacity(prelexed.len());
+    let mut split_src: Vec<usize> = Vec::with_capacity(prelexed.len());
+    for (idx, line) in prelexed.iter().enumerate() {
+        match multi::split_statements(line, mnemonic_col) {
+            Some(parts) => {
+                for part in parts {
+                    split_lines.push(part);
+                    split_src.push(idx + 1);
+                }
+            }
+            None => {
+                split_lines.push(line.clone());
+                split_src.push(idx + 1);
+            }
+        }
+    }
+    let to_source_line = |n: usize| -> usize {
+        split_src
+            .get(n.saturating_sub(1))
+            .copied()
+            .unwrap_or_else(|| raw_lines.len().max(1))
+    };
+    let split_refs: Vec<&str> = split_lines.iter().map(String::as_str).collect();
 
     // Expand control-flow constructs (blocks, loops, groups, switch) into flat
     // MOL1802 lines (Requirement 11, stage K). This is the one pass that reads
     // more than one line at a time; each emitted line keeps the source line it
     // came from so later diagnostics still point at the `.m18` line.
-    let expanded = match blocks::expand(&prelexed_refs) {
+    let mut expanded = match blocks::expand(&split_refs) {
         Ok(lines) => lines,
         Err((lineno, message)) => {
             return Err(vec![Diagnostic {
                 file: String::new(),
-                line: lineno,
+                line: to_source_line(lineno),
                 message,
             }]);
         }
     };
+    for l in &mut expanded {
+        l.src = to_source_line(l.src);
+    }
     let expanded_texts: Vec<&str> = expanded.iter().map(|l| l.text.as_str()).collect();
 
     // Resolve label forms (local `.name`, anonymous `+`/`-`, spin `/.`) over
@@ -123,8 +168,11 @@ pub fn transpile(source: &str) -> Result<String, Vec<Diagnostic>> {
                 // A pass-through line keeps its original text verbatim, so any
                 // character literal in a comment (or a line MOL1802 doesn't
                 // own) is untouched in the output.
-                for _ in 0..repeat {
-                    output.push(EmittedLine::new(raw_line.to_string()));
+                // Only the first copy of a repeated line keeps its label
+                // (`DLP: IRX*3` defines `DLP` once, then two more `IRX`).
+                output.push(EmittedLine::new(raw_line.to_string()));
+                for _ in 1..repeat {
+                    output.push(EmittedLine::new(without_label(raw_line, mnemonic_col)));
                 }
             }
             Classification::Alias { name, operand_text } => {
@@ -155,49 +203,61 @@ pub fn transpile(source: &str) -> Result<String, Vec<Diagnostic>> {
                 label,
                 body,
                 comment,
-            } => match parser::parse_statement_line_in(label, body, comment, &aliases) {
-                Ok(parsed) => {
-                    if let Statement::Chain(ops) = &parsed.statement {
-                        if let [a, b] = ops.as_slice() {
-                            needs_scratch |= lower::is_register_arithmetic_chain(a, b);
-                        }
-                    }
-                    match lower_statement(&parsed.statement, &output, home, &mut next_label) {
-                        Ok(lines) => {
-                            if repeat > 1 && parsed.label.is_some() {
-                                errors.push(Diagnostic {
-                                    file: String::new(),
-                                    line,
-                                    message: "a `*n` repeat cannot carry a label (it would \
-                                              define the label `n` times)"
-                                        .to_string(),
-                                });
-                            } else {
-                                let lines = attach_label_and_comments(
-                                    lines,
+            } => {
+                // `(X)` is the old spelling of `(RX)`: accept it, but warn.
+                let rewritten = rewrite_legacy_x(body);
+                if rewritten.is_some() {
+                    warnings.push(Diagnostic {
+                        file: String::new(),
+                        line,
+                        message: "`(X)` is deprecated; write `(RX)`".to_string(),
+                    });
+                }
+                // Parse the rewritten text; the traceability comment keeps the
+                // statement as written (`body`).
+                let parse_body = rewritten.as_deref().unwrap_or(body);
+                match parser::parse_statement_line_in(label, parse_body, comment, &aliases) {
+                    Ok(parsed) => {
+                        needs_scratch |= uses_scratch(&parsed.statement);
+                        match lower_statement(&parsed.statement, &output, home, &mut next_label) {
+                            Ok(lines) => {
+                                // A repeated statement's label goes on the first
+                                // copy only, so it is defined once.
+                                let first = attach_label_and_comments(
+                                    lines.clone(),
                                     parsed.label.as_deref(),
                                     body,
                                     parsed.comment.as_deref(),
                                     mnemonic_col,
                                 );
-                                for _ in 0..repeat {
-                                    output.extend(lines.clone());
+                                output.extend(first);
+                                if repeat > 1 {
+                                    let rest = attach_label_and_comments(
+                                        lines,
+                                        None,
+                                        body,
+                                        parsed.comment.as_deref(),
+                                        mnemonic_col,
+                                    );
+                                    for _ in 1..repeat {
+                                        output.extend(rest.clone());
+                                    }
                                 }
                             }
+                            Err(message) => errors.push(Diagnostic {
+                                file: String::new(),
+                                line,
+                                message,
+                            }),
                         }
-                        Err(message) => errors.push(Diagnostic {
-                            file: String::new(),
-                            line,
-                            message,
-                        }),
                     }
+                    Err(message) => errors.push(Diagnostic {
+                        file: String::new(),
+                        line,
+                        message,
+                    }),
                 }
-                Err(message) => errors.push(Diagnostic {
-                    file: String::new(),
-                    line,
-                    message,
-                }),
-            },
+            }
         }
     }
 
@@ -220,7 +280,37 @@ pub fn transpile(source: &str) -> Result<String, Vec<Diagnostic>> {
         text.push_str(&line.text);
         text.push('\n');
     }
-    Ok(text)
+    Ok(Transpiled { text, warnings })
+}
+
+/// Rewrites every `(X)` (any case, outside quotes) in a statement body to
+/// `(RX)`. `None` when the body has no `(X)`.
+fn rewrite_legacy_x(body: &str) -> Option<String> {
+    let mut hits = Vec::new();
+    let bytes = body.as_bytes();
+    scan::find_unquoted_by(body, |i, b| {
+        if b == b'('
+            && bytes
+                .get(i + 1)
+                .is_some_and(|c| c.eq_ignore_ascii_case(&b'X'))
+            && bytes.get(i + 2) == Some(&b')')
+        {
+            hits.push(i);
+        }
+        false
+    });
+    if hits.is_empty() {
+        return None;
+    }
+    let mut out = String::with_capacity(body.len() + hits.len());
+    let mut last = 0;
+    for i in hits {
+        out.push_str(&body[last..i]);
+        out.push_str("(RX)");
+        last = i + 3;
+    }
+    out.push_str(&body[last..]);
+    Some(out)
 }
 
 /// Detect a `*n` repeat (Requirement 9.6) on a line. Returns the base line
@@ -231,23 +321,32 @@ pub fn transpile(source: &str) -> Result<String, Vec<Diagnostic>> {
 /// so `LDI 2*5` (a two-token mnemonic+operand) stays an expression. `n` is a
 /// literal 1..=256.
 fn split_repeat(line: &str) -> Result<(&str, usize), String> {
-    // Split off a trailing comment so the `*n` is found at the real end.
-    let (before, _comment) = match line.split_once(';') {
-        Some((b, c)) => (b, Some(c)),
-        None => (line, None),
-    };
+    // A full-line comment never repeats.
+    let lead = line.trim_start();
+    if lead.starts_with(';') || lead.starts_with('*') {
+        return Ok((line, 1));
+    }
+    // Split off a trailing comment so the `*n` is found at the real end. Both
+    // searches skip quoted strings (`DB 'a;b*2'`).
+    let (before, _comment) = scan::split_comment_raw(line);
     let trimmed = before.trim_end();
-    let Some(star) = trimmed.rfind('*') else {
+    let Some(star) = scan::rfind_unquoted(trimmed, b'*') else {
         return Ok((line, 1));
     };
     let count_text = &trimmed[star + 1..];
     if count_text.is_empty() || !count_text.bytes().all(|b| b.is_ascii_digit()) {
         return Ok((line, 1));
     }
-    let base_body = trimmed[..star].trim();
+    // Judge the statement shape without the column-1 label: the `:` of
+    // `DLP: IRX*3` is the label's, not a chain's.
+    let body_start = label_end(trimmed);
+    if star < body_start {
+        return Ok((line, 1));
+    }
+    let base_body = trimmed[body_start..star].trim();
     // The base must be a chain, an `@` call, or a bare single-token mnemonic
     // (no interior whitespace); otherwise the `*` is an expression operator.
-    let is_chain = base_body.contains(':');
+    let is_chain = scan::find_unquoted(base_body, b':').is_some();
     let is_call = base_body.starts_with('@');
     let is_bare_token = !base_body.is_empty()
         && !base_body.bytes().any(|b| b == b' ' || b == b'\t')
@@ -266,6 +365,31 @@ fn split_repeat(line: &str) -> Result<(&str, usize), String> {
     // fine -- the comment described the one written line).
     let base_end = star;
     Ok((line[..base_end].trim_end(), count))
+}
+
+/// The byte index just past the column-1 label token of `line` (0 when the
+/// line is indented, i.e. has no label). The label is the first
+/// whitespace/`;`-delimited token, the same rule `asm1802` uses.
+fn label_end(line: &str) -> usize {
+    let bytes = line.as_bytes();
+    if bytes.first().is_none_or(|&b| is_indent_ws(b)) {
+        return 0;
+    }
+    bytes
+        .iter()
+        .position(|&b| is_indent_ws(b) || b == b';')
+        .unwrap_or(bytes.len())
+}
+
+/// `line` with its column-1 label (if any) replaced by indentation, so a
+/// repeated copy of a labelled line does not define the label again.
+fn without_label(line: &str, mnemonic_col: usize) -> String {
+    let end = label_end(line);
+    if end == 0 {
+        return line.to_string();
+    }
+    let rest = line[end..].trim_start();
+    format!("{}{rest}", " ".repeat(mnemonic_col - 1))
 }
 
 /// The 1-based column generated mnemonics should start at, so they line
@@ -322,6 +446,18 @@ fn is_indent_ws(b: u8) -> bool {
     b == b' ' || b == b'\t'
 }
 
+/// Whether `stmt` (or a statement inside it) is register-to-register
+/// arithmetic, which needs the `R6` scratch init block and scratch byte.
+fn uses_scratch(stmt: &Statement) -> bool {
+    match stmt {
+        Statement::Chain(ops) => {
+            matches!(ops.as_slice(), [a, b] if lower::is_register_arithmetic_chain(a, b))
+        }
+        Statement::Seq(parts) => parts.iter().any(uses_scratch),
+        _ => false,
+    }
+}
+
 /// Lowers one parsed `Statement` to `asm1802` instruction text, given the
 /// output already emitted so far (for `xtrack`'s one-line lookback).
 fn lower_statement(
@@ -331,6 +467,13 @@ fn lower_statement(
     next_label: &mut usize,
 ) -> Result<Vec<EmittedLine>, String> {
     match stmt {
+        Statement::Seq(parts) => {
+            let mut lines = Vec::new();
+            for part in parts {
+                lines.extend(lower_statement(part, output_so_far, home, next_label)?);
+            }
+            Ok(lines)
+        }
         Statement::Chain(ops) => match ops.as_slice() {
             [a, b] => lower::lower_chain_statement(a, b, output_so_far, home),
             ops if ops.len() > 2 => Ok(lower::lower_fanout_chain(ops)?
@@ -339,11 +482,7 @@ fn lower_statement(
                 .collect()),
             _ => Err("a chain must have at least two operands".to_string()),
         },
-        Statement::Accumulator {
-            first,
-            steps,
-            dests,
-        } => Ok(lower::lower_accumulator(first, steps, dests)?
+        Statement::Accumulator { first, ops } => Ok(lower::lower_accumulator(first, ops)?
             .into_iter()
             .map(EmittedLine::new)
             .collect()),
@@ -351,6 +490,7 @@ fn lower_statement(
             .into_iter()
             .map(EmittedLine::new)
             .collect()),
+        Statement::IncX => Ok(vec![EmittedLine::new("IRX")]),
         Statement::RegAdjust {
             reg,
             amount,

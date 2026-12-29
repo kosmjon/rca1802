@@ -109,8 +109,8 @@ fn comma_chained_stack_transpiles_to_the_worked_example() {
     assert!(asm.ok(), "errors: {:?}\n{output}", asm.errors);
 }
 
-/// A single register half pushes/pops as one byte (`RF.1:STK` / `STK:RF.1`).
-/// Mixing a half with other elements is rejected.
+/// A single register half pushes/pops as one byte (`RF.1:STK` / `STK:RF.1`),
+/// alone or alongside other elements.
 #[test]
 fn half_register_stack_push_pop() {
     let out = transpile("    SEX R2\n    RF.1:STK\n    STK:RF.1\n").expect("transpiles");
@@ -122,8 +122,9 @@ fn half_register_stack_push_pop() {
     let out = transpile("CH == RF.1\n    SEX R2\n    CH:STK\n").expect("transpiles");
     assert!(insns(&out).contains(&"GHI RF".to_string()), "{out}");
 
-    // A half may not be one of several STK elements.
-    assert!(transpile("    SEX R2\n    RF.1,D:STK\n").is_err());
+    // A half may be one of several STK elements.
+    let out = transpile("    SEX R2\n    RF.1,D:STK\n").expect("transpiles");
+    assert_eq!(insns(&out), vec!["SEX R2", "GHI RF", "STXD", "STXD"]);
 }
 
 /// Generated mnemonics line up with a column-9 file (labels padded with
@@ -846,6 +847,404 @@ fn star_repeat() {
         1,
         "{out}"
     );
+}
+
+/// `insns`, with any leading `LABEL:` removed from each instruction.
+fn unlabelled(out: &str) -> Vec<String> {
+    insns(out)
+        .into_iter()
+        .map(|i| match i.split_once(':') {
+            Some((_, rest)) => rest.trim().to_string(),
+            None => i.to_string(),
+        })
+        .collect()
+}
+
+/// Lowers one statement line and returns its instructions.
+fn one(stmt: &str) -> Vec<String> {
+    let out = transpile(&format!("    {stmt}\n")).unwrap_or_else(|e| panic!("`{stmt}`: {e:?}"));
+    insns(&out)
+}
+
+/// The error message for one statement line that must fail.
+fn one_err(stmt: &str) -> String {
+    let errs = transpile(&format!("    {stmt}\n")).expect_err(stmt);
+    errs[0].message.clone()
+}
+
+/// `++Rn`/`Rn++` are both `INC`, `--Rn`/`Rn--` both `DEC`; `++RX`/`RX++` (and
+/// `STK`) are `IRX`, and decrementing R(X) alone is an error.
+#[test]
+fn increment_and_decrement_spellings() {
+    assert_eq!(one("++R7"), vec!["INC R7"]);
+    assert_eq!(one("R7++"), vec!["INC R7"]);
+    assert_eq!(one("--R7"), vec!["DEC R7"]);
+    assert_eq!(one("R7--"), vec!["DEC R7"]);
+    assert_eq!(one("++RX"), vec!["IRX"]);
+    assert_eq!(one("RX++"), vec!["IRX"]);
+    assert_eq!(one("++STK"), vec!["IRX"]);
+    assert!(one_err("--RX").contains("STXD"));
+}
+
+/// `(Rn)` takes an independent step before and after the access.
+#[test]
+fn memory_operand_pre_and_post_steps() {
+    assert_eq!(one("D:(++R7++)"), vec!["INC R7", "STR R7", "INC R7"]);
+    assert_eq!(one("D:(++R7--)"), vec!["INC R7", "STR R7", "DEC R7"]);
+    assert_eq!(one("(--R7):D"), vec!["DEC R7", "LDN R7"]);
+    assert_eq!(one("(R7++):D"), vec!["LDA R7"]);
+    assert_eq!(one("(++R7++):D"), vec!["INC R7", "LDA R7"]);
+    assert_eq!(
+        one("(--R7--):R9.0"),
+        vec!["DEC R7", "LDN R7", "DEC R7", "PLO R9"]
+    );
+}
+
+/// `(RX)` / `(STK)` use the X-relative instructions.
+#[test]
+fn rx_memory_operand_forms() {
+    assert_eq!(one("(RX):D"), vec!["LDX"]);
+    assert_eq!(one("(RX++):D"), vec!["LDXA"]);
+    assert_eq!(one("(++RX):D"), vec!["IRX", "LDX"]);
+    assert_eq!(one("(++RX++):D"), vec!["IRX", "LDXA"]);
+    assert_eq!(one("(STK++):D"), vec!["LDXA"]);
+    assert_eq!(one("D:(RX--)"), vec!["STXD"]);
+    assert_eq!(one("D:(STK--)"), vec!["STXD"]);
+    // D is optional: straight into / out of a register half.
+    assert_eq!(one("(++RX++):R0.1"), vec!["IRX", "LDXA", "PHI R0"]);
+    assert_eq!(one("(++RX++):D:R0.1"), vec!["IRX", "LDXA", "PHI R0"]);
+    assert_eq!(one("(RX++):R7.0"), vec!["LDXA", "PLO R7"]);
+    assert_eq!(one("R9.1:(RX--)"), vec!["GHI R9", "STXD"]);
+    // What the 1802 can't do.
+    assert!(one_err("D:(RX)").contains("STXD"));
+    assert!(one_err("(--RX):D").contains("decrements"));
+    assert!(one_err("(RX--):D").contains("decrements"));
+}
+
+/// `(RX)` is the ALU memory operand; the old `(X)` still works with a warning.
+#[test]
+fn rx_alu_operand_and_deprecated_x() {
+    assert_eq!(one("D+(RX):D"), vec!["ADD"]);
+    assert_eq!(one("R8.0+(RX):R8.0"), vec!["GLO R8", "ADD", "PLO R8"]);
+    let t = transpile_with_warnings("    D+(X):D\n").expect("transpiles");
+    assert_eq!(insns(&t.text), vec!["ADD"]);
+    assert_eq!(t.warnings.len(), 1, "{:?}", t.warnings);
+    assert_eq!(t.warnings[0].line, 1);
+    assert!(t.warnings[0].message.contains("(RX)"));
+    // The traceability comment keeps the text as written.
+    let t = transpile_with_warnings("    R8.0+(X):R8.0\n").expect("transpiles");
+    assert!(t.text.contains("; R8.0+(X):R8.0"), "{}", t.text);
+    // No warning for the new spelling.
+    let t = transpile_with_warnings("    D+(RX):D\n").expect("transpiles");
+    assert!(t.warnings.is_empty());
+}
+
+/// Any byte source moves to any byte destination through `D`, so naming `D`
+/// is optional.
+#[test]
+fn byte_moves_go_through_d_implicitly() {
+    assert_eq!(one("R7.0:R8.0"), vec!["GLO R7", "PLO R8"]);
+    assert_eq!(one("R7.1:R7.0"), vec!["GHI R7", "PLO R7"]);
+    assert_eq!(one("(R3):(R4)"), vec!["LDN R3", "STR R4"]);
+    assert_eq!(one("(R3++):(R4--)"), vec!["LDA R3", "STR R4", "DEC R4"]);
+    assert_eq!(one("(RX++):(R8++)"), vec!["LDXA", "STR R8", "INC R8"]);
+    assert_eq!(one("~R7.0:R7.0"), vec!["GLO R7", "XRI #FF", "PLO R7"]);
+    assert_eq!(one("-(R3):D"), vec!["LDN R3", "SDI #00"]);
+    // A unary on a constant is left to the assembler.
+    assert_eq!(one("-5:D"), vec!["LDI -5"]);
+}
+
+/// The `(RX)` forms behave as a stack on the real CPU: push two bytes with
+/// `STXD`, then pop them back with `IRX`/`LDXA`/`LDX`.
+#[test]
+fn rx_stack_round_trip_on_the_real_cpu() {
+    let source = "
+    LDI #00
+    PHI R2
+    LDI #F0
+    PLO R2
+    SEX R2
+    #11:R7.0
+    #22:R7.1
+    R7.0:(RX--)
+    R7.1:(STK--)
+    (++RX++):R8.1
+    (RX):R8.0
+";
+    let out = transpile(source).expect("transpiles");
+    let cpu = run_to_completion(&out);
+    assert_eq!(cpu.r[8], 0x2211, "{out}");
+    assert_eq!(cpu.r[2], 0x00F0, "R2 is back at the free slot\n{out}");
+}
+
+/// `+DF` fuses with the add before it into `ADC`/`ADCI`; alone it adds the
+/// carry.
+#[test]
+fn add_with_carry() {
+    assert_eq!(one("D+(RX)+DF:D"), vec!["ADC"]);
+    assert_eq!(one("R8.0+(RX)+DF:R8.0"), vec!["GLO R8", "ADC", "PLO R8"]);
+    assert_eq!(one("D+#05+DF:D"), vec!["ADCI #05"]);
+    assert_eq!(one("R7.1+DF:R7.1"), vec!["GHI R7", "ADCI #00", "PHI R7"]);
+}
+
+/// `~DF` (subtract NOT DF, which is what the 1802 does) fuses with the
+/// subtract before it; `-DF` is rejected with a hint.
+#[test]
+fn subtract_with_borrow() {
+    assert_eq!(one("D-(RX)~DF:D"), vec!["SMB"]);
+    assert_eq!(one("D-#05~DF:D"), vec!["SMBI #05"]);
+    assert_eq!(one("R9.0-(RX)~DF:R9.0"), vec!["GLO R9", "SMB", "PLO R9"]);
+    assert_eq!(one("D~DF:D"), vec!["SMBI #00"]);
+    assert!(one_err("D-(RX)-DF:D").contains("~DF"));
+    assert!(one_err("D~#05:D").contains("~DF"));
+}
+
+/// `(RX)-x` is `SD`, `#k-x` is `SDI #k`; `x` is `D` or is loaded into `D`.
+#[test]
+fn reversed_subtract() {
+    assert_eq!(one("(RX)-D:D"), vec!["SD"]);
+    assert_eq!(one("(RX)-D~DF:D"), vec!["SDB"]);
+    assert_eq!(one("(STK)-R9.1:D"), vec!["GHI R9", "SD"]);
+    assert_eq!(one("(RX)-R9.1:(R2)"), vec!["GHI R9", "SD", "STR R2"]);
+    assert_eq!(one("#05-D:D"), vec!["SDI #05"]);
+    assert_eq!(
+        one("#05-R9.0~DF:R9.0"),
+        vec!["GLO R9", "SDBI #05", "PLO R9"]
+    );
+    assert_eq!(one("(RX)-(R7):D"), vec!["LDN R7", "SD"]);
+    // `D-(RX)` is the ordinary subtract.
+    assert_eq!(one("D-(RX):D"), vec!["SM"]);
+}
+
+/// A later segment that starts with `D` continues the computation where it is
+/// written; stores happen in order.
+#[test]
+fn computing_segments_later_in_a_chain() {
+    assert_eq!(one("(RA):D-'*':D"), vec!["LDN RA", "SMI #2A"]);
+    assert_eq!(
+        one("(R7):R9.0:D+#01:R9.1"),
+        vec!["LDN R7", "PLO R9", "ADI #01", "PHI R9"]
+    );
+    assert_eq!(one("(RX):D<<DF:D"), vec!["LDX", "SHLC"]);
+    assert!(one_err("(R7):D:R9.0+#01").contains("must start with `D`"));
+}
+
+/// A compare loads a register half or memory byte into `D` first.
+#[test]
+fn compares_on_any_byte_operand() {
+    assert_eq!(one("D='-'? /J"), vec!["XRI #2D", "BZ J"]);
+    assert_eq!(one("R9.1='-'? /J"), vec!["GHI R9", "XRI #2D", "BZ J"]);
+    assert_eq!(one("(RA)='-'? //F"), vec!["LDN RA", "XRI #2D", "LBZ F"]);
+    assert_eq!(one("(RX)<#10? /J"), vec!["LDX", "SMI #10", "BNF J"]);
+    assert_eq!(one("R7.0>=#80? /J"), vec!["GLO R7", "SMI #80", "BDF J"]);
+    // The zero test stays the cheaper load-and-branch.
+    assert_eq!(one("R7.0=0? /J"), vec!["GLO R7", "BZ J"]);
+    assert_eq!(one("(RX)<>0? /J"), vec!["LDX", "BNZ J"]);
+    // A block guard inverts the compare.
+    let out = transpile("    R9.1='-'? { R7++ }\n").expect("transpiles");
+    let lines = insns(&out);
+    assert_eq!(
+        &lines[..3],
+        ["GHI R9", "XRI #2D", "BNZ MOL_BK0_end"],
+        "{out}"
+    );
+}
+
+/// `ADC` and `SMBI` behave as the 1802 defines them on the real CPU: a 16-bit
+/// add carries, and `~DF` subtracts the borrow (NOT DF).
+#[test]
+fn carry_and_borrow_on_the_real_cpu() {
+    let source = "
+    LDI #00
+    PHI R2
+    LDI #F0
+    PLO R2
+    SEX R2
+    #01:(R2)
+    #FF+(RX):R4.0
+    #00+(RX)+DF:R4.1
+    #00-(RX):R5.0
+    #01-#00~DF:R5.1
+";
+    let out = transpile(source).expect("transpiles");
+    let cpu = run_to_completion(&out);
+    assert_eq!(
+        cpu.r[4], 0x0200,
+        "0x00FF + 0x0101 low/high with carry\n{out}"
+    );
+    assert_eq!(cpu.r[5], 0x00FF, "0x0100 - 0x0001 with borrow\n{out}");
+}
+
+/// A compare on a register half takes the branch on the real CPU.
+#[test]
+fn register_half_compare_on_the_real_cpu() {
+    let source = "
+    #2D:R9.1
+    #00:R7.0
+    R9.1='-'? /HIT
+    #02:R7.0
+    /DONE
+HIT: #01:R7.0
+DONE: NOP
+";
+    let out = transpile(source).expect("transpiles");
+    let cpu = run_to_completion(&out);
+    assert_eq!(cpu.r[7] & 0xFF, 0x01, "{out}");
+}
+
+/// `STK` is a one-byte push wherever it is a destination, and a one-byte pop
+/// as a source, so it can sit anywhere in a chain.
+#[test]
+fn stk_anywhere_in_a_chain() {
+    assert_eq!(one("D<<DF:D:STK"), vec!["SHLC", "STXD"]);
+    assert_eq!(one("(RX):D<<DF:D:STK"), vec!["LDX", "SHLC", "STXD"]);
+    assert_eq!(one("D:STK:(R2)"), vec!["STXD", "STR R2"]);
+    assert_eq!(one("D+(RX):D:STK"), vec!["ADD", "STXD"]);
+    assert_eq!(one("R9.0+(RX):STK"), vec!["GLO R9", "ADD", "STXD"]);
+    assert_eq!(one("(RX)-D:STK"), vec!["SD", "STXD"]);
+    assert_eq!(one("(RA++):STK"), vec!["LDA RA", "STXD"]);
+    assert_eq!(one("(RA++):D:STK"), vec!["LDA RA", "STXD"]);
+    assert_eq!(one("STK:D:R9.0"), vec!["IRX", "LDX", "PLO R9"]);
+    assert_eq!(one("STK:(R3)"), vec!["IRX", "LDX", "STR R3"]);
+    // A full register is not one byte, so it can't feed a one-byte push.
+    assert!(one_err("R3:STK:R4").contains("R3"));
+    // The list forms are unchanged.
+    assert_eq!(one("D:STK"), vec!["STXD"]);
+    assert_eq!(one("STK:D"), vec!["IRX", "LDX"]);
+}
+
+/// Register halves mix freely with other elements in a `STK` list.
+#[test]
+fn stk_lists_with_register_halves() {
+    assert_eq!(
+        one("RA.0,R7.0:STK"),
+        vec!["GLO RA", "STXD", "GLO R7", "STXD"]
+    );
+    assert_eq!(
+        one("STK:R9,R7.0,RA.0"),
+        vec!["IRX", "LDXA", "PLO R9", "LDXA", "PHI R9", "LDXA", "PLO R7", "LDX", "PLO RA"]
+    );
+    // A comma list that isn't valid next to STK is still an error.
+    assert!(one_err("(R3),R7:STK").contains("isn't valid next to `STK`"));
+}
+
+/// A chain can end in a test of its last element; `D` still holds that value,
+/// so nothing is reloaded.
+#[test]
+fn chain_ending_in_a_condition() {
+    assert_eq!(
+        one("(R7):D<<DF:D<>0? /LOOP"),
+        vec!["LDN R7", "SHLC", "BNZ LOOP"]
+    );
+    assert_eq!(
+        one("(R7)<<DF:D<>0? /LOOP"),
+        vec!["LDN R7", "SHLC", "BNZ LOOP"]
+    );
+    assert_eq!(one("R7.0:D<>0? /JUMP"), vec!["GLO R7", "BNZ JUMP"]);
+    assert_eq!(
+        one("(R7++):R9.0=#2D? //X"),
+        vec!["LDA R7", "PLO R9", "XRI #2D", "LBZ X"]
+    );
+    let ret = one("(RA):D:STK=0? RETN");
+    assert_eq!(&ret[..3], ["LDN RA", "STXD", "BNZ MOL_C0"], "{ret:?}");
+}
+
+/// Read-modify-write of a memory byte: the shift-through-carry pair from the
+/// 16-bit rotate idiom.
+#[test]
+fn read_modify_write_memory() {
+    assert_eq!(one("(RD)<<DF:(RD)"), vec!["LDN RD", "SHLC", "STR RD"]);
+    assert_eq!(one("(RD):D<<DF:(RD)"), vec!["LDN RD", "SHLC", "STR RD"]);
+    assert_eq!(one("(RC)>>DF:(RC)"), vec!["LDN RC", "SHRC", "STR RC"]);
+}
+
+/// Half-register `STK` lists round-trip on the real CPU.
+#[test]
+fn stk_half_list_round_trip_on_the_real_cpu() {
+    let source = "
+    LDI #00
+    PHI R2
+    LDI #F0
+    PLO R2
+    SEX R2
+    #12:R9.1
+    #34:R9.0
+    #56:R7.0
+    #78:RA.0
+    RA.0,R7.0,R9:STK
+    #00:R9.1:R9.0:R7.0:RA.0
+    STK:R9,R7.0,RA.0
+";
+    let out = transpile(source).expect("transpiles");
+    let cpu = run_to_completion(&out);
+    assert_eq!(cpu.r[9], 0x1234, "{out}");
+    assert_eq!(cpu.r[7] & 0xFF, 0x56, "{out}");
+    assert_eq!(cpu.r[10] & 0xFF, 0x78, "{out}");
+    assert_eq!(cpu.r[2], 0x00F0, "{out}");
+}
+
+/// A labelled repeat defines its label once: `DLP: IRX*3` is `DLP: IRX` then
+/// two more `IRX`, and a labelled repeated chain works the same way.
+#[test]
+fn labelled_repeat_defines_the_label_once() {
+    let out = transpile("DLP:    IRX*3\n        /DLP\n").expect("transpiles");
+    assert_eq!(
+        unlabelled(&out),
+        vec!["IRX", "IRX", "IRX", "BR DLP"],
+        "{out}"
+    );
+    assert_eq!(out.matches("DLP:").count(), 1, "{out}");
+    let asm = asm1802::assemble(&out);
+    assert!(asm.ok(), "errors: {:?}\n{out}", asm.errors);
+
+    let out = transpile("TOP:    (R3++):(R4++)*2\n        /TOP\n").expect("transpiles");
+    assert_eq!(out.matches("TOP:").count(), 1, "{out}");
+    assert_eq!(out.matches("LDA R3").count(), 2, "{out}");
+    let asm = asm1802::assemble(&out);
+    assert!(asm.ok(), "errors: {:?}\n{out}", asm.errors);
+}
+
+/// A `:`, `;`, `*`, `/`, or `{` inside a quoted string is data, not MOL1802
+/// structure: these lines pass through unchanged and assemble.
+#[test]
+fn special_characters_inside_strings_are_ignored() {
+    for line in [
+        "PROMPT: DB 'Enter data: ', 0",
+        "        DB 'a;b', 0 ; real comment",
+        "        DB \"x:y\", 0",
+        "        DB 'a/b {c} 2*3', 0",
+    ] {
+        let source = format!("{line}\n");
+        let out = transpile(&source).unwrap_or_else(|e| panic!("`{line}`: {e:?}"));
+        assert_eq!(out, source, "`{line}` should pass through unchanged");
+        let asm = asm1802::assemble(&out);
+        assert!(asm.ok(), "`{line}`: {:?}", asm.errors);
+    }
+}
+
+/// Several whitespace-separated statements on one line lower in order; the
+/// label stays on the first and the comment on the last.
+#[test]
+fn multiple_statements_per_line() {
+    let out = transpile("TOP:    R9.0:D SD D:STK ; step\n        R7++ R8-- D=0? /TOP\n")
+        .expect("transpiles");
+    assert_eq!(
+        unlabelled(&out),
+        vec!["GLO R9", "SD", "STXD", "INC R7", "DEC R8", "BZ TOP"],
+        "{out}"
+    );
+    assert!(out.contains("TOP:"), "{out}");
+    assert!(out.contains("STXD ; step"), "{out}");
+    let asm = asm1802::assemble(&out);
+    assert!(asm.ok(), "errors: {:?}\n{out}", asm.errors);
+}
+
+/// A diagnostic from the second statement on a line reports that source line.
+#[test]
+fn multi_statement_errors_point_at_the_source_line() {
+    let errs = transpile("    NOP\n    R7++ R99.0:D\n").unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].line, 2, "{errs:?}");
 }
 
 /// The skip shares an entry point with the instruction it skips -- the output

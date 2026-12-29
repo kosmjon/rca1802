@@ -8,8 +8,8 @@
 //! touch `X` at all.
 
 use crate::ast::{
-    Adjust, AluOp, AluStep, BranchLength, BranchTest, CallArgs, Condition, Half, Operand, RegRef,
-    Skip, StackDirection, StackElement,
+    Adjust, AluOp, AluStep, BranchLength, BranchTest, CallArgs, ChainOp, Condition, Half, Operand,
+    RegRef, Skip, StackDirection, StackElement, Step,
 };
 use crate::xtrack::{preceding_sex, x_still_at, EmittedLine};
 
@@ -145,10 +145,9 @@ fn lower_port_mem(
     // pointer" meaning; only a plain `(Rn)` or a post-increment do.
     if !matches!(adjust, Adjust::None | Adjust::PostInc) {
         return Err(format!(
-            "a port through `({}{})` isn't defined; use `({})` (pointer \
+            "a port through `{}` isn't defined; use `({})` (pointer \
              preserved) or `({}++)` (pointer advanced)",
-            adjust_prefix(adjust),
-            reg.asm_name(),
+            adjust.spell(&reg.asm_name()),
             reg.asm_name(),
             reg.asm_name()
         ));
@@ -184,15 +183,6 @@ fn lower_port_mem(
     }
 
     Ok(lines.into_iter().map(EmittedLine::new).collect())
-}
-
-/// The textual prefix of a pre-adjust memory operand, for error messages.
-fn adjust_prefix(adjust: Adjust) -> &'static str {
-    match adjust {
-        Adjust::PreInc => "++",
-        Adjust::PreDec => "--",
-        _ => "",
-    }
 }
 
 /// Lowers one register-transfer chain `a : b` to the `asm1802` instruction
@@ -327,6 +317,15 @@ pub(crate) fn lower_chain(a: &Operand, b: &Operand) -> Result<Vec<String>, Strin
         (Imm(imm), Q) => one_or_zero(imm, "Q", "SEQ", "REQ"),
         (Imm(imm), Ei) => one_or_zero(imm, "EI", "RET", "DIS"),
 
+        // Any other byte-to-byte move goes through `D`, the 1802's only data
+        // path: load the source into `D`, then store `D` to the destination
+        // (`R7.0:R8.0` -> `GLO R7`/`PLO R8`, `(RX++):(R8)`, `(R3):R9.1`, ...).
+        (src, dst) if is_byte_source(src) && is_byte_dest(dst) => {
+            let mut lines = operand_to_d(src)?;
+            lines.extend(d_to_operand(dst)?);
+            Ok(lines)
+        }
+
         _ => Err(format!(
             "unsupported assignment {a:?} : {b:?} (no Requirement 3 table row matches)"
         )),
@@ -337,26 +336,79 @@ pub(crate) fn lower_chain(a: &Operand, b: &Operand) -> Result<Vec<String>, Strin
 /// the `(Rn) <-> Rm.half` rows too, which just add a `PLO`/`PHI` on top).
 fn mem_to_d(r: RegRef, adjust: Adjust) -> Vec<String> {
     let name = r.asm_name();
-    match adjust {
-        Adjust::None => vec![format!("LDN {name}")],
-        Adjust::PostInc => vec![format!("LDA {name}")],
-        Adjust::PostDec => vec![format!("LDN {name}"), format!("DEC {name}")],
-        Adjust::PreInc => vec![format!("INC {name}"), format!("LDN {name}")],
-        Adjust::PreDec => vec![format!("DEC {name}"), format!("LDN {name}")],
+    let mut lines = step_insn(adjust.pre, &name);
+    // `LDA` is the load-and-increment; every other read is `LDN` plus the step.
+    if adjust.post == Step::Inc {
+        lines.push(format!("LDA {name}"));
+    } else {
+        lines.push(format!("LDN {name}"));
+        lines.extend(step_insn(adjust.post, &name));
     }
+    lines
 }
 
 /// `D -> (Rn adjust)`: the write half of the `D <-> (Rn)` rows (shared by
 /// the `Rm.half <-> (Rn)` rows too, which just add a `GLO`/`GHI` first).
 fn d_to_mem(r: RegRef, adjust: Adjust) -> Vec<String> {
     let name = r.asm_name();
-    match adjust {
-        Adjust::None => vec![format!("STR {name}")],
-        Adjust::PostInc => vec![format!("STR {name}"), format!("INC {name}")],
-        Adjust::PostDec => vec![format!("STR {name}"), format!("DEC {name}")],
-        Adjust::PreInc => vec![format!("INC {name}"), format!("STR {name}")],
-        Adjust::PreDec => vec![format!("DEC {name}"), format!("STR {name}")],
+    let mut lines = step_insn(adjust.pre, &name);
+    lines.push(format!("STR {name}"));
+    lines.extend(step_insn(adjust.post, &name));
+    lines
+}
+
+/// `INC Rn` / `DEC Rn` / nothing, for one adjust step.
+fn step_insn(step: Step, name: &str) -> Vec<String> {
+    match step {
+        Step::None => Vec::new(),
+        Step::Inc => vec![format!("INC {name}")],
+        Step::Dec => vec![format!("DEC {name}")],
     }
+}
+
+/// `(RX adjust) -> D`: `LDX` / `LDXA`, with `IRX` for a pre-increment. There
+/// is no instruction that decrements R(X) alone, so a `--` here is an error.
+fn xmem_to_d(adjust: Adjust) -> Result<Vec<String>, String> {
+    let mut lines = Vec::new();
+    match adjust.pre {
+        Step::None => {}
+        Step::Inc => lines.push("IRX".to_string()),
+        Step::Dec => return Err(no_x_decrement(adjust)),
+    }
+    match adjust.post {
+        Step::None => lines.push("LDX".to_string()),
+        Step::Inc => lines.push("LDXA".to_string()),
+        Step::Dec => return Err(no_x_decrement(adjust)),
+    }
+    Ok(lines)
+}
+
+/// `D -> (RX adjust)`: the 1802's only store through X is `STXD` (store, then
+/// decrement), so the post step must be `--`; a pre-increment adds `IRX`.
+fn d_to_xmem(adjust: Adjust) -> Result<Vec<String>, String> {
+    let mut lines = Vec::new();
+    match adjust.pre {
+        Step::None => {}
+        Step::Inc => lines.push("IRX".to_string()),
+        Step::Dec => return Err(no_x_decrement(adjust)),
+    }
+    if adjust.post != Step::Dec {
+        return Err(format!(
+            "`{}` can't be stored to: the 1802's only store through X is \
+             `STXD`, written `D:(RX--)`",
+            adjust.spell("RX")
+        ));
+    }
+    lines.push("STXD".to_string());
+    Ok(lines)
+}
+
+fn no_x_decrement(adjust: Adjust) -> String {
+    format!(
+        "`{}`: the 1802 has no instruction that only decrements R(X) \
+         (`STXD` is the one that decrements, as `D:(RX--)`)",
+        adjust.spell("RX")
+    )
 }
 
 /// `(GLO/GHI, PLO/PHI)` for a given half -- the instructions that move a
@@ -396,19 +448,15 @@ pub(crate) fn lower_fanout_chain(operands: &[Operand]) -> Result<Vec<String>, St
 /// `D`, apply each ALU step as one 1802 instruction, then store `D` to the
 /// destination. Reuses the fan-out chain's `operand_to_d` / `d_to_operand`
 /// (byte-sized D load/store) for the ends.
-pub(crate) fn lower_accumulator(
-    first: &Operand,
-    steps: &[AluStep],
-    dests: &[Operand],
-) -> Result<Vec<String>, String> {
+pub(crate) fn lower_accumulator(first: &Operand, ops: &[ChainOp]) -> Result<Vec<String>, String> {
     let mut lines = operand_to_d(first)?;
-    for step in steps {
-        lines.extend(lower_alu_step(step));
-    }
-    // The computed `D` fans out to each destination; every store preserves `D`,
-    // so one computation feeds them all (Requirement 4).
-    for dest in dests {
-        lines.extend(d_to_operand(dest)?);
+    // Steps and stores in written order. A store preserves `D`, so one value
+    // can feed several destinations (Requirement 4) and keep being computed.
+    for op in ops {
+        match op {
+            ChainOp::Alu(step) => lines.extend(lower_alu_step(step)),
+            ChainOp::Store(dest) => lines.extend(d_to_operand(dest)?),
+        }
     }
     Ok(lines)
 }
@@ -461,6 +509,22 @@ fn mem_mnemonic(op: AluOp) -> &'static str {
     }
 }
 
+/// Whether `op` is a byte value [`operand_to_d`] can load into `D`.
+fn is_byte_source(op: &Operand) -> bool {
+    matches!(
+        op,
+        Operand::D | Operand::Imm(_) | Operand::RegHalf(..) | Operand::Mem(..) | Operand::XMem(_)
+    )
+}
+
+/// Whether `op` is a byte location [`d_to_operand`] can store `D` into.
+fn is_byte_dest(op: &Operand) -> bool {
+    matches!(
+        op,
+        Operand::D | Operand::RegHalf(..) | Operand::Mem(..) | Operand::XMem(_)
+    )
+}
+
 /// Computes `source` into `D`: the left half of a fan-out chain.
 fn operand_to_d(source: &Operand) -> Result<Vec<String>, String> {
     match source {
@@ -472,6 +536,7 @@ fn operand_to_d(source: &Operand) -> Result<Vec<String>, String> {
             r.asm_name()
         )]),
         Operand::Mem(r, adjust) => Ok(mem_to_d(*r, *adjust)),
+        Operand::XMem(adjust) => xmem_to_d(*adjust),
         other => Err(format!(
             "`{}` can't be the source of a multi-destination chain \
              (only D, an immediate, Rn.0/Rn.1, or (Rn...) are)",
@@ -490,6 +555,7 @@ fn d_to_operand(dest: &Operand) -> Result<Vec<String>, String> {
             r.asm_name()
         )]),
         Operand::Mem(r, adjust) => Ok(d_to_mem(*r, *adjust)),
+        Operand::XMem(adjust) => d_to_xmem(*adjust),
         other => Err(format!(
             "`{}` can't be a destination in a multi-destination chain \
              (only D, Rn.0/Rn.1, or (Rn...) are; a full Rn needs its own \
@@ -890,7 +956,19 @@ fn lower_counted_loop(
 fn condition_parts(cond: &Condition) -> Result<(Vec<String>, BranchTest), String> {
     match cond {
         Condition::Direct(test) => Ok((Vec::new(), *test)),
-        Condition::CompareImm { setup, imm, test } => Ok((vec![format!("{setup} {imm}")], *test)),
+        Condition::CompareImm {
+            load,
+            setup,
+            imm,
+            test,
+        } => {
+            let mut lines = match load {
+                Some(operand) => operand_to_d(operand)?,
+                None => Vec::new(),
+            };
+            lines.push(format!("{setup} {imm}"));
+            Ok((lines, *test))
+        }
         Condition::OperandZero { operand, nonzero } => {
             let setup = operand_to_d(operand)?;
             // `=0?` (nonzero == false) branches when D is zero -> `BZ`
