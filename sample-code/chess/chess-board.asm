@@ -23,6 +23,7 @@
         INCLUDE "chess.inc"
 
         EXTRN   GEN, MAKE, UNMAKE, ATTACKED, MOVER_IN_CHECK, KEYCALC, KEYC
+        EXTRN   PIX_REARM
 
         PROCALIGN PAGE
         PROC    CHESS_BOARD
@@ -81,6 +82,8 @@ SS_BACK:
 ; INIT_STATE: the search's stacks empty, KEY computed, the history one key
 ; ============================================================================
 INIT_STATE:
+        LDI     0                       ; GEN makes all the moves
+        STORE   GENCAP
         PTR     R8, BOARD88             ; KSQ: find the kings
 IS_SQ:  LDN     R8
         XRI     KING
@@ -200,7 +203,8 @@ HP_X:   RETN
 ; and unmade; the legal ones are packed to the front. -> LSTART (the list),
 ; LCOUNT; MSP is just after the list.
 ; ============================================================================
-LEGAL:  PTR     R7, MSP
+LEGAL:  PTR     RD, PIX_REARM           ; (the TICKs in the rules)
+        PTR     R7, MSP
         LDA     R7
         STR     R2
         PTR     R8, LSTART
@@ -357,6 +361,7 @@ GV_FOUND:
 ; (GAME_MOVE, and a take-back replaying the game record.)
 ; ============================================================================
 MAKE_GAME:
+        PTR     RD, PIX_REARM
         CALL    MAKE
         PTR     R7, UNDOP
         LDI     HIGH(UNDO)
@@ -384,6 +389,7 @@ LS_RESET:
 ; is in check. In FIDE's order: no legal move (mate or stalemate) first.
 ; ============================================================================
 GAME_STATUS:
+        PTR     RD, PIX_REARM
         LOAD    SIDE                    ; in check?
         XRI     BLACK
         STORE   ATKC

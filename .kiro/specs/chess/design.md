@@ -185,9 +185,12 @@ not one per loop.
 
 ### Search and evaluation
 
-- Negamax with alpha-beta, iterative deepening, and checkers' biased-byte
-  scores widened to 16 bits. Material needs more range than a byte:
-  queen 900, mate ±30000.
+- Negamax with alpha-beta, iterative deepening, and signed 16-bit scores
+  (checkers' biased byte is too small). Material needs more range than a
+  byte: queen 900, mate ±30000. As built, a node's state lives in a 32-byte
+  frame per ply (`SF`), and the static score is kept by the search from
+  the undo record (`GAIN`), not in `MAKE` (design change: perft stays at
+  its speed, and the search is the only user).
 - Quiescence: captures (and promotions) only, stand-pat on the incremental
   score, MVV-LVA order. The depth is limited by the move stack.
 - Evaluation: material plus piece-square tables (6 tables, 64 entries,
@@ -272,7 +275,13 @@ Then sped up, to about 1,700 cycles per move made (perft's loop is about
   repetitions count correctly. `mkbook.py` must use the same rule for its
   keys.
 
-Still to do: generate captures only for the quiescence search.
+Captures-only generation for the quiescence search is done (`GENCAP`). A
+node costs about 4,000-7,000 machine cycles in the search (a full node's
+`GEN` about 6,000-9,000). The Pixie display took half the machine's time
+when it was on for the whole turn; with the strip showing (the display on
+for 16 lines a frame) the search gets about 20-35 nodes a second, which
+reaches depth 2 (sometimes 3) with quiescence in 5-30 s (task 3.2). Measured
+with `CHESS_PROFILE` (see the board-game harness README).
 
 The original estimates, for reference:
 

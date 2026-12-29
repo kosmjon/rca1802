@@ -51,6 +51,22 @@ Steps through one CPU turn instruction by instruction and prints:
   for any interval outside 1400-3100 cycles, the ticks in it ("early") or
   the long untracked gaps before it ("late").
 
+## Chess (`chess`, `chess-rules`, `chess-perft`)
+`chess [--kb] [--games N] [--seed N] [-v]` plays whole games through the
+keys (`chess_game.rs`); `-v` prints each CPU move with its time, depth and
+nodes. It also takes environment variables for single checks:
+
+| Variable | |
+|---|---|
+| `CHESS_PROFILE=n` | profile CPU turn n (the n-th overall): machine cycles by routine, each TICK site's source line, mean, spread and weight (the cycles since the previous TICK, in 10-cycle units), the longest stretches without a TICK, and the strip re-arm intervals (display off to on, window 1400-3100). Then exit. |
+| `CHESS_SCEN="FEN\|moves"` | at the first CPU turn put this position on the board (Black to move: the harness plays White in game 1) and check the CPU's move against the accepted ones; `!move` entries must not be played. Then exit. |
+| `CHESS_SHOTS=folder` | save a few frames |
+
+`sample-code/chess/test` has the batch files that use them: `scens.bat`
+(the CPU's scenario positions), `calib.bat` and `profturns.bat` (TICK
+calibration, with `applyticks.py` one folder up). `chess-rules` also
+checks the captures-only mode of `GEN` against the reference rules.
+
 ## Files
 
 | File | |

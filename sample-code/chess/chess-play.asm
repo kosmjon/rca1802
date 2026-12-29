@@ -741,7 +741,13 @@ TB_NO:  LDI     1
 ; strip for a moment, then the board with the move replayed.
 ; ============================================================================
 CPU_TURN:
+        CALL    BL_DRAW_STRIP           ; "THINKING..." and the spinner
+        CALL    PIX_STRIP               ; the strip shows while the CPU thinks
         CALL    CPU_MOVE                ; -> GM_FROM, GM_TO, GM_PROMO
+        CALL    PIX_FULL
+        LDI     2                       ; (the last strip frame's re-arm is
+        PLO     RE                      ;  polled, not ticked)
+        CALL    BL_WAIT_FRAMES
         CALL    DO_MOVE                 ; (the board screen not drawn yet)
         CALL    GAME_STATUS             ; for the text: + or #
         STORE   GSTAT

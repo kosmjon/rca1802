@@ -209,7 +209,9 @@ GEN:
         LDI     1
         STORE   OVF
         RETN
-G_ROOM: LOAD    SIDE                    ; in check? (CHKS[PLY], for
+G_ROOM:
+        TICKL   37
+        LOAD    SIDE                    ; in check? (CHKS[PLY], for
         PHI     RA                      ;  MOVER_IN_CHECK and castling)
         XRI     BLACK
         STORE   ATKC
@@ -225,6 +227,9 @@ G_ROOM: LOAD    SIDE                    ; in check? (CHKS[PLY], for
         IDXPTR  R7, CHKS
         LDN     R2
         STR     R7
+        TICKL   8
+        LOAD    GENCAP                  ; RF.0 = 1: captures and promotions
+        PLO     RF                      ;  only (the quiescence search)
         LDI     HIGH(BOARD88)
         PHI     R8
         LDI     0
@@ -232,13 +237,13 @@ G_ROOM: LOAD    SIDE                    ; in check? (CHKS[PLY], for
 G_SQ:   GLO     RA                      ; the piece on this square
         PLO     R8
         LDN     R8
-        LBZ     G_NEXT
+        LBZ     G_EMPTY
         PLO     RC
         ANI     BLACK
         STR     R2
         GHI     RA
         XOR
-        LBNZ    G_NEXT                  ; not ours
+        LBNZ    G_THEIRS                ; not ours
         GLO     RC
         ANI     0x07
         SMI     PAWN
@@ -252,6 +257,11 @@ G_SQ:   GLO     RA                      ; the piece on this square
         SMI     1
         LBZ     G_QUEEN
         LBR     G_KING
+G_EMPTY:                                ; a square without a piece of ours
+        TICKL   4                       ;  ticks at once (a piece of ours
+        LBR     G_NEXT                  ;  ticks when its moves are made)
+G_THEIRS:
+        TICKL   5
 G_NEXT: INC     RA                      ; the next square: file + 1, past
         GLO     RA                      ;  file h to the next rank
         ANI     0x08
@@ -286,6 +296,15 @@ G_PAWN: GHI     RA
         PLO     R8
         LDN     R8
         LBNZ    GP_CAPS                 ; blocked
+        GLO     RF                      ; captures only: a step only if it
+        LBZ     GP_PUSH                 ;  promotes
+        GLO     R8
+        ANI     0x70
+        STR     R2
+        GHI     RB
+        XOR
+        LBNZ    GP_CAPS
+GP_PUSH:
         PMOVE
         GLO     RA                      ; two steps, from the start rank
         ANI     0x70
@@ -304,15 +323,18 @@ G_PAWN: GHI     RA
 GP_CAPS:
         PCAP
         PCAP
+        TICKL   21
         LBR     G_NEXT
 
 ; ---- Knight and king: the 8 steps from a table, one each
 G_KNIGHT:
         PTR     RB, KNIGHTS
         CALL    G_STEPS
+        TICKL   40
         LBR     G_NEXT
 G_KING: PTR     RB, DIRS
         CALL    G_STEPS
+        TICKL   44
         LBR     G_CASTLE
 
 ; G_STEPS: RB -> 8 steps: a move to each that is on the board and not ours
@@ -329,7 +351,7 @@ GT_LOOP:
         ANI     0x88
         LBNZ    GT_NEXT
         LDN     R8
-        LBZ     GT_ADD
+        LBZ     GT_E
         ANI     BLACK
         STR     R2
         GHI     RA
@@ -339,6 +361,9 @@ GT_ADD: ADDMV   0
 GT_NEXT:
         LDJNZ   RC, GT_LOOP
         RETN
+GT_E:   GLO     RF                      ; an empty square: a move, unless
+        LBNZ    GT_NEXT                 ;  only captures are wanted
+        LBR     GT_ADD
 
 ; ---- Sliders: RB -> the directions, RC.0 = how many
 G_BISHOP:
@@ -372,9 +397,12 @@ GS_RAY: GLO     R8
         ADDMV   0                       ; a capture: stop
         LBR     GS_NEXT
 GS_EMPTY:
+        GLO     RF                      ; (captures only: just walk on)
+        LBNZ    GS_RAY
         ADDMV   0
         LBR     GS_RAY
 GS_NEXT:
+        TICKL   7
         INC     RB
         LDJNZ   RC, GS_DIR
         LBR     G_NEXT
@@ -386,6 +414,8 @@ GS_NEXT:
 ;      on is tested by MOVER_IN_CHECK. (ATKC: the other side, from GEN's
 ;      start.)
 G_CASTLE:
+        GLO     RF                      ; (no castling among captures)
+        LBNZ    G_NEXT
         LOAD    PLY
         IDXPTR  R7, CHKS
         LDN     R7
@@ -417,7 +447,7 @@ GC_W:   PHI     RC                      ; (00 for White: D was 0)
         LBNZ    GC_Q
         GHI     RC
         ADI     5
-        CALL    ATTACKED
+        CALL    ATT0
         LBNZ    GC_Q
         GHI     RC
         ADI     6
@@ -439,13 +469,22 @@ GC_Q:   GLO     RC                      ; ---- O-O-O: d, c and b empty, d
         LBNZ    G_NEXT
         GHI     RC
         ADI     3
-        CALL    ATTACKED
+        CALL    ATT0
         LBNZ    G_NEXT
         GHI     RC
         ADI     2
         PLO     R8
         ADDMV   MF_CASTLE
         LBR     G_NEXT
+
+; ATT0: ATTACKED for castling: GEN keeps its captures-only flag in RF.0, which
+; ATTACKED changes (castling is only generated when the flag is 0).
+ATT0:   CALL    ATTACKED
+        PLO     RE
+        LDI     0
+        PLO     RF
+        GLO     RE
+        RETN
 
 ; Pawn constants by side (index SIDE): forward step, start rank, last rank,
 ; the two capture steps
@@ -459,6 +498,7 @@ PAWNT:  DB      0x10, 0x10, 0x70, 0x0F, 0x11, 0, 0, 0     ; White
 ; ============================================================================
 ATTACKED:
         PLO     RE
+        TICKL   10
         LOAD    ATKC
         PHI     RE
         LDI     HIGH(BOARD88)
@@ -535,6 +575,7 @@ AG_LP:  GLO     RE
         XRI     KING
         LBZ     AT_YES
 AG_NX:  LDJNZ   RF, AG_LP
+        TICKL   60
         PTR     RB, DIRS                ; ---- rooks and queens, along files
         LDI     4                       ;  and ranks
         PLO     RF
@@ -558,6 +599,7 @@ AR_RAY: GLO     R8
         LBZ     AT_YES
 AR_NX:  INC     RB
         LDJNZ   RF, AR_DIR
+        TICKL   21
         LDI     4                       ; ---- bishops and queens, along the
         PLO     RF                      ;  diagonals (RB -> DIRS+4 now)
 AB_DIR: GLO     RE
@@ -580,9 +622,12 @@ AB_RAY: GLO     R8
         LBZ     AT_YES
 AB_NX:  INC     RB
         LDJNZ   RF, AB_DIR
+        TICKL   18
         LDI     0
         RETN
-AT_YES: LDI     1
+AT_YES:
+        TICKL   6
+        LDI     1
         RETN
 
 ; ---- MOVER_IN_CHECK: after MAKE: D = 1 if the side that moved has its king
@@ -679,16 +724,21 @@ MC_RAY: GLO     R8
         ANI     0x07
         XRI     ROOK
         LBZ     MC_YES
-MC_NO:  LDI     0
+MC_NO:
+        TICKL   24
+         LDI     0
         RETN
 MC_DIAG:
         GLO     RB
         ANI     0x07
         XRI     BISHOP
         LBNZ    MC_NO
-MC_YES: LDI     1
+MC_YES:
+        TICKL   20
+        LDI     1
         RETN
 MC_FULL:
+        TICKL   15
         GLO     RE                      ; (ATTACKED returns to our caller)
         LBR     ATTACKED
 
@@ -699,6 +749,7 @@ MC_FULL:
 ; R8.1 = the state's and board's page throughout.
 ; ============================================================================
 MAKE:
+        TICKL   22
         LDI     HIGH(STATE)
         PHI     R7
         PHI     R8
@@ -851,6 +902,7 @@ MK_NOCASTLE:
         GHI     RB
         STR     R7
 MK_NOKING:
+        TICKL   37
         SPTR    EPSQ                    ; ---- en passant square: the old one
         LDN     R7                      ;  out of the key
         XRI     NONE
@@ -975,12 +1027,14 @@ MK_H1:  SPTR    SIDE                    ; ---- the other side to move
         LDN     R7
         ADI     1
         STR     R7
+        TICKL   22
         RETN
 
 ; ============================================================================
 ; UNMAKE: undo the last MAKE (from its record). RF.1 = the mover.
 ; ============================================================================
 UNMAKE:
+        TICKL   10
         LDI     HIGH(STATE)
         PHI     R7
         PHI     R8
@@ -1073,7 +1127,9 @@ UM_NOC: GLO     RA                      ; a king move: its square back
         PLO     R7
         GLO     RB
         STR     R7
-UM_NOK: SPTR    CASTLE                  ; the state back: CASTLE, EPSQ,
+UM_NOK:
+        TICKL   13
+        SPTR    CASTLE                  ; the state back: CASTLE, EPSQ,
         LDA     RC                      ;  HALF, KEY
         STR     R7
         INC     R7
@@ -1091,6 +1147,7 @@ UM_NOK: SPTR    CASTLE                  ; the state back: CASTLE, EPSQ,
         INC     R7
         LDN     RC
         STR     R7
+        TICKL   5
         RETN
 
 ; ============================================================================

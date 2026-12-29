@@ -27,7 +27,7 @@ use elf2::{Event, StopReason};
 use std::path::Path;
 
 const STACK: (u16, u16) = (0x6F00, 0x6FFF);
-const FREE: [(u16, u16); 4] = [(0x5900, 0x59FF), (0x5C00, 0x5CFF), (0x6184, 0x62FF), (0x7000, 0x7FFF)];
+const FREE: [(u16, u16); 4] = [(0x5900, 0x59FF), (0x5C00, 0x5CFF), (0x6184, 0x62FF), (0x7200, 0x7FFF)];
 const GS_NAMES: [&str; 6] = ["play", "checkmate", "stalemate", "fifty moves", "repetition", "material"];
 
 struct Errors(u32);
@@ -109,8 +109,11 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
         "chess.sym",
         &[
             ("play", "chess-play.lst", "CHESS_PLAY"),
+            ("ai", "chess-ai.lst", "CHESS_AI"),
             ("ui", "../../boardlib/build/bl_ui.lst", "BL_UI"),
             ("cpu", "../../boardlib/build/bl_cpu.lst", "BL_CPU"),
+            ("moves", "chess-moves.lst", "CHESS_MOVES"),
+            ("board", "chess-board.lst", "CHESS_BOARD"),
         ],
     );
     let mut h = H::new(emu, &build, "chess.hex", 32768, syms, keyboard);
@@ -121,6 +124,7 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
     println!("chess with the {}, 32K RAM; reference perft(3) {n3}", if keyboard { "ASCII keyboard" } else { "hex keypad" });
 
     let s = |h: &H, n: &str| h.sym(n);
+    let (nodes_at, depth_at) = (s(&h, "ai.NODES"), s(&h, "ai.DONE_DEPTH"));
     let (bp_side, bp_level, bp_turn, bp_promo) = (s(&h, "play.CH_SK"), s(&h, "play.CH_LK"), s(&h, "play.PT_INPUT"), s(&h, "play.AP_KEY"));
     let (bp_cpu, bp_cpu_board, bp_cpu_ret) = (s(&h, "play.CPU_TURN"), s(&h, "play.CT_BOARD"), s(&h, "play.CT_RET"));
     let ends: Vec<(&str, u16)> = [
@@ -161,6 +165,13 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
     let (mut n_player, mut n_cpu, mut n_back, mut n_promo, mut n_wrong, mut n_check) = (0u32, 0u32, 0u32, 0u32, 0u32, 0u32);
     let mut moves_in_game = 0u32;
     let mut backs_in_game = 0u32;
+    // CHESS_PROFILE=n: profile the n-th CPU turn (cycles by routine, TICK sites)
+    let profile_turn_no: Option<u32> = std::env::var("CHESS_PROFILE").ok().and_then(|v| v.parse().ok());
+    let scenario: Option<(String, Vec<String>)> = std::env::var("CHESS_SCEN").ok().and_then(|v| {
+        let (f, m) = v.split_once('|')?;
+        Some((f.to_string(), m.split_whitespace().map(String::from).collect()))
+    });
+    let mut scenario_set = false;
     let mut results: Vec<String> = vec![];
     let mut total = 0u64;
     let limit = 40_000_000_000u64;
@@ -184,7 +195,9 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
                 let f = h.m.pixie_frame().unwrap();
                 let v = h.m.peek(vbuf, 128);
                 let scr = h.m.peek(board_scr, 512);
-                let strip = (0..32).all(|ln| (0..8).all(|c| f[ln * 8 + c] == v[(ln / 2) * 8 + c])) && f[256..].iter().all(|&b| b == 0);
+                // (the spinner's glyph, byte 6 of strip rows 4-11, may be redrawn
+                // while the frame is displayed: that is not a bad frame)
+                let strip = (0..32).all(|ln| (0..8).all(|c| (c == 6 && (8..24).contains(&ln)) || f[ln * 8 + c] == v[(ln / 2) * 8 + c])) && f[256..].iter().all(|&b| b == 0);
                 let board = (0..128).all(|ln| {
                     let rr = (ln / 2) * 8..(ln / 2) * 8 + 8;
                     f[ln * 8..ln * 8 + 8] == scr[rr.clone()] || f[ln * 8..ln * 8 + 8] == prev_scr[rr]
@@ -196,6 +209,7 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
                     f_board += 1
                 } else {
                     f_other += 1;
+                    if f_other <= 3 {
                     let scr = h.m.peek(board_scr, 512);
                     let differ: Vec<usize> = (0..128).filter(|&ln| f[ln * 8..ln * 8 + 8] != scr[(ln / 2) * 8..(ln / 2) * 8 + 8] && f[ln * 8..ln * 8 + 8] != prev_scr[(ln / 2) * 8..(ln / 2) * 8 + 8]).collect();
                     let lit = (0..128).filter(|&ln| f[ln * 8..ln * 8 + 8].iter().any(|&b| b != 0)).count();
@@ -208,6 +222,10 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
                         f[ln as usize * 8..ln as usize * 8 + 8] == scr[rr.clone()] || f[ln as usize * 8..ln as usize * 8 + 8] == prev_scr[rr]
                     }));
                     println!("  shifted board? {shift:?}; differing lines {} of 128: {:?}", differ.len(), differ);
+                    for ln in 0..14 {
+                        let row = ln / 2;
+                        println!("    line {ln:>2}: frame {:02X?}  strip row {:02X?}", &f[ln * 8..ln * 8 + 8], &v[row * 8..row * 8 + 8]);
+                    }
                     let c = h.m.cpu();
                     println!(
                         "  bad frame: game {game}, {:.0} frames into a CPU turn; {lit} lines lit; lines matching neither board: {:?}; PC {:04X}",
@@ -215,6 +233,7 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
                         &differ[..differ.len().min(12)],
                         c.r[c.p as usize]
                     );
+                    }
                 }
             } else {
                 prev_scr = h.m.peek(board_scr, 512);
@@ -389,6 +408,28 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
             continue;
         }
         if pc == bp_cpu {
+            if profile_turn_no == Some(n_cpu + 1) {
+                profile_turn(&mut h, bp_cpu_board);
+            }
+            // CHESS_SCEN="FEN|move move ...": at the first CPU turn put this
+            // position on the board (the side to move must be the CPU's)
+            // and check the CPU's move against the accepted ones
+            let pos = if let (Some((f, _)), false) = (&scenario, scenario_set) {
+                let p = crate::chess_perft::fen(f);
+                let b88 = h.sym("BOARD88");
+                let st = b88 + 0x80; // STATE (chess.inc)
+                h.m.poke(b88, &p.board);
+                h.m.poke(st, &[p.side, p.castle, p.ep, p.half]);
+                h.m.poke(st + 7, &p.ksq);
+                let key = crate::chess_perft::key_from_tables(&h.m, &h.syms, &p);
+                h.m.poke(st + 4, &[key as u8, (key >> 8) as u8, (key >> 16) as u8]);
+                h.m.poke(st + 20, &[0, 1]); // HISTN = 1
+                h.m.poke(0x5D00, &[key as u8, (key >> 8) as u8, (key >> 16) as u8]);
+                scenario_set = true;
+                read_pos(&h)
+            } else {
+                pos
+            };
             if line.last() != Some(&pos) {
                 line.push(pos.clone());
             }
@@ -417,8 +458,26 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
                     if got != want {
                         err.add(format!("game {game}: the CPU's move text {got:?}, want {want:?}"));
                     }
+                    if let Some((f, want)) = &scenario {
+                        let sqn = |s: u8| format!("{}{}", (b'a' + (s & 7)) as char, (b'1' + (s >> 4)) as char);
+                        let promo = match m.2 & 7 {
+                            2 => "n",
+                            3 => "b",
+                            4 => "r",
+                            5 => "q",
+                            _ => "",
+                        };
+                        let name = format!("{}{}{promo}", sqn(m.0), sqn(m.1));
+                        let nd = h.m.peek(nodes_at, 3);
+                        let n = nd[0] as u32 | (nd[1] as u32) << 8 | (nd[2] as u32) << 16;
+                        // "move": accepted; "!move": must not be played
+                        let accepted: Vec<&String> = want.iter().filter(|w| !w.starts_with('!')).collect();
+                        let ok = !want.iter().any(|w| w.strip_prefix('!') == Some(name.as_str())) && (accepted.is_empty() || accepted.iter().any(|w| **w == name));
+                        println!("scenario {f}: the CPU played {name} (depth {}, {n} nodes), accepted {want:?}: {}", h.m.peek(depth_at, 1)[0], if ok { "ok" } else { "FAIL" });
+                        std::process::exit(if ok { 0 } else { 1 });
+                    }
                     if verbose {
-                        println!("  game {game} CPU {got} ({:.1} s)", (total - cpu_start) as f64 / CPS);
+                        let nd = h.m.peek(nodes_at, 3); let n = nd[0] as u32 | (nd[1] as u32) << 8 | (nd[2] as u32) << 16; println!("  game {game} CPU {got} ({:.1} s, depth {}, {n} nodes)", (total - cpu_start) as f64 / CPS, h.m.peek(depth_at, 1)[0]);
                     }
                 }
             }
@@ -484,3 +543,173 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
     println!("ERRORS {}", err.0);
     err.0
 }
+
+/// Step the CPU's turn (from CPU_TURN until `stop`) instruction by
+/// instruction and print the machine cycles by routine, the calls of the
+/// main routines, and for each TICK site the cycles since the previous TICK
+/// (its weight in 10-cycle units is the mean / 10). Then exit: the game's
+/// own checks don't follow a stepped turn.
+fn profile_turn(h: &mut H, stop: u16) -> ! {
+    use std::collections::HashMap;
+    let mut marks: Vec<(String, u16)> = vec![];
+    if let Some(a) = h.syms.try_get("SCALL") {
+        marks.push(("SCRT".into(), a));
+    }
+    for p in ["CHESS_PLAY", "CHESS_AI", "CHESS_BOARD", "CHESS_MOVES", "CHESS_TABLES", "BL_UI", "BL_CPU"] {
+        if let Some(a) = h.syms.try_get(p) {
+            marks.push((p.to_lowercase(), a));
+        }
+    }
+    let routines: [(&str, &[&str]); 3] = [
+        ("ai", &["CPU_MOVE", "TAKE_ROOT", "FRAME", "SEARCH", "SETUP_CHILD", "CLOCK", "PVAL", "EVAL_ROOT", "GAIN", "ISCAP", "KEYOF", "SWAP3", "PARTITION", "FILTER_Q", "SELECT", "ROOT_PV"]),
+        ("moves", &["GEN", "G_STEPS", "ATT0", "ATTACKED", "MOVER_IN_CHECK", "MAKE", "UNMAKE", "KEYCALC"]),
+        ("cpu", &["BL_POLL", "BL_SPIN_TICK", "BL_RUNOUT", "BL_THINK_BEGIN", "BL_THINK_END"]),
+    ];
+    let mut entry: HashMap<u16, String> = HashMap::new();
+    for (key, names) in routines {
+        for n in names {
+            if let Some(a) = h.syms.try_get(&format!("{key}.{n}")) {
+                marks.push((n.to_string(), a));
+                entry.insert(a, n.to_string());
+            }
+        }
+    }
+    marks.sort_by_key(|m| m.1);
+    // each TICKL site: its source line (the listing shows the macro call as
+    // a comment line, ahead of its expansion)
+    let build = crate::harness::emulator_dir().join("../sample-code/chess/build");
+    let mut ticks: HashMap<u16, String> = HashMap::new();
+    for (key, lst, asm) in [("ai", "chess-ai.lst", "chess-ai.asm"), ("moves", "chess-moves.lst", "chess-moves.asm"), ("board", "chess-board.lst", "chess-board.asm")] {
+        let text = std::fs::read_to_string(build.join(lst)).unwrap_or_default();
+        let lines: Vec<&str> = text.lines().collect();
+        for (n, a) in h.syms.labels(key) {
+            if n.starts_with("TK_AT") {
+                let i = marks.iter().rposition(|m| m.1 <= a).map(|i| marks[i].0.clone()).unwrap_or_default();
+                let mut src = String::new();
+                if let Some(li) = lines.iter().position(|l| l.split_whitespace().any(|w| w.trim_end_matches(':').eq_ignore_ascii_case(&n))) {
+                    for l in lines[..li].iter().rev() {
+                        if let Some(p) = l.find("; TICKL") {
+                            let no = l[..p].split_whitespace().next().unwrap_or("?");
+                            let units = l[p + 7..].split_whitespace().next().unwrap_or("?");
+                            src = format!("{asm}:{no} now {units}");
+                            break;
+                        }
+                    }
+                }
+                ticks.insert(a, format!("{key}.{n} ({i}, {a:04X}) {src}"));
+            }
+        }
+    }
+    let mut by: HashMap<String, u64> = HashMap::new();
+    let mut calls: HashMap<String, u64> = HashMap::new();
+    let mut tick_stats: HashMap<String, (u64, u64, u64)> = HashMap::new(); // count, total, max
+    let mut tick_sq: HashMap<String, f64> = HashMap::new(); // sum of squares, for the spread
+    let (mut total, mut since, mut last): (u64, u64, Option<String>) = (0, 0, None);
+    let mut gaps: Vec<(u64, String, String)> = vec![]; // long stretches without a TICK
+    // the program's own cycles (not the interrupt routine's, not DMA's single
+    // cycles) are what a TICK counts; the display's off-to-on intervals are
+    // in all the cycles
+    let isr = (h.syms.try_get("PIX_ISR").unwrap_or(0), h.syms.try_get("PIX_CTL").unwrap_or(0));
+    let (mut was_on, mut off_at, mut clock) = (h.m.pixie_on(), 0u64, 0u64);
+    let mut intervals: Vec<u64> = vec![];
+    let mut trail: Vec<(u64, String)> = vec![];
+    let mut reported = 0;
+    let mut searching = true;
+    let cm_done = h.syms.try_get("ai.CM_DONE");
+    loop {
+        let c = h.m.cpu();
+        let pc = c.r[c.p as usize];
+        if pc == stop || total > 4_000_000_000 {
+            break;
+        }
+        if let Some(r) = entry.get(&pc) {
+            *calls.entry(r.clone()).or_default() += 1;
+        }
+        if Some(pc) == cm_done {
+            searching = false; // what follows (waits, the move made) isn't the search
+        }
+        if let (true, Some(t)) = (searching, ticks.get(&pc)) {
+            if !was_on && off_at > 0 {
+                trail.push((clock - off_at, t.clone()));
+            }
+            if last.is_some() {
+                // the work since the previous TICK is what this TICK counts
+                let e = tick_stats.entry(t.clone()).or_default();
+                e.0 += 1;
+                e.1 += since;
+                e.2 = e.2.max(since);
+                *tick_sq.entry(t.clone()).or_default() += (since * since) as f64;
+                if since > 2500 {
+                    gaps.push((since, last.clone().unwrap_or_default(), t.clone()));
+                }
+            }
+            last = Some(t.clone());
+            since = 0;
+        }
+        let n = h.m.step() as u64;
+        total += n;
+        clock += n;
+        if n != 1 && !(isr.0..isr.1).contains(&pc) {
+            since += n;
+        }
+        let on = h.m.pixie_on();
+        if was_on && !on {
+            off_at = clock;
+            trail.clear();
+        }
+        if !on && off_at > 0 && clock - off_at >= 3100 && clock - off_at < 3100 + n && reported < 6 {
+            reported += 1;
+            let mut prev = 0u64;
+            let mut parts = vec![];
+            for (at, s) in &trail {
+                if at - prev > 500 {
+                    parts.push(format!("{prev}..{at}: {} cycles before {s}", at - prev));
+                }
+                prev = *at;
+            }
+            println!("  late: 3100 cycles after the strip at {pc:04X}; {} ticks; the gaps over 500: {}", trail.len(), parts.join("; "));
+        }
+        if !was_on && on && off_at > 0 && searching {
+            intervals.push(clock - off_at);
+            if clock - off_at < 1450 && reported < 6 {
+                reported += 1;
+                println!("  early: {} cycles; {} ticks, the last at {:?}", clock - off_at, trail.len(), trail.last());
+            }
+        }
+        was_on = on;
+        let i = marks.iter().rposition(|x| x.1 <= pc);
+        let name = i.map(|i| marks[i].0.clone()).unwrap_or_else(|| "(start-up)".into());
+        *by.entry(name).or_default() += n;
+    }
+    println!("profile of one CPU turn: {total} cycles ({:.1} s emulated)", total as f64 / CPS);
+    let mut v: Vec<_> = by.into_iter().collect();
+    v.sort_by_key(|x| std::cmp::Reverse(x.1));
+    println!("by routine (its own code, not its callees'):");
+    for (k, n) in v.iter().take(24) {
+        println!("  {k:<16} {n:>10} {:>5.1}%  calls {:>7}", 100.0 * *n as f64 / total as f64, calls.get(k).copied().unwrap_or(0));
+    }
+    let mut v: Vec<_> = tick_stats.into_iter().collect();
+    v.sort_by(|a, b| a.0.cmp(&b.0));
+    println!("each TICK: the cycles since the previous TICK (weight = mean / 10):");
+    for (k, (n, t, mx)) in v {
+        let mean = t as f64 / n as f64;
+        let sd = (tick_sq.get(&k).copied().unwrap_or(0.0) / n as f64 - mean * mean).max(0.0).sqrt();
+        println!("  {k:<44} n {n:>7}  mean {:>6.0}  sd {sd:>5.0}  max {mx:>6}  weight {:>5.1}", mean, mean / 10.0);
+    }
+    intervals.sort();
+    let bad = intervals.iter().filter(|&&x| !(1400..=3100).contains(&x)).count();
+    println!(
+        "strip re-arm after the strip: n {} min {:?} median {:?} max {:?}; outside 1400-3100: {bad}",
+        intervals.len(),
+        intervals.first(),
+        intervals.get(intervals.len() / 2),
+        intervals.last()
+    );
+    gaps.sort_by_key(|g| std::cmp::Reverse(g.0));
+    println!("the {} longest stretches over 2500 cycles without a TICK (cycles, from the TICK before, to the one after):", gaps.len().min(8));
+    for (c, a, b) in gaps.iter().take(8) {
+        println!("  {c:>6}  {a}  ->  {b}");
+    }
+    std::process::exit(0);
+}
+

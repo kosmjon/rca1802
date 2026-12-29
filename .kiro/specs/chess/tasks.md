@@ -192,12 +192,47 @@ task. Requirement numbers refer to `requirements.md`; sections to
   material, repetition and resignation; the CPU mating the player and the
   fifty-move rule haven't come up yet (task 3.3).
   - _Requirements: 6.1, 6.3-6.7_
-- [ ] 3.2 `chess-ai.asm`:
+- [x] 3.2 `chess-ai.asm`:
   - iterative-deepening negamax with alpha-beta and 16-bit scores;
   - quiescence with MVV-LVA;
   - the previous best move first;
   - the time levels;
   - TICKs.
+  As built:
+  - `SEARCH` is recursive, with a 32-byte frame per ply at 7000-71FF
+    (window, best, move pointers, depth, static score, best move). It
+    stops at ply 15 with the static score.
+  - The static score (material and piece-square) is kept by the search, not
+    by `MAKE`: `GAIN` works out the mover's change from the undo record, so
+    perft's speed is untouched. Only the root's score is computed from the
+    board (`EVAL_ROOT`).
+  - Ordering: at the root the last iteration's best move, then captures
+    and promotions by MVV-LVA (`PARTITION`, `SELECT`), then the rest in
+    generation order. Mate scores are 30000 minus the ply.
+  - Quiescence: the stand-pat test comes before any move generation, then
+    `GEN` in a captures-only mode (`GENCAP`: captures, en passant, push and
+    capture promotions; no castling) and only queen promotions kept.
+  - Levels 1-3: 5, 15 and 30 s hard limits (`LIMITS`), no new iteration
+    after a third of that; the clock is 16 bits (the frame counter wraps in
+    4 s). The first iteration is never cut short. A root with one legal move
+    stops after depth 1; a mate stops the deepening.
+  - TICKs (`TICKL`, long branches) in `GEN` (per empty square, enemy piece,
+    own piece and slider direction), `ATTACKED`, `MOVER_IN_CHECK`, `MAKE`,
+    `UNMAKE` and the search. `CPU_TURN` now shows the strip ("THINKING...",
+    the spinner) during the search and returns to the board before the move
+    is made. `LEGAL`, `MAKE_GAME` and `GAME_STATUS` set `RD` for the TICKs.
+  - Not done (to do in 3.5-4.2 or later): repetition and fifty-move
+    detection inside the search, killer moves, a random choice among equal
+    moves.
+  Checks (the board-game harness): 0 rule errors in 8 full games, both
+  inputs (every CPU move legal, move text right, mates found); the
+  captures-only `GEN` equals the reference's legal captures and promotions
+  in 12 positions (`chess-rules`); `scens.bat` plays 6 scenarios (mate in
+  one by rook and queen, a free queen, a promotion, a poisoned pawn, an
+  attacked queen). Speed: 20-35 nodes a second, depth 2 in most middlegame
+  turns at level 3, depth 1-2 at level 2, depth 1 at level 1 (opening and
+  tactical positions go deeper). Display: 0.06-0.08% of the frames in a CPU
+  turn are not the strip (a late re-arm; see 3.7).
   - _Requirements: 7.1, 7.3, 7.6_
 - [ ] 3.3 Rust reference rules in the harness. Random and greedy full games
   in both modes checking:
@@ -209,6 +244,10 @@ task. Requirement numbers refer to `requirements.md`; sections to
   - _Requirements: 5.1-5.3, 6.3-6.7, 7.3, 7.6_
 - [ ] 3.4 Mate-in-one and hanging-piece test positions: the CPU finds the
   mate, and doesn't leave a piece where quiescence sees it lost.
+  Started with 3.2: `sample-code/chess/test/scens.bat` (the harness's
+  `CHESS_SCEN="FEN|moves"`) passes 6 scenarios. Still to do: more
+  positions (a mate in one for White, the CPU's king in check, castling
+  and en passant answers, a piece left hanging at the horizon).
   - _Requirements: 7.4_
 - [ ] 3.5 Transposition table:
   - 512 � 8-byte entries; probe, cutoffs and the best move first;
@@ -234,6 +273,16 @@ task. Requirement numbers refer to `requirements.md`; sections to
 - [ ] 3.7 Calibrate the TICK weights by profiling, and measure the
   nodes / s and depth per level with the transposition table on. Tune the
   time levels.
+  Tooling and a first pass are done with 3.2: `CHESS_PROFILE=n` profiles
+  CPU turn n (cycles by routine, each TICK's mean and spread, the strip
+  re-arm intervals and the stretches without a TICK);
+  `sample-code/chess/applyticks.py` writes the measured weights into the
+  sources (`test\calib.bat` runs a pass, `test\profturns.bat` checks other
+  turns). Re-arm intervals are 1650-3300 cycles (the window is 1400-3100);
+  a few in 10,000 land late. Left: calibrate again once the transposition
+  table changes the paths, and trim the late tail (the sites with the
+  most spread: the slider direction TICK in `GEN`, `PARTITION`, a node's
+  exit).
   - _Requirements: 7.3, 7.6_
 
 ## Phase 4: memory and tuning

@@ -49,6 +49,15 @@ impl Syms {
         Syms { global, local }
     }
 
+    /// Every local label of the listing `key`, with its address.
+    pub fn labels(&self, key: &str) -> Vec<(String, u16)> {
+        self.local
+            .iter()
+            .filter(|(k, _)| k.eq_ignore_ascii_case(key))
+            .flat_map(|(_, m)| m.iter().map(|(n, a)| (n.clone(), *a)))
+            .collect()
+    }
+
     /// `NAME` (a PUBLIC symbol, or a local label found in exactly one
     /// listing) or `key.NAME` (a local label of that listing).
     pub fn get(&self, name: &str) -> u16 {

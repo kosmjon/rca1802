@@ -54,9 +54,10 @@ BSAVE   EQU     0x6200                  ; the board before the search (128 bytes
 
         PUBLIC  KEYBAD, BOARDBAD, FAST, CMD, ARG, RESULT
         PUBLIC  BOARD88, SIDE, CASTLE, EPSQ, HALF, KEY, KSQ, PCOUNT, PDEPTH, OVF
-        PUBLIC  HIST, HISTN, MSP, PERFT
+        PUBLIC  HIST, HISTN, MSP, PERFT, PIX_REARM
 
-START:  PTR     R7, MSP                 ; empty move stack, undo records
+START:  PTR     RD, PIX_REARM           ; (the rules' TICKs: count 0)
+        PTR     R7, MSP                 ; empty move stack, undo records
         LDI     HIGH(MSTACK)
         STR     R7
         INC     R7
@@ -71,6 +72,7 @@ START:  PTR     R7, MSP                 ; empty move stack, undo records
         LDI     0
         STORE   PLY
         STORE   OVF
+        STORE   GENCAP
         STORE   KEYBAD
         STORE   BOARDBAD
         PTR     R7, PCOUNT
@@ -99,7 +101,7 @@ ST_SAVE:
         LDA     R7
         STR     R8
         INC     R8
-        DJNZ    RC, ST_SAVE
+        LDJNZ   RC, ST_SAVE
         LOAD    PDEPTH
         LBZ     CMD_LOOP
         CALL    PERFT
@@ -112,7 +114,7 @@ ST_CMP: LDA     R7
         LDA     R8
         XOR
         LBNZ    ST_BAD
-        DJNZ    RC, ST_CMP
+        LDJNZ   RC, ST_CMP
         CALL    KEYCALC
         PTR     R7, KEYC
         PTR     R8, KEY
@@ -123,7 +125,7 @@ ST_KEY: LDA     R7
         LDA     R8
         XOR
         LBNZ    ST_BAD
-        DJNZ    RC, ST_KEY
+        LDJNZ   RC, ST_KEY
         LBR     ST_DONE
 ST_BAD: LDI     1
         STORE   BOARDBAD
@@ -153,6 +155,8 @@ CMD_LOOP:
         LBZ     C_SPRITE
         SMI     1
         LBZ     C_OWN
+        SMI     1
+        LBZ     C_CAPS
         LDI     0xEE                    ; an unknown command
         LBR     C_RES
 C_SETUP:
@@ -167,6 +171,14 @@ C_STATUS:
         LBR     C_RES
 C_LEGAL:
         CALL    LEGAL
+        CALL    LS_RESET
+        LOAD    LCOUNT
+        LBR     C_RES
+C_CAPS: LDI     1                       ; the legal captures and promotions only
+        STORE   GENCAP                  ;  (the quiescence search's GEN mode)
+        CALL    LEGAL
+        LDI     0
+        STORE   GENCAP
         CALL    LS_RESET
         LOAD    LCOUNT
         LBR     C_RES
@@ -322,6 +334,7 @@ PF_FRAME_D:
         RETN
 
 ; ---- Variables ---------------------------------------------------------------
+PIX_REARM:  DB  0                       ; the strip's re-arm count (always 0 here)
 PFD:        DB  0                       ; PERFT's depth on entry
 KEYBAD:     DB  0                       ; leaves with a wrong key
 BOARDBAD:   DB  0                       ; 1: the board or key changed

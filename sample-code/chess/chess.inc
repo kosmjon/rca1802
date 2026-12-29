@@ -52,6 +52,8 @@ OVF         EQU     STATE+15            ;  1 if the move stack overflowed
 PCOUNT      EQU     STATE+16            ;  perft: leaves counted, 3 bytes (low first)
 PDEPTH      EQU     STATE+19            ;  perft: the depth to search
 HISTN       EQU     STATE+20            ;  keys in HIST (word, high first)
+GENCAP      EQU     STATE+22            ;  1: GEN makes captures and promotions only
+                                        ;   (set by the search around its call)
 CHKS        EQU     STATE+0x20          ;  GEN: 1 if the side to move at ply n
                                         ;   is in check (32 bytes, by ply)
 ; BOARD88, STATE and CHKS share one page: MAKE, UNMAKE and MOVER_IN_CHECK
@@ -67,6 +69,44 @@ GREC        EQU     0x6400              ; the game record: from, to, flags (3
 UI_LIST     EQU     0x6800              ; UI_MOVES: count, flags, then UI_MAX
 UI_MAX      EQU     212                 ;  entries of 3 bytes (6800-6A7D)
 
+; TICKL units         boardlib.inc's TICK with long branches (the chess modules
+;                     use no short ones, so a TICK can't be split by a page
+;                     boundary). RD -> PIX_REARM; callers outside a search
+;                     have the strip's count at 0, which makes it 4 cycles.
+TICKL   MACRO   UNITS
+TK_AT\@:
+        LDN     RD
+        LBZ     TK_OK\@
+        SMI     UNITS
+        LBZ     TK_ON\@
+        LBDF    TK_ST\@
+TK_ON\@: LDI    0
+TK_ST\@: STR    RD
+        LBNZ    TK_OK\@
+        DEC     R2
+        INP     1
+        INC     R2
+TK_OK\@:
+        ENDM
+; ---- The search's frames (chess-ai.asm): one per ply, SF_SIZE bytes, in two
+;      pages (7000-71FF). A word is high byte first.
+SF          EQU     0x7000
+SF_SIZE     EQU     32
+SF_MAXPLY   EQU     15                  ; a node at this ply isn't expanded
+SF_ALPHA    EQU     0                   ; the window, for the side to move
+SF_BETA     EQU     2
+SF_BEST     EQU     4                   ; the best score so far
+SF_MPTR     EQU     6                   ; the next move to try
+SF_MEND     EQU     8                   ; the end of the moves
+SF_MBASE    EQU     10                  ; the start of the moves
+SF_SELS     EQU     12                  ; moves from here to SF_CAPE are
+SF_CAPE     EQU     14                  ;  picked best-first (MVV-LVA)
+SF_EVAL     EQU     16                  ; the position's score for the side
+                                        ;  to move (material, piece-square)
+SF_DEPTH    EQU     18                  ; plies left; 0 = quiescence
+SF_NLEG     EQU     19                  ; legal moves tried
+SF_BMOVE    EQU     20                  ; the best move: from, to, flags
+SF_FOUND    EQU     23                  ; 1 once a move has a score
 ; GAME_STATUS results
 GS_PLAY     EQU     0                   ; the game goes on
 GS_MATE     EQU     1                   ; the side to move is checkmated

@@ -35,7 +35,9 @@
 ;                     the result, and scratch for the strip's text
 ;                     (BL_STRIP_TEXT, BL_MSGSCR)
 ;   6F00-6FFF    the stack
-;   7000-7FFF    free (for the transposition table, task 3.5)
+;   7000-71FF    SF: the search's frames, 32 bytes a ply, 16 plies (chess-ai)
+;   7200-7FFF    free (the transposition table, task 3.5, will need 4K:
+;                the final map, task 4.1, moves things)
 ;
 ; ---- Registers
 ;

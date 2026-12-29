@@ -8,6 +8,7 @@
 //! then runs it until CMD is 0 again and reads RESULT.
 
 use crate::chess_perft::{fen, key_from_tables, load, Pos};
+use crate::chess_ref::{Pos as RefPos, MF_EP};
 use crate::harness::Syms;
 use elf2::{Config, Machine, Switch};
 use std::path::Path;
@@ -21,6 +22,7 @@ const UI88: u8 = 6;
 const SQUI: u8 = 7;
 const SPRITE: u8 = 8;
 const OWN: u8 = 9;
+const CAPS: u8 = 10;
 
 const GS: [&str; 6] = ["play", "mate", "stalemate", "fifty", "repetition", "material"];
 const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -139,6 +141,24 @@ impl T {
         let ch = self.peek("INCHECK");
         let name = GS.get(st as usize).copied().unwrap_or("?");
         self.check(what, st == want && ch == want_check, format!("status {name}, in check {ch}"));
+    }
+    /// GEN's captures-only mode (the quiescence search's): the legal captures,
+    /// en passant captures and promotions of the position are the reference
+    /// rules' (as a set of from, to, flags).
+    fn caps(&mut self, what: &str, f: &str) {
+        self.set(f);
+        let p = fen(f);
+        let rp = RefPos { b: p.board, side: p.side, castle: p.castle, ep: p.ep, half: p.half };
+        let mut want: Vec<(u8, u8, u8)> = rp.legal().into_iter().filter(|m| p.board[m.1 as usize] != 0 || m.2 & MF_EP != 0 || m.2 & 7 != 0).collect();
+        want.sort();
+        let n = self.cmd(CAPS) as usize;
+        let at = self.m.peek(self.s.get("LSTART"), 2);
+        let a = (at[0] as u16) << 8 | at[1] as u16;
+        let raw = self.m.peek(a, 3 * n);
+        let mut got: Vec<(u8, u8, u8)> = raw.chunks(3).map(|c| (c[0], c[1], c[2])).collect();
+        got.sort();
+        let detail = if got == want { format!("{} moves", got.len()) } else { format!("{} moves (want {}): got {got:02X?}, want {want:02X?}", got.len(), want.len()) };
+        self.check(what, got == want, detail);
     }
     fn legal(&mut self, what: &str, want: u8) {
         let msp0 = self.m.peek(self.s.get("MSP"), 2);
@@ -274,6 +294,24 @@ pub fn run(emu: &Path) -> u32 {
         }
     }
     t.check("GAME_SPRITE, GAME_OWN at the start", bad.is_empty(), format!("{} wrong {:?}", bad.len(), &bad[..bad.len().min(4)]));
+
+    // GEN's captures-only mode (the quiescence search's)
+    for (what, f) in [
+        ("captures: the start position", START),
+        ("captures: Kiwipete, White", "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1"),
+        ("captures: Kiwipete, Black", "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R b KQkq - 0 1"),
+        ("captures: pins and checks (position 3)", "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1"),
+        ("captures: promotions (position 4)", "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1"),
+        ("captures: promotions, Black (position 4)", "r2q1rk1/pP1p2pp/Q4n2/bbp1p3/Np6/1B3NBn/pPPP1PPP/R3K2R b KQ - 0 1"),
+        ("captures: position 5", "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8"),
+        ("captures: position 6", "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10"),
+        ("captures: White promotes (push, capture)", "1r5k/P7/8/8/8/8/7p/K7 w - - 0 1"),
+        ("captures: Black promotes (push, capture)", "7k/8/8/8/8/8/p7/1R5K b - - 0 1"),
+        ("captures: en passant", "rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq f6 0 3"),
+        ("captures: in check", "rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3"),
+    ] {
+        t.caps(what, f);
+    }
 
     println!("ERRORS {}", t.errors);
     t.errors
