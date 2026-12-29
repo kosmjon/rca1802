@@ -1,0 +1,241 @@
+        ORG 0x0000
+;
+; TITLE('DISASSEMBLER VER 3.0') 12/20/81
+;*------------------------------------------------------------
+;
+        EXTRN PDINIT, OUTPT;            printer-driver.asm
+        EXTRN OPCODES;                  disassembler-opcodes.asm
+        PUBLIC INPUT;                   printer-driver.asm jumps back here
+;
+;       Full 16-bit loads: the program is bigger than one page (STACK and
+;       DELAY are in page 01), so sharing HIGH($) as the high byte is wrong.
+        STACK:R2;                       Set stack
+        SCALL:R4;                        and SCRT call and retn
+        SRETN:R5;
+        SEX R2;                         X is the stack reg
+        MAIN:R3;                        Set main EP and start running there
+        SEP R3
+;
+        INCLUDE "../m18/scrt.m18";
+;       
+MAIN:   DELAY:RC;
+;
+        @PDINIT;                SET PRINT DRIVER PARAMS
+;
+;*--- CLEAR THE SCREEN
+;
+        #0C:D;
+        @OUTPT;                 DO A FORM FEED
+;
+        #40:RE.0;               SET OUTER DELAY COUNT
+INNER:  SEP RC
+        DB #40                  CALL INNER DELAY "40"
+        DEC RE
+        GLO RE;                 DEC OUTER
+        D<>0? /INNER;           LOOP TIL DONE
+;
+;*--- DISPLAY SIGN ON MESSAGE
+;
+        @OMESS;
+        DB #0D,#0A,'DISASSEMBLER VER 3.0',#0D,#0A,'COPYRIGHT 1981 BY JON KOSMOSKI',#0D,#8A   
+        ; SIGN ON MESSAGE (VERSION NUMBER, COPYRIGHT), LAST BYTE HAS BIT 7 SET
+;
+;*--- ASK FOR STARTING ADDRESS
+;
+START:  @OMESS;
+        DB #0D,#0A,'STARTING ADDRESS?',#A0;   END OF MESSAGE
+;
+;*--- GET THE ADDRESS
+;
+        @BIN;                   GET UPPER BYTE
+        PHI R7
+        @BIN;                   GET LOWER
+        PLO R7;                 STORE TO R7
+;
+        @OMESS      ; SKIP A LINE
+        DB #0D,#8A
+;
+;*--- MAIN PROGRAM LOOP
+;
+MLOOP:  @OMESS      ; SKIP A LINE
+        DB #0D,#8A
+;
+        GHI R7;                 GET HIGH R7
+        @CONHXA;                CONVERT AND PRINT IT
+        GLO R7
+        @CONHXA;                SAME FOR LOW R7
+        @OMESS
+        DB ' ',#A0;             PRINT 2 SPACES
+;
+        OPCODES:R9;
+        LDN R7;                 GET BYTE FROM ADDR ENTERED
+        @CONHXA;                PRINT IT
+        #08:RB.0;               SET COUNT FOR SPACES-TO-PRINT
+        (R7++):D:(R2)
+;;        LDA R7          ; GET IT AGAIN AND POINT TO NEXT
+;;        STR R2          ; SAVE IT
+NEXT:   LDA R9          ; GET OP FROM TABLE
+        SD              ; COMPARE THEM VIA SUB
+        BZ FOUND
+        BM BACK1        ; IF MINUS WE PASSED IT
+        R9+3:R9
+        R9+2:R9;        SKIP TO NEXT OP 
+        /NEXT;                  AND TRY IT
+BACK1:  R9-6:R9
+;
+FOUND:  (R9++):D ;LDA R9          ; GET CODE FOR TYPE OF OP
+        BNZ OPRND       ; IF OPERAND WHICH ONE
+        @XSPAC      ; ELSE SPACE OVER
+        @OPOUT      ; PRINT MNEMONIC
+        /MLOOP
+;        
+OPRND:  SHR
+        LBZ BYTE1       ; TO SINGLE OPERAND ROUTINE
+        SHR
+        LBZ BYTE2        ; TO DOUBLE OPERAND
+        DEC R7          ; MUST BE REGISTER OPERAND
+        @XSPAC      ; SPACE OVER
+        @OPOUT      ; PRINT OP
+        @OMESS
+        DB ' ', #D2   ; PRINT A SPACE AND "R"
+        LDA R7
+        @CON2       ; GET INSTRUCTION, PRINT LOW HALF
+        LBR MLOOP
+;        
+BYTE2:  LDA R7          ; GET FIRST OPERAND
+        @CONHXA     ; CONVERT AND WRITE IT
+        LDN R7          ; SECOND OPERAND
+        @CONHXA
+        DEC R7          ; POINT BACK TO OP
+        @XSPAC      ; SPACE OVER AND..
+        @OPOUT      ; PRINT MNEMONIC
+        @OMESS
+        DB ' ',#A3   ; PRINT A SPACE AND "#"
+        LDA R7
+        @CONHXA
+LAST:   LDA R7
+        @CONHXA     ; PRINT OPERAND
+        //MLOOP
+;        
+BYTE1:  LDN R7
+        @CONHXA
+        @XSPAC
+        @OPOUT
+        @OMESS
+        DB ' ',#A3
+        //LAST
+;
+; ---- SUBROUTINES
+;
+;       (scrt.m18 is already included near the top of this file)
+;
+EXIT:   SEP R3
+DELAY:  LDA R3          ; GET PARAMETER FOR LENGTH
+LOOP:   NOP
+        NOP
+        NOP
+        NOP
+        NOP
+        SMI #01
+        BNZ LOOP
+        /EXIT
+;
+; OMESS  SUB TO OUTPUT ASCII STRING ENDING WITH
+;        A BYTE WHOSE BIT #7 = 1
+;
+OMESS:  (R6++):RF.0     ; GET CHAR
+        @OUTPT
+        GLO RF          ; RESTORE IT FOR END OF STRING TEST
+        SHL             ; BIT 7=1?
+        LSDF            ; YES, SKIP OVER BRANCH
+        /OMESS;           OUTPUT AND GET NEXT ONE
+        RETN
+;
+; OPOUT  SUB TO WRITE THE OPCODE MNEMONIC FROM TABLE
+;
+OPOUT:  #04:RE.0;       RE IS CHAR COUNT
+OP1:    (R9++):D;       GET CHAR
+        @OUTPT
+        RE-1:RE
+        RE.0:D          ; PRINT IT AND DEC COUNT
+        BNZ OP1         ; IF NOT DONE DO MORE
+        RETN            ; EXIT
+;
+; XSPAC  PRINTS AS MANY SPACES AS THE VALUE OF LOW RB
+;
+XSPAC:  #20:RF.1
+XLOOP:  RF.1:D
+        @OUTPT
+        RB-1:RB
+        RB.0:D;          DECREASE COUNT
+        BNZ XLOOP
+        RETN
+;
+; CONHXA  SUB TO CONVERT BYTE IN D TO TWO ASCII
+;         CHARACTERS AND PRINT THEM
+;
+CONHXA: @CON1       ; CONVERT/PRINT HIGH HALF
+        GLO RF          ; GET SAVED COPY OF BYTE
+        /CON2         ; DO LOW HALF
+CON1:   PLO RF          ; SAVE BYTE TO RF.0
+        SHR
+        SHR
+        SHR
+        SHR             ; GET HIGH HALF
+CON2:   ANI #0F         ; MASK OFF UPPER NYBBLE
+        ADI #F6
+        LSNF
+        ADI #07
+        SMI #C6         ; DO CONVERSION
+        PHI RF          ; PUT RESULT TO OUTPUT SHUTTLE
+        DEC RB          ; DECREASE SPACES-TO-PRINT COUNT
+        //OUTPT       ; PRINT IT
+;
+; BIN  SUB TO INPUT ONE HEX BYTE
+;
+BIN:    @HEXIT;         CONVERT TO HEX
+        SHL
+        SHL
+        SHL
+        SHL;            MAKE IT THE HIGH HALF
+        PLO RF;         SAVE IN RF.0
+        @HEXIT;         DO SAME FOR LOW
+        STR R2;         STORE TO M(R(X))
+        GLO RF;         GET SAVED HIGH HALF
+        OR;             OR THEM TOGETHER
+        PHI RF;         COMPLETED BYTE TO RF.1
+        RETN
+;
+; HEXIT  PERFORMS ASCII TO HEX CONVERSION
+;
+HEXIT:  @INPUT;         GET CHARACTER
+        SMI #41;        IS IT LT A-F?
+        BPZ LETTR;      NO THEN HANDLE AS A LETTER
+        ADI #11;        YES, ADD 11
+        LSKP
+LETTR:  SMI #06;        SUBTRACT 6
+        ANI #0F;        EITHER WAY TAKE ONLY LOW HALF
+        RETN
+;
+;*--- INPUT ROUTINE
+;
+INPUT:  BN2 INPUT       ; WAIT FOR A KEY PRESS
+        INP 5           ; GET CHAR FROM PORT
+        PHI RF          ; PUT TO RF.1 FOR SERIAL DRIVER
+;
+;       echo the character to printer and screen and return
+;
+        @OUTPT;
+        RETN;
+;
+;       OPCODES table: disassembler-opcodes.asm, linked separately.
+;        
+;       32-byte stack, emitted as real bytes. Neither ORG $+32 nor a trailing
+;       DS puts anything in the object, so the linker would place the next
+;       module (the opcode table) on top of the stack. The stack grows down
+;       from STACK, and STACK itself is the first byte written.
+        DB 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0;
+        DB 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0;
+STACK:  DB 0;
+;        
+        END

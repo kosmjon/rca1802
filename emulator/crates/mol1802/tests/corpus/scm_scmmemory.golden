@@ -1,0 +1,325 @@
+; ASSEMBLE: 37 error(s)
+;   line 4: INCLUDE needs a file to include from
+;   line 5: INCLUDE needs a file to include from
+;   line 7: `EXTRN` needs object mode (assemble with --obj)
+;   line 8: `PROC` needs object mode (assemble with --obj)
+;   line 18: `PUBLIC` needs object mode (assemble with --obj)
+;   line 20: undefined symbol `EVAL_DELIM`
+;   line 29: undefined symbol `EVAL_DELIM`
+;   line 75: `PUBLIC` needs object mode (assemble with --obj)
+;   line 79: undefined symbol `CRLF`
+;   line 80: undefined symbol `CHKEND`
+;   line 82: undefined symbol `CRLF`
+;   line 88: undefined symbol `CHKEND`
+;   line 90: undefined symbol `SPACE`
+;   line 91: undefined symbol `SPACE`
+;   line 95: undefined symbol `PHEX`
+;   line 103: undefined symbol `SPACE`
+;   line 107: undefined symbol `SPACE`
+;   line 108: undefined symbol `LPAREN`
+;   line 113: undefined symbol `CHKEND`
+;   line 115: undefined symbol `SPACE`
+;   line 125: undefined symbol `SCMPC`
+;   line 131: undefined symbol `RPAREN`
+;   line 147: `PUBLIC` needs object mode (assemble with --obj)
+;   line 159: undefined symbol `EVAL_LINE`
+;   line 173: undefined symbol `CHKEND`
+;   line 192: `PUBLIC` needs object mode (assemble with --obj)
+;   line 193: undefined symbol `EVAL_DELIM`
+;   line 201: undefined symbol `EVAL_DELIM`
+;   line 209: undefined symbol `EVAL_LINE`
+;   line 233: undefined symbol `CHKEND`
+;   line 253: unknown mnemonic `ADD16M`
+;   line 254: unknown mnemonic `ADD16M`
+;   line 278: undefined symbol `PHEX`
+;   line 280: undefined symbol `PHEX`
+;   line 281: undefined symbol `COLON`
+;   line 282: undefined symbol `SPACE`
+;   line 284: `ENDP` needs object mode (assemble with --obj)
+; ---- generated asm1802 source ----
+;
+; ---- SCM DUMP, FILL and MOVE MEMORY
+;
+            INCLUDE "../include/macros.inc"
+            INCLUDE "SCMUTIL.INC"
+;
+            EXTRN SCMIN, SCMIC, SCMPC, EVAL_DELIM, EVAL_LINE
+            PROC SCMMEMORY
+;
+;
+; ---- Get start end addresses
+;
+;   ENTRY: RA points to command buffer
+;   EXIT:  DF=1 indicates bad input.
+;          If DF=0 R8 is start and R9 is end
+;          RA points to delimiter that ended parsing.            
+;
+            PUBLIC STARTEND
+STARTEND:   ;
+            CALL EVAL_DELIM ; @EVAL_DELIM 2, #3A, #23
+            DB 2, #3A, #23 ; Starting address into R8
+            LBDF STARTEND__exit
+            LDA RA ; Load delim and skip past it.            RA++
+            STXD ; D,R8:STK
+            GHI R8
+            STXD
+            GLO R8
+            STXD ; Save delim and start addr
+            CALL EVAL_DELIM ; @EVAL_DELIM 2, #2C, 0
+            DB 2, #2C, 0 ; Ending address into R9
+            GHI R8 ; R8:R9
+            PHI R9
+            GLO R8
+            PLO R9
+            IRX ; STK:R8,D
+            LDXA
+            PLO R8
+            LDXA
+            PHI R8
+            LDX
+            LBDF STARTEND__exit ; Bad input?
+;
+            XRI #3A ; D=#3A? //STARTEND__good
+            LBZ STARTEND__good ; R9 is ending address
+;
+            GLO R9 ; R9.0:(R2)
+            STR R2 ; R9 is length, check if 0
+            GHI R9
+            XOR
+            LBNZ STARTEND__cvt
+            SMI 0
+            LBR STARTEND__exit
+;
+STARTEND__cvt: DEC R9 ; Convert R9 from length to ending address
+            GLO R9 ; R9.0:(R2)
+            STR R2
+            GLO R8
+            ADD ; D+(X):R9.0
+            PLO R9 ; R9 = R8 + (len - 1)
+            GHI R9 ; R9.1:(R2)
+            STR R2
+            GHI R8
+            ADC
+            PHI R9
+; 
+STARTEND__good: ADI 0
+STARTEND__exit:      RETN;
+;
+; ---- SCM DUMP MEMORY
+;
+;   ENTRY:  RA points to command line
+;   EXIT: DF=0 data dumped, else bad input or other error.
+;
+;
+            PUBLIC DUMP;
+DUMP:       CALL STARTEND ; Start and end addresses into R8,R9
+            LBDF DUMP__exit
+;
+            CALL CRLF
+DUMP__dloop: CALL CHKEND
+            LBZ DUMP__good
+            CALL CRLF
+            GHI R8 ; ADDR:ASCP
+            PHI R7
+            GLO R8
+            PLO R7 ; Remember the line start for the ASCII column
+            CALL PADDR
+DUMP__hexloop: CALL CHKEND
+            LBDF MOL_BK0_end ; DF=0? //{@SPACE*2, //.hexchk}
+            CALL SPACE
+            CALL SPACE
+            LBR DUMP__hexchk
+MOL_BK0_end:
+            LDN R8
+            CALL PHEX
+DUMP__hexchk: GLO R8
+            ANI #0F
+            XRI #0F ; D=#0F? //DUMP__ascii
+            LBZ DUMP__ascii ; 16 bytes yet?
+            INC R8
+            SHR
+            LBDF MOL_BK1_end ; DF=0? //{ @SPACE } ; A space after every second byte
+            CALL SPACE
+MOL_BK1_end:
+            LBR DUMP__hexloop
+;
+DUMP__ascii: CALL SPACE
+            CALL LPAREN
+            GHI R7 ; ASCP:ADDR
+            PHI R8
+            GLO R7
+            PLO R8
+DUMP__asloop: CALL CHKEND
+            LBDF MOL_BK2_end ; DF=0? //{@SPACE, //.aschk}
+            CALL SPACE
+            LBR DUMP__aschk
+MOL_BK2_end:
+            LDN R8 ; (ADDR)-#20:D
+            SMI #20
+            SMI #5F ; D<#5F? //DUMP__asprn
+            LBNF DUMP__asprn ; Printable if 0x20 <= c < 0x7F
+            LDI #2E ; Otherwise a dot
+            SKP ; Skip the reload below
+DUMP__asprn: LDN R8
+            CALL SCMPC
+DUMP__aschk: GLO R8
+            INC R8
+            ANI #0F
+            XRI #0F ; D<>#0F? //DUMP__asloop
+            LBNZ DUMP__asloop
+            CALL RPAREN
+            LBR DUMP__dloop
+;
+DUMP__bad:  SMI 0
+            LSKP
+DUMP__good: ADI 0
+DUMP__exit:      RETN;
+;
+; ---- SCM FILL MEMORY
+;
+;   Fill memory with a specific byte.
+;
+;       ENTRY:  No significant conditions.
+;       EXIT:   D<>0 if bad input, =0 if all good.
+;               R8,R9,RD,RF.0 destroyed.
+;
+            PUBLIC FILL;
+FILL:       CALL STARTEND ; Start and end into R8,R9
+            LBDF FILL__exit
+;     
+            LDA RA ; Skip past comma, error if none.
+            XRI #2C ; D<>#2C? //FILL__bad
+            LBNZ FILL__bad
+;
+            GHI R8 ; R8:STK
+            STXD
+            GLO R8
+            STXD
+            CALL EVAL_LINE ; Read fill byte
+            GLO R8
+            ANI 0xFF ; D&0xFF:RF.0
+            PLO RF
+            IRX ; STK:R8
+            LDXA
+            PLO R8
+            LDX
+            PHI R8
+            LBDF FILL__exit
+;
+MOL_BK3_top: ; while //{
+            GLO RF ; RF.0:(R8)
+            STR R8 ; Store byte (R8)
+            CALL CHKEND ; and loop while R8<R9
+            LBZ FILL__good
+            INC R8
+            LBR MOL_BK3_top
+MOL_BK3_end:
+;
+FILL__bad:  SMI 0
+            LSKP
+FILL__good: ADI 0 ; Return success code.
+FILL__exit:      RETN;
+;
+; ==============================================================================
+; MOVE: Overlap-safe 16-bit block memory move
+;   src,dest,len
+;   Entry: RA points to command line
+;   Exit:  R8, R9, RD modified; D, DF modified; X = 2 preserved
+;          DF=0 if all good
+;          DF=1 if bad input or 0-length given
+; ==============================================================================
+            PUBLIC MOVE;
+MOVE:       CALL EVAL_DELIM ; @EVAL_DELIM 1, #2C
+            DB 1, #2C ; Get source address
+            LBDF MOVE__exit
+            GHI R8 ; R8:RD
+            PHI RD
+            GLO R8
+            PLO RD ; Into RD
+            INC RA ; Skip past ,
+            CALL EVAL_DELIM ; @EVAL_DELIM 1, #2C
+            DB 1, #2C ; Get destination address
+            LBDF MOVE__exit
+            GHI R8 ; R8:R9
+            PHI R9
+            GLO R8
+            PLO R9 ; Into R9
+            INC RA ; Skip past comma
+            CALL EVAL_LINE ; Get length into
+            LBDF MOVE__exit
+;
+            GLO R8
+            LBNZ MOVE__chk
+            GHI R8
+            LBZ MOVE__bad ; 0-length is bad input
+;
+MOVE__chk:  GLO R8 ; R8.0:(R2)
+            STR R2 ; Swap RD and R8
+            GLO RD ; RD.0:D:R8.0
+            PLO R8
+            LDN R2 ; (R2):RD.0
+            PLO RD
+            GHI R8 ; R8.1:(R2)
+            STR R2
+            GHI RD ; RD.1:D:R8.1
+            PHI R8
+            LDN R2 ; (R2):RD.1
+            PHI RD
+;
+;;            0:DF;
+;;testing     RETN
+;
+            CALL CHKEND
+            LBNF MOVE__backset        R8>R9 must copy in reverse.
+            LBZ MOVE__exit ; R8=R9 nothing to do
+;
+; ---- Simple forward move
+MOVE__fwd:  LDA R8 ; (R8++):(R9++)
+            STR R9
+            INC R9
+            DEC RD
+            GLO RD
+            LBNZ MOVE__fwd
+            GHI RD
+            LBNZ MOVE__fwd
+            LBR MOVE__good
+;
+; ------------------------------------------------------------------------------
+; Backward Copy Setup: Advance R8 and R9 to (Base + LEN - 1)
+; ------------------------------------------------------------------------------
+MOVE__backset:   ;
+            DEC RD ; Offset = LEN - 1 (safe because LEN >= 1)
+            ADD16M R8, RD;          R8 = R8 + RD
+            ADD16M R9, RD;          R9 = R9 + RD
+            INC RD ; Restore RD = LEN for loop counter
+;
+; ------------------------------------------------------------------------------
+; Backward Loop: Copy high-to-low using DEC
+; ------------------------------------------------------------------------------
+MOVE__back: LDN R8 ; (R8--):D:(R9--)
+            DEC R8
+            STR R9
+            DEC R9 ; Src to dest and dec both
+            DEC RD
+            GLO RD
+            LBNZ MOVE__back ; Loop until count is 0.
+            GHI RD
+            LBNZ MOVE__back
+            LBR MOVE__good
+;
+MOVE__bad:  SMI 0
+            LSKP
+MOVE__good: ADI 0
+MOVE__exit:      RETN;
+;
+; ---- Print the address followed by ": " -------------------------------------
+PADDR:      GHI R8
+            CALL PHEX
+            GLO R8
+            CALL PHEX
+            CALL COLON
+            LBR SPACE
+;
+            ENDP
+            END
+        

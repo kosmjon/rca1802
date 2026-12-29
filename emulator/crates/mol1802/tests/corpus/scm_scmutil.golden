@@ -1,0 +1,258 @@
+; ASSEMBLE: 25 error(s)
+;   line 2: INCLUDE needs a file to include from
+;   line 4: `EXTRN` needs object mode (assemble with --obj)
+;   line 5: `PROC` needs object mode (assemble with --obj)
+;   line 14: `PUBLIC` needs object mode (assemble with --obj)
+;   line 17: undefined symbol `SCMPC`
+;   line 24: `PUBLIC` needs object mode (assemble with --obj)
+;   line 26: undefined symbol `SCMPC`
+;   line 40: undefined symbol `SCMPC`
+;   line 49: `PUBLIC` needs object mode (assemble with --obj)
+;   line 52: `PUBLIC` needs object mode (assemble with --obj)
+;   line 58: undefined symbol `SCMPC`
+;   line 73: `PUBLIC` needs object mode (assemble with --obj)
+;   line 90: `PUBLIC` needs object mode (assemble with --obj)
+;   line 91: undefined symbol `SCMIC`
+;   line 98: undefined symbol `SCMIC`
+;   line 121: `PUBLIC` needs object mode (assemble with --obj)
+;   line 125: `PUBLIC` needs object mode (assemble with --obj)
+;   line 131: `PUBLIC` needs object mode (assemble with --obj)
+;   line 138: undefined symbol `SCMPC`
+;   line 142: `PUBLIC` needs object mode (assemble with --obj)
+;   line 159: `PUBLIC` needs object mode (assemble with --obj)
+;   line 165: undefined symbol `SCMIC`
+;   line 182: `PUBLIC` needs object mode (assemble with --obj)
+;   line 222: `PUBLIC` needs object mode (assemble with --obj)
+;   line 230: `ENDP` needs object mode (assemble with --obj)
+; ---- generated asm1802 source ----
+;
+            INCLUDE "SCMWORK.INC"
+;
+            EXTRN SCMIC, SCMPC, SCMPN
+            PROC SCMUTIL
+;
+; OMESS - SUB TO OUTPUT ASCIZ STRING 
+;       ENTRY: Called via SCRT R6 points to the inline string to output, e.g.,
+;       EXIT: R6 is advanced past the message
+;
+;           CALL OMESS
+;           DB #OD,#0F,'Hello World',0
+;
+            PUBLIC OMESS;
+OMESS:      LDA R6 ; GET CHAR
+            BZ MOL_BK0_end ; D<>0? {@SCMPC, /OMESS}
+            CALL SCMPC
+            BR OMESS
+MOL_BK0_end:
+            RETN
+;
+; ---- Output CRLF and other chars
+;
+            PUBLIC CRLF, LFEED, FFEED, LPAREN, RPAREN, COLON, SPACE, EQUAL
+CRLF:       LDI #0D
+            CALL SCMPC
+LFEED:      LDI #0A ; Line feed
+            LSKP
+FFEED:      LDI #0C ; Form feed / page eject.
+            LSKP
+LPAREN:     LDI #28
+            LSKP
+RPAREN:     LDI #29
+            LSKP
+COLON:      LDI #3A
+            LSKP
+EQUAL:      LDI #3D
+            LSKP
+SPACE:      LDI #20
+            LBR SCMPC ; Hidden RETN
+;
+; PADCHAR: PAD WITH GIVEN ASCII CHARACTER.
+;   ENTRY: D contains the ASCII char
+;          RB.0 contains the count            
+; INDENT: PAD with spaces.
+;   ENTRY: RB.0 contains the count
+;   USES: D, RB.1, RF.1
+;  
+            PUBLIC PADCHAR;
+PADCHAR:    PHI RF
+            LSKP
+            PUBLIC INDENT;
+INDENT:     LDI #20 ; #20:RF.1
+            PHI RF
+            GLO RB ; RB.0:STK
+            STXD
+INDENT__loop: GHI RF
+            CALL SCMPC
+            DEC RB
+            GLO RB ; DECREASE COUNT
+            LBNZ INDENT__loop
+            IRX ; STK:RB.0
+            LDX
+            PLO RB
+            RETN;
+;
+; ---- toUpperCase
+;
+;       ENTRY: D is ascii char
+;       EXIT:  If D 'a'-'z' it is not 'A'-'Z'
+;       USES:  RF.0
+;   
+            PUBLIC TOUPPER
+TOUPPER:    PLO RF
+            SMI #61
+            LBNF TOUPPER__done
+            SMI 26
+            LBDF TOUPPER__done
+            GLO RF ; RF.0&#DF:D
+            ANI #DF
+            SKP ; Short skip
+TOUPPER__done: GLO RF
+            RETN;
+;
+; ---- Read a hex byte from the keyboard into D and RF.1 ----------------------
+;
+;   ENTRY:
+;   EXIT:
+;
+            PUBLIC RDBYTE, RDBYTE2;
+RDBYTE:     CALL SCMIC
+RDBYTE2:    CALL HEXVAL ; Here if 1st char already in D
+            SHL ; D<<4:D
+            SHL
+            SHL
+            SHL
+            PLO RF
+            CALL SCMIC
+            CALL HEXVAL
+            STR R2
+            GLO RF ; RF.0|(X):RF.1
+            OR
+            PHI RF ; (R2) OR RF.0
+            RETN
+;
+; ---- ASCII char to hex nibble in D ------------------------------------------
+;
+;   ENTRY: D contains ASCII char presumed to be 0-9,A-F
+;   EXIT:  D contains Hex nibble
+;
+HEXVAL:     SMI #41
+            BDF MOL_P0 ; letter
+            ADI #11 ; digit: add 0x11
+            LSKP ; skip the letter adjustment
+MOL_P0:     SMI #06 ; letter: another 6 off
+            ANI #0F ; Keep only low 4-bits
+            RETN
+;
+; ---- Print D as two hex digits; PNIB prints the high nibble, PLOW the low ---
+;
+            PUBLIC PHEX
+PHEX:       CALL PNIB
+            GLO RF ; PNIB parked the original byte in RF.0
+            BR PLOW
+            PUBLIC PNIB
+PNIB:       PLO RF
+            SHR ; D>>4:D
+            SHR
+            SHR
+            SHR
+            PUBLIC PLOW;
+PLOW:       ANI #0F
+            ADI #F6
+            LSNF ; digits skip the +7 that makes A-F
+            ADI #07
+            SMI #C6
+            PHI RF
+            LBR SCMPC
+;
+; ---- Read a 16-bit hex number into RD ---------------------------------------
+;
+            PUBLIC RDADDR;
+RDADDR:     CALL RDBYTE
+            PHI RD
+            CALL RDBYTE
+            PLO RD
+            RETN
+;
+; ---- Read "start,end" into R8,R9 --------------------------------------------
+;
+;   ENTRY:  No significant conditions.
+;   EXIT:   R8 contains start address
+;           R9 contains end address
+;           D=0 if all good, else bad input.
+;           RD is destroyed.
+;
+;TODO: start-end or start#len converted to start-end
+;
+            PUBLIC RDRANGE;
+RDRANGE:    CALL RDADDR
+            GHI RD ; RD:R8
+            PHI R8
+            GLO RD
+            PLO R8 ; Accept start address into R8
+            CALL SCMIC
+            XRI #2C ; D<>#2C? //RDRANGE__done
+            LBNZ RDRANGE__done
+            CALL RDADDR
+            GHI RD ; RD:R9
+            PHI R9
+            GLO RD
+            PLO R9 ; Accept end address into R9
+            LDI 0
+RDRANGE__done:      RETN
+;
+; ---- Check if R8 == R9 ------------------------------------------------
+;
+;   ENTRY:  R8,R9 contain addresses
+;   EXIT:   D=0 if R8>=R9, DF=0 if R8>R9, else D=1 if R8<R9
+;           (R2) is destroyed
+;
+            PUBLIC CHKEND;
+CHKEND:     GLO R9 ; R9.0:(R2)
+            STR R2
+            GLO R8
+            SD
+            STXD
+            GHI R9 ; R9.1:(R2)
+            STR R2
+            GHI R8
+            SDB
+            STR R2 ; D:(R2++)
+            INC R2
+            BDF MOL_BK1_end ; DF=0? {0:D, //.exit} ; R8 > R9
+            LDI 0
+            LBR CHKEND__exit
+MOL_BK1_end:
+            OR
+            LBZ CHKEND__exit        R8==R9
+            LDI 1 ; R8 < R9
+CHKEND__exit:      RETN;
+;
+CHKENDX:    GHI R9 ; R9.1:(R2)
+            STR R2
+            GHI R8 ; R8.1^(X):D
+            XOR ; XOR to compare high bytes
+            LBNZ CHKENDX__done
+            GLO R9 ; R9.0:(R2)
+            STR R2
+            GLO R8 ; R8.0^(X):D
+            XOR ; XOR to compare low bytes
+            LBZ MOL_BK2_end ; D<>0? //{1:D} ; Different: D = 1 (equal leaves D = 0)
+            LDI 1
+MOL_BK2_end:
+CHKENDX__done:      RETN
+;
+; ---- Print the address followed by ": " -------------------------------------
+;
+;   ENTRY: R8 has the address
+;   EXIT:  D is destroyed
+;
+            PUBLIC PADDR;
+PADDR:      GHI R8
+            CALL PHEX
+            GLO R8
+            CALL PHEX
+            CALL COLON
+            LBR SPACE             Hidden RETN
+;
+            ENDP
+            END

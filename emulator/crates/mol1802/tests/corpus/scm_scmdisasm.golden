@@ -1,0 +1,187 @@
+; ASSEMBLE: 21 error(s)
+;   line 11: INCLUDE needs a file to include from
+;   line 12: `EXTRN` needs object mode (assemble with --obj)
+;   line 15: `PROC` needs object mode (assemble with --obj)
+;   line 16: `PUBLIC` needs object mode (assemble with --obj)
+;   line 20: undefined symbol `STARTEND`
+;   line 26: undefined symbol `CHKEND`
+;   line 31: undefined symbol `CRLF`
+;   line 38: undefined symbol `SCMPN`
+;   line 39: undefined symbol `OMESS`
+;   line 42: undefined symbol `OPCODES`
+;   line 44: undefined symbol `OPCODES`
+;   line 49: undefined symbol `SCMPN`
+;   line 85: undefined symbol `OMESS`
+;   line 88: undefined symbol `PLOW`
+;   line 98: undefined symbol `OMESS`
+;   line 110: undefined symbol `OMESS`
+;   line 121: undefined symbol `SCMPC`
+;   line 145: undefined symbol `SCMPC`
+;   line 155: undefined symbol `SCMPC`
+;   line 161: INCLUDE needs a file to include from
+;   line 163: `ENDP` needs object mode (assemble with --obj)
+; ---- generated asm1802 source ----
+        ORG 0x0000
+;
+; TITLE('DISASSEMBLER CORE') 12/20/81
+;*------------------------------------------------------------
+; 1802 Disassembler
+;   ENTRY: R8 contains the starting address
+;          R9 contains ending address 
+;   EXIT:  Disassembly has been output
+;   USES:  D,R7,R8,R9,RA,RB.0,RF
+;
+            INCLUDE "SCMUTIL.INC"
+            EXTRN SCMPN, SCMPC, STARTEND
+;
+;
+            PROC DISASMCMD
+            PUBLIC DISASM;
+;
+DISASM:     ;
+;
+            CALL STARTEND ; Start and end into R8,R9
+            LBNF MLOOP ; Bad input
+            RETN;
+;
+;*--- MAIN LOOP
+;
+MLOOP:      CALL CHKEND ; check if done
+            LBNZ MLOOP__go
+            ADI 0
+            RETN;
+;
+MLOOP__go:  CALL CRLF ; SKIP A LINE
+;
+            GHI R8 ; R8:R7
+            PHI R7
+            GLO R8
+            PLO R7
+            LDI 3
+            CALL SCMPN ; Print current address
+            CALL OMESS
+            DB '  ',0;              PRINT 2 SPACES
+;
+            LDI HIGH(OPCODES) ; OPCODES:OPPTR
+            PHI RA
+            LDI LOW(OPCODES)
+            PLO RA
+            LDN R8 ; (R8):R7.0
+            PLO R7 ; GET BYTE FROM ADDR ENTERED
+            LDI 0
+            CALL SCMPN ; Print it
+            LDI 8 ; 8:RB.0
+            PLO RB ; Assume max 8 spaces.
+            LDA R8 ; (R8++):D:(R2)
+            STR R2 ; and save at stack top
+;
+NEXT:       LDA RA ; GET OP FROM TABLE
+            SD;                     COMPARE THEM VIA SUB
+            LBZ FOUND
+            LBNF BACK1 ; IF MINUS WE PASSED IT (handles gaps)
+            INC RA ; RA+3:RA
+            INC RA
+            INC RA
+            INC RA ; RA+2:RA
+            INC RA ; SKIP TO NEXT OP 6-bytes/entry
+            LBR NEXT ; AND TRY IT
+BACK1:      GLO RA ; RA-6:RA
+            SMI 6
+            PLO RA
+            GHI RA
+            SMBI 0
+            PHI RA
+;
+FOUND:      LDA RA ; GET CODE FOR TYPE OF OP
+            LBNZ OPRND ; IF OPERAND WHICH ONE
+            CALL XSPAC ; ELSE NO operand so SPACE OVER
+            CALL OPOUT ; PRINT MNEMONIC and loop
+            LBR MLOOP
+;
+OPRND:      SHR;
+            LBZ ONEBYTOP ; TO SINGLE OPERAND ROUTINE
+            SHR;
+            LBZ TWOBYTOP ; TO DOUBLE OPERAND
+            DEC R8 ; MUST BE REGISTER OPERAND
+            CALL XSPAC ; SPACE OVER
+            CALL OPOUT ; PRINT OP
+            CALL OMESS
+            DB ' R',0;              PRINT A SPACE AND "R"
+            LDA R8
+            CALL PLOW ; GET INSTRUCTION, PRINT LOW HALF
+            LBR MLOOP
+;
+TWOBYTOP:   LDA R8 ; GET FIRST OPERAND
+            CALL CONHXA ; CONVERT AND WRITE IT
+            LDN R8 ; SECOND OPERAND
+            CALL CONHXA
+            DEC R8 ; POINT BACK TO OP
+            CALL XSPAC ; SPACE OVER AND..
+            CALL OPOUT ; PRINT MNEMONIC
+            CALL OMESS
+            DB ' #',0;              PRINT A SPACE AND "#"
+            LDA R8
+            CALL CONHXA
+LAST:       LDA R8
+            CALL CONHXA ; PRINT OPERAND
+            LBR MLOOP
+;
+ONEBYTOP:   LDN R8
+            CALL CONHXA
+            CALL XSPAC
+            CALL OPOUT
+            CALL OMESS
+            DB ' #',0;
+            LBR LAST
+;
+; ---- SUBROUTINES
+;
+; OPOUT  SUB TO WRITE THE OPCODE MNEMONIC FROM TABLE
+;
+OPOUT:      LDI 4 ; 4:RE.0
+            PLO RE ; RE IS CHAR COUNT
+OP1:        LDA RA ; GET CHAR
+            CALL SCMPC
+            DEC RE
+            GLO RE ; PRINT IT AND DEC COUNT
+            LBNZ OP1 ; IF NOT DONE DO MORE
+            RETN;
+;
+; CONHXA  SUB TO CONVERT BYTE IN D TO TWO ASCII
+;         CHARACTERS AND PRINT THEM
+;
+CONHXA:     CALL CON1 ; CONVERT/PRINT HIGH HALF
+            GLO RF;                 GET SAVED COPY OF BYTE
+            LBR CON2 ; DO LOW HALF
+CON1:       PLO RF;                 SAVE BYTE TO RF.0
+            SHR ; D>>4:D
+            SHR
+            SHR
+            SHR ; High nibble
+CON2:       ANI #0F;                MASK OFF UPPER NYBBLE
+            ADI #F6
+            LSNF
+            ADI #07
+            SMI #C6;                DO CONVERSION
+            PHI RF;                 PUT RESULT TO OUTPUT SHUTTLE
+            DEC RB;                 DECREASE SPACES-TO-PRINT COUNT SIDE-EFFECT!!
+            LBR SCMPC ; PRINT IT
+;
+; XSPAC  Write RB.0 spaces.
+;   ENTRY: RB.0 has number of spaces to print
+;   EXIT:  That many spaces were printed.
+;   USES: D,RB.0,RF.1
+;
+XSPAC:      LDI #20 ; #20:RF.1
+            PHI RF
+XSPAC__loop: GHI RF
+            CALL SCMPC
+            DEC RB
+            GLO RB ; DECREASE COUNT
+            LBNZ XSPAC__loop
+            RETN;
+;
+            INCLUDE "../disasm/disassembler-ops.asm"
+;
+            ENDP        
+            END

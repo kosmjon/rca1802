@@ -1,0 +1,216 @@
+; ASSEMBLE: 35 error(s)
+;   line 4: INCLUDE needs a file to include from
+;   line 5: INCLUDE needs a file to include from
+;   line 7: `EXTRN` needs object mode (assemble with --obj)
+;   line 8: `PROC` needs object mode (assemble with --obj)
+;   line 14: `PUBLIC` needs object mode (assemble with --obj)
+;   line 16: undefined symbol `EVAL_LINE`
+;   line 23: undefined symbol `SCMPN`
+;   line 42: `PUBLIC` needs object mode (assemble with --obj)
+;   line 52: undefined symbol `OMESS`
+;   line 54: undefined symbol `SYSSTK`
+;   line 56: undefined symbol `SYSSTK`
+;   line 64: undefined symbol `SCMPN`
+;   line 66: undefined symbol `OMESS`
+;   line 73: undefined symbol `SCMPN`
+;   line 75: undefined symbol `OMESS`
+;   line 77: undefined symbol `SYSSTK`
+;   line 85: undefined symbol `SCMPN`
+;   line 87: undefined symbol `OMESS`
+;   line 89: undefined symbol `SYSSTK`
+;   line 97: undefined symbol `SCMPN`
+;   line 110: undefined symbol `CRLF`
+;   line 112: undefined symbol `SCMPC`
+;   line 118: undefined symbol `SCMPC`
+;   line 119: undefined symbol `EQUAL`
+;   line 125: undefined symbol `SCMPN`
+;   line 126: undefined symbol `SPACE`
+;   line 136: undefined symbol `SYSSTK`
+;   line 138: undefined symbol `SYSSTK`
+;   line 142: undefined symbol `OMESS`
+;   line 147: undefined symbol `SCMPN`
+;   line 149: undefined symbol `OMESS`
+;   line 155: undefined symbol `SCMPN`
+;   line 157: undefined symbol `OMESS`
+;   line 163: undefined symbol `SCMPC`
+;   line 178: `ENDP` needs object mode (assemble with --obj)
+; ---- generated asm1802 source ----
+;
+; Handle REXAM Show Saved User's Registers Command   
+;
+            INCLUDE "SCMWORK.INC"
+            INCLUDE "SCMUTIL.INC"
+;
+            EXTRN SCMPC, SCMPN, EVAL_LINE
+            PROC SCMREXAM
+;
+; ---- Calculate Values
+;   ENTRY: RA points to 0-terminated expression to evaluate
+;   EXIT: DF=1 if bad syntax, else answer has been printed
+;    
+            PUBLIC CALC;
+CALC:       ;
+            CALL EVAL_LINE ; Answer into R8
+            LBDF CALC__exit
+            GHI R8 ; R8:R7
+            PHI R7
+            GLO R8
+            PLO R7
+            LDI 3
+            CALL SCMPN ; Print it and return
+            ADI 0
+CALC__exit:      RETN;
+;            
+; ---- Examine Registers
+;  
+; R0=xxxx R1=xxxx R2=xxxx R3=xxxx
+; R4=xxxx  ....
+; ...
+; RC=
+; D=xx DF=0|1 XP=xp Q=0|1
+;       ENTRY:
+;       EXIT: 
+;
+R0OFST:     EQU ((15*2)-1);         Saved R0 offset from stack top.
+R2OFST:     EQU (R0OFST+5);
+XPOFST:     EQU (R0OFST+3);
+R3OFST:     EQU (R0OFST-4);
+;
+            PUBLIC REXAM
+REXAM:      GHI R7 ; R7,R8:STK
+            STXD
+            GLO R7
+            STXD
+            GHI R8
+            STXD
+            GLO R8
+            STXD ; Save work registers.
+;
+            CALL OMESS
+            DB #0D,#0A,'R0=',0;    
+            LDI HIGH SYSSTK ; HIGH SYSSTK:R8.1
+            PHI R8
+            LDI LOW SYSSTK
+            SMI R0OFST ; D-R0OFST:R8.0
+            PLO R8 ; Point R8 into stack to R0
+            LDA R8 ; (R8++):R7.0
+            PLO R7
+            LDA R8 ; (R8++):R7.1
+            PHI R7
+            LDI 3
+            CALL SCMPN ; Print user's R0 value.
+;
+            CALL OMESS
+            DB ' R1=',0;
+            LDA R8 ; (R8++):R7.0
+            PLO R7 ; R1 is right after R0
+            LDN R8 ; (R8):R7.1
+            PHI R7
+            LDI 3
+            CALL SCMPN ; User's R1
+;
+            CALL OMESS
+            DB ' R2=',0;
+            LDI LOW SYSSTK
+            SMI R2OFST ; D-R2OFST:R8.0
+            PLO R8 ; R2 was the last user register pushed.
+            LDA R8 ; (R8++):R7.0
+            PLO R7
+            LDN R8 ; (R8):R7.1
+            PHI R7
+            LDI 3
+            CALL SCMPN ; User's R2
+;
+            CALL OMESS
+            DB ' R3=',0;
+            LDI LOW SYSSTK
+            SMI R3OFST ; D-R3OFST:R8.0
+            PLO R8
+            LDA R8 ; (R8++):R7.0
+            PLO R7
+            LDA R8 ; (R8++):R7.1
+            PHI R7
+            LDI 3
+            CALL SCMPN ; User's R3
+;
+; Note: odd ordering is due to the way registers had to be carefully saved to 
+; preserve them all (except R0 which must point to the Breakpoint handler.)
+;
+; Now can loop over R4-RF; R8 points to user's saved R4..RF
+;
+            LDI 4 ; 4:R9.0
+            PLO R9 ; Start with register 4
+MOL_BK0_top: ; while //{
+            GLO R9 ; R9.0&#03:D
+            ANI #03
+            LBNZ REXAM__nocr ; If multiple of 4 then a CRLF is needed
+            CALL CRLF
+REXAM__nocr: LDI #52
+            CALL SCMPC
+            GLO R9
+            ADI #F6
+            LSNF ; Digits skip the +7 that makes A-F
+            ADI #07
+            SMI #C6
+            CALL SCMPC
+            CALL EQUAL
+            LDA R8 ; (R8++):R7.0
+            PLO R7
+            LDA R8 ; (R8++):R7.1
+            PHI R7
+            LDI 3
+            CALL SCMPN
+            CALL SPACE
+            INC R9
+            GLO R9
+            XRI #10 ; D=#10? //MOL_BK0_end
+            LBZ MOL_BK0_end
+            LBR MOL_BK0_top
+MOL_BK0_end:
+;
+; ---- Now Print D=, DF=, XP=, Q=
+;
+            LDI HIGH(SYSSTK) ; SYSSTK:R8
+            PHI R8
+            LDI LOW(SYSSTK)
+            PLO R8 ; We crossed page at end of above loop.
+            SMI XPOFST ; D-XPOFST:R8.0
+            PLO R8 ; R8 points to users XP on stack.
+            CALL OMESS
+            DB #0D,#0A,'XP=',0;
+            LDN R8 ; (R8):R7.0
+            PLO R7
+            LDI 2
+            CALL SCMPN ; \r\nXP=xp
+;
+            CALL OMESS
+            DB ' D=',0;
+            INC R8 ; (++R8):R7.0
+            LDN R8
+            PLO R7
+            LDI 2
+            CALL SCMPN
+;
+            CALL OMESS
+            DB ' DF=',0;
+            INC R8 ; (++R8):D
+            LDN R8
+            ANI #01 ; D&#01+#30:D
+            ADI #30
+            CALL SCMPC
+;
+;TODO dump state of Q?
+;
+            IRX ; STK:R8,R7
+            LDXA
+            PLO R8
+            LDXA
+            PHI R8
+            LDXA
+            PLO R7
+            LDX
+            PHI R7
+            RETN;
+;
+            ENDP
+            END

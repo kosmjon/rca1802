@@ -1,0 +1,15 @@
+; ASSEMBLE: 2 error(s)
+;   line 1: `PROC` needs object mode (assemble with --obj)
+;   line 11: `ENDP` needs object mode (assemble with --obj)
+; ---- generated asm1802 source ----
+                proc    delay
+                LDI 0xFF ; 0xFF:RC.1:RC.0
+                PHI RC
+                PLO RC
+delaylp:        DEC RC
+                GLO RC
+                LBNZ delaylp
+                GHI RC
+                LBNZ delaylp
+                sep r5
+                endp

@@ -1,0 +1,196 @@
+;
+            INCLUDE "SCMWORK.INC"
+;
+            EXTRN SCMIC, SCMPC, SCMPN
+            PROC SCMUTIL
+;
+; OMESS - SUB TO OUTPUT ASCIZ STRING 
+;       ENTRY: Called via SCRT R6 points to the inline string to output, e.g.,
+;       EXIT: R6 is advanced past the message
+;
+;           CALL OMESS
+;           DB #OD,#0F,'Hello World',0
+;
+            PUBLIC OMESS;
+OMESS:      (R6++):D;            GET CHAR
+            D<>0? {@SCMPC, /OMESS}
+            RETN
+;
+; ---- Output CRLF and other chars
+;
+            PUBLIC CRLF, LFEED, FFEED, LPAREN, RPAREN, COLON, SPACE, EQUAL
+CRLF:       '\r':D
+            @SCMPC
+LFEED:      '\n':D;                 Line feed
+            >>
+FFEED:      #0C:D;                  Form feed / page eject.
+            >>
+LPAREN:     '(':D;
+            >>
+RPAREN:     ')':D
+            >>
+COLON:      ':':D;
+            >>
+EQUAL:      '=':D;
+            >>
+SPACE:      ' ':D
+            //SCMPC;                Hidden RETN 
+;
+; PADCHAR: PAD WITH GIVEN ASCII CHARACTER.
+;   ENTRY: D contains the ASCII char
+;          RB.0 contains the count            
+; INDENT: PAD with spaces.
+;   ENTRY: RB.0 contains the count
+;   USES: D, RB.1, RF.1
+;  
+            PUBLIC PADCHAR;
+PADCHAR:    D:RF.1;
+            >>;
+            PUBLIC INDENT;
+INDENT:     ' ':RF.1
+            RB.0:STK;
+.loop:      RF.1:D
+            @SCMPC
+            RB--;
+            RB.0:D;          DECREASE COUNT
+            D<>0? //.loop;
+            STK:RB.0;
+            RETN;
+;
+; ---- toUpperCase
+;
+;       ENTRY: D is ascii char
+;       EXIT:  If D 'a'-'z' it is not 'A'-'Z'
+;       USES:  RF.0
+;   
+            PUBLIC TOUPPER
+TOUPPER:    D:RF.0;
+            D-'a':D;
+            DF=0? //.done;      
+            D-26:D;
+            DF=1? //.done    
+            RF.0&#DF:D;
+            >;                      Short skip
+.done:      RF.0:D
+            RETN;
+;
+; ---- Read a hex byte from the keyboard into D and RF.1 ----------------------
+;
+;   ENTRY:
+;   EXIT:
+;
+            PUBLIC RDBYTE, RDBYTE2;
+RDBYTE:     @SCMIC
+RDBYTE2:    @HEXVAL;                Here if 1st char already in D
+            D<<4:D
+            D:RF.0
+            @SCMIC
+            @HEXVAL
+            D:(R2)
+            RF.0|(X):RF.1           ; (R2) OR RF.0
+            RETN
+;
+; ---- ASCII char to hex nibble in D ------------------------------------------
+;
+;   ENTRY: D contains ASCII char presumed to be 0-9,A-F
+;   EXIT:  D contains Hex nibble
+;
+HEXVAL:     D-'A':D
+            DF=1? /+                ; letter
+            D+#11:D                 ; digit: add 0x11
+            >>                      ; skip the letter adjustment
++:          D-#06:D                 ; letter: another 6 off
+            D&#0F:D;                Keep only low 4-bits
+            RETN
+;
+; ---- Print D as two hex digits; PNIB prints the high nibble, PLOW the low ---
+;
+            PUBLIC PHEX
+PHEX:       @PNIB
+            RF.0:D                   ; PNIB parked the original byte in RF.0
+            /PLOW
+            PUBLIC PNIB
+PNIB:       D:RF.0
+            D>>4:D
+            PUBLIC PLOW;
+PLOW:       D&#0F:D
+            D+#F6:D
+            DF=0? >>                ; digits skip the +7 that makes A-F
+            D+#07:D
+            D-#C6:D
+            D:RF.1
+            //SCMPC
+;
+; ---- Read a 16-bit hex number into RD ---------------------------------------
+;
+            PUBLIC RDADDR;
+RDADDR:     @RDBYTE
+            D:RD.1
+            @RDBYTE
+            D:RD.0
+            RETN
+;
+; ---- Read "start,end" into R8,R9 --------------------------------------------
+;
+;   ENTRY:  No significant conditions.
+;   EXIT:   R8 contains start address
+;           R9 contains end address
+;           D=0 if all good, else bad input.
+;           RD is destroyed.
+;
+;TODO: start-end or start#len converted to start-end
+;
+            PUBLIC RDRANGE;
+RDRANGE:    @RDADDR
+            RD:R8;              Accept start address into R8
+            @SCMIC
+            D<>','? //.done
+            @RDADDR
+            RD:R9;              Accept end address into R9
+            0:D;
+.done:      RETN
+;
+; ---- Check if R8 == R9 ------------------------------------------------
+;
+;   ENTRY:  R8,R9 contain addresses
+;   EXIT:   D=0 if R8>=R9, DF=0 if R8>R9, else D=1 if R8<R9
+;           (R2) is destroyed
+;
+            PUBLIC CHKEND;
+CHKEND:     R9.0:(R2)
+            R8.0:D
+            SD
+            STXD
+            R9.1:(R2)
+            R8.1:D
+            SDB
+            D:(R2++)
+            DF=0? {0:D, //.exit};   R8 > R9
+            OR
+            D=0? //.exit        R8==R9
+            1:D;                R8 < R9
+.exit:      RETN;
+;
+CHKENDX:    R9.1:(R2)
+            R8.1^(X):D;         XOR to compare high bytes
+            D<>0? //.done;
+            R9.0:(R2)
+            R8.0^(X):D;         XOR to compare low bytes
+            D<>0? //{1:D};      Different: D = 1 (equal leaves D = 0)
+.done:      RETN
+;
+; ---- Print the address followed by ": " -------------------------------------
+;
+;   ENTRY: R8 has the address
+;   EXIT:  D is destroyed
+;
+            PUBLIC PADDR;
+PADDR:      R8.1:D
+            @PHEX
+            R8.0:D
+            @PHEX
+            @COLON
+            //SPACE             Hidden RETN
+;
+            ENDP
+            END

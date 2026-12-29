@@ -1,0 +1,15 @@
+; ASSEMBLE: 3 error(s)
+;   line 3: `EXTRN` needs object mode (assemble with --obj)
+;   line 5: undefined symbol `delay`
+;   line 7: undefined symbol `delay`
+; ---- generated asm1802 source ----
+        org     0x0000
+;
+        extrn   delay;
+;
+start:  LDI HIGH(delay) ; delay:RD
+        PHI RD
+        LDI LOW(delay)
+        PLO RD
+        SEP RF
+        end start;

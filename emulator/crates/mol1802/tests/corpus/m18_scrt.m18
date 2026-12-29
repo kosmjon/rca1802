@@ -1,0 +1,32 @@
+; Standard Call and Return Technique (SCRT) CALL
+; User must have set up
+; Define a macro "CALL addr" which expands to
+;       SEP R4
+;       DW addr
+;
+; Interrupts stay enabled throughout. An earlier version wrapped each call
+; and return in DIS ... RET, which kept interrupts off for about 32 machine
+; cycles; the CDP1861 (Pixie) holds its interrupt request for only 28, so
+; frames were dropped. Interrupt routines must step R2 down before they use
+; the stack (as the Pixie ones do), so nothing here needs protecting.
+;
+SCALLE: SEP R3;                 R3 POINTS TO SUBROUTINE
+SCALL:  SEX R2;                 X = STACK
+        D:RF.1;                 Preserve D
+        R6:STK;                  and R6
+        R3:R6
+        (R6++):R3.1
+        (R6++):R3.0
+        RF.1:D
+        /SCALLE;                BRANCH TO EXITA
+;
+; Standard Call and Return Technique (SCRT) RETURN
+;
+SRETNE: SEP R3
+SRETN:  SEX R2;                X = STACK
+        D:RF.1;                SAVE D
+        R6:R3
+        STK:R6
+        RF.1:D
+        /SRETNE;                BRANCH TO EXITR. THIS WILL CAUSE
+;                                execution to resume after call.
