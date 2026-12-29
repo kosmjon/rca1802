@@ -52,6 +52,9 @@
 ; (short branches as listed). See forthscan.asm for the long-branch
 ; version that follows the code-formatting rules.
 ;
+; JK 20261229 Add LBR COLDST at ORG 0x0000
+; READLINE: change from DEL 0x7F to Backspace 0x08
+;
 SSTACK:     EQU #00FF;              SCRT return stack top (grows down)
 RAMTOP:     EQU #3FFF;              top of RAM (name tables are copied below it)
 PSTACK:     EQU #0080;              parameter stack top (grows down)
@@ -582,7 +585,7 @@ DLOOP:      NOP;
 ;
 ;*------------------------------------------------------------
 ;* READLINE [0333] ( -- ) read a line into COMBUF with echo.
-;* DEL (7F) backs up one character, CR ends the line.
+;* BS (08) backs up one character, CR ends the line.
 ;*------------------------------------------------------------
 READLINE:   DW TCALL;
             DW ZERO;
@@ -597,7 +600,7 @@ RLOOP:      DW DUP;
             DW COUT;                echo
             DW DUP;
             DW PUSH;
-            DW #007F;               DELETE
+            DW #0008;               BS
             DW JIFEQ;
             DW BKSP;
             DW DUP;
