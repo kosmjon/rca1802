@@ -25,7 +25,7 @@
         EXTRN   GAME_MOVE, GM_FROM, GM_TO, GM_PROMO, GM_FLAGS, MAKE_GAME
         EXTRN   GAME_STATUS, INCHECK, UI_TO_88, SQ88_TO_UI
         EXTRN   FLIPR, FLIPC, PLAYER
-        EXTRN   CPU_MOVE                ; chess-ai
+        EXTRN   CPU_MOVE, TT_CLEAR      ; chess-ai
 
 END_PAUSE   EQU     120                 ; frames to look at the final board
 SHOW_MOVE   EQU     50                  ; frames the CPU's move text shows
@@ -325,6 +325,7 @@ CH_LS:  STORE   LEVEL
 ; NEW_GAME: the start position, kept in GSTART; an empty game record
 ; ============================================================================
 NEW_GAME:
+        CALL    TT_CLEAR                ; the CPU's transposition table
         CALL    SETUP_START
         PTR     R8, BOARD88
         PTR     R9, GSTART

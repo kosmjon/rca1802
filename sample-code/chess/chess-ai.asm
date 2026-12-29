@@ -142,7 +142,7 @@ RECB    MACRO   K
 
         PROCALIGN PAGE
         PROC    CHESS_AI
-        PUBLIC  CPU_MOVE
+        PUBLIC  CPU_MOVE, TT_CLEAR
 
 ; ============================================================================
 ; CPU_MOVE: choose the move.
@@ -152,6 +152,13 @@ CPU_MOVE:
         PLO     RF                      ;  the search's units: from here on
         CALL    BL_THINK_BEGIN          ;  everything ticks
         PTR     RD, PIX_REARM
+        LOAD    TTAGE                   ; a new move: the table's old entries
+        XRI     0x40                    ;  are from an earlier one
+        STORE   TTAGE
+        LOAD    FIXED                   ; the deepest iteration
+        LBNZ    CM_FIX
+        LDI     MAXDEPTH
+CM_FIX: STORE   LIMITD
         PTR     R7, MSP                 ; the move stack as it is now
         LDA     R7
         PHI     RB
@@ -244,9 +251,13 @@ CM_ITER:
         LDN     R7
         XRI     0x8A
         LBZ     CM_DONE
+        LOAD    LIMITD
+        STR     R2
         LOAD    ROOT_DEPTH
-        XRI     MAXDEPTH
+        XOR
         LBZ     CM_DONE
+        LOAD    FIXED                   ; (a fixed depth ignores the clock)
+        LBNZ    CM_NEXT
         PTR     R7, STOPAT              ; too late for another iteration?
         PTR     R8, ELAPSED
         LDA     R7
@@ -259,6 +270,7 @@ CM_ITER:
         LDN     R8
         SM
 CM_CMP: LBDF    CM_DONE
+CM_NEXT:
         INCM    ROOT_DEPTH
         LBR     CM_ITER
 CM_ABORT:                               ; out of time: a move already
@@ -310,8 +322,11 @@ TAKE_ROOT:
 FRAME:  PLO     R9
         SHR
         SHR
-        SHR
-        ADI     HIGH(SF)
+        SHR                             ; 0: plies 0-7, 1: plies 8-15
+        STR     R2
+        SHL
+        ADD                             ; 3 times that: the pages are 5900
+        ADI     HIGH(SF)                ;  and 5C00
         PHI     R9
         GLO     R9
         SHL
@@ -332,7 +347,7 @@ SEARCH:
         CALL    CLOCK
         LOAD    ABORT
         LBNZ    S_ABT
-        TICKL   26
+        TICKL   28
         CALL    BL_SPIN_TICK
         PTR     R7, NODES               ; count the node (24 bits, low first)
         LDN     R7
@@ -359,7 +374,7 @@ S_COUNTED:
         LBR     S_RETQ
 S_OK:   FLD     RA, R9, SF_DEPTH
         LDN     RA
-        LBNZ    S_GO
+        LBNZ    S_FULL
         ; ---- a quiescence node: stand pat before generating anything
         LD16    RB, R9, SF_EVAL
         ST16    RB, R9, SF_BEST
@@ -423,10 +438,8 @@ S_GENOK:
         LD16    RC, R9, SF_MBASE
         LD16    RB, R9, SF_MEND
         MOV16   R9, RC                  ; where the ordering starts
-        LOAD    PLY
-        LBNZ    S_PART
-        CALL    ROOT_PV                 ; the root: the last iteration's
-        LBZ     S_PART                  ;  best move first
+        CALL    HASH_FIRST              ; the table's move (at the root, the
+        LBZ     S_PART                  ;  last iteration's best) goes first
         ADD16I  R9, 3
 S_PART: MOV16   RE, R9                  ; RE = the start of the ordered run
         CALL    PARTITION               ; the captures first: R9 = their end
@@ -455,7 +468,7 @@ S_QF:   LD16    RC, R9, SF_MBASE
         LD16    RC, R9, SF_MBASE
         ST16    RC, R9, SF_SELS
 ; ---- The move loop
-S_NEXT: TICKL   24
+S_NEXT: TICKL   25
         LOAD    PLY
         CALL    FRAME
         LD16    RB, R9, SF_MPTR
@@ -486,9 +499,9 @@ S_PICK: LOAD    PLY
         LBR     S_NEXT
 S_LEGAL:
         CALL    GAIN                    ; RC = the mover's gain
-        TICKL   10
+        TICKL   11
         CALL    SETUP_CHILD
-        TICKL   40
+        TICKL   51
         CALL    SEARCH
         CALL    UNMAKE
         TICKL   4
@@ -543,7 +556,7 @@ S_DONE: LOAD    PLY
         LBZ     S_FIN                   ; quiescence: no mate or stalemate
         FLD     RA, R9, SF_NLEG
         LDN     RA
-        LBNZ    S_FIN
+        LBNZ    S_FINF
         LOAD    PLY                     ; no legal move: mate if in check
         IDXPTR  R7, CHKS
         LDN     R7
@@ -553,11 +566,15 @@ S_DONE: LOAD    PLY
         PLO     RB
         LDI     0x8A
         PHI     RB
-        LBR     S_EXIT
+        LBR     S_STORE
 S_STALE:
         LDI     0
         PHI     RB
         PLO     RB
+        LBR     S_STORE
+S_FINF: LD16    RB, R9, SF_BEST
+S_STORE:                                ; a full node's result goes in the
+        CALL    TT_STORE                ;  transposition table
         LBR     S_EXIT
 S_FIN:  LD16    RB, R9, SF_BEST
 ; RB = the score: drop this node's moves, return it
@@ -570,7 +587,7 @@ S_EXIT: LOAD    PLY
         INC     R7
         GLO     RC
         STR     R7
-        TICKL   54                      ; (a node's exit)
+        TICKL   40                      ; (a node's exit)
 S_RET:  PTR     R7, RETV
         GHI     RB
         STR     R7
@@ -580,7 +597,24 @@ S_RET:  PTR     R7, RETV
 S_ABT:  RETN
 S_PICKD: TICKL  25                      ; (no selection: the move as it is)
         LBR     S_PICK
-S_RETQ: TICKL   22                      ; (a quiescence return, cheap)
+; ---- A full node: the transposition table first. Its move (if the position
+;      is in it) goes first; its score ends the search here if it is deep
+;      enough and its bound is, below the root.
+S_FULL: LDI     0
+        STORE   HVALID
+        LOAD    TTON
+        LBZ     SF_NOTT
+        CALL    TT_PROBE                ; D = 1: RB is the node's score
+        LBZ     SF_NOTT                 ; (a TICK would change D)
+        LBR     S_RETQ
+SF_NOTT:
+        TICKL   5
+        LOAD    PLY
+        CALL    FRAME
+        LD16    RB, R9, SF_ALPHA
+        ST16    RB, R9, SF_ALPHA0
+        LBR     S_GO
+S_RETQ: TICKL   23                      ; (a quiescence return, cheap)
         LBR     S_RET
 
 ; ---- SETUP_CHILD: after MAKE (PLY = n + 1), RC = the mover's gain: the
@@ -588,13 +622,11 @@ S_RETQ: TICKL   22                      ; (a quiescence return, cheap)
 ;      -(the parent's + the gain)
 SETUP_CHILD:
         LOAD    PLY
+        SMI     1
+        CALL    FRAME
+        MOV16   R8, R9                  ; R8 -> the parent's
+        LOAD    PLY
         CALL    FRAME                   ; R9 -> the child's
-        GLO     R9
-        SMI     SF_SIZE
-        PLO     R8
-        GHI     R9
-        SMBI    0
-        PHI     R8                      ; R8 -> the parent's
         LD16    RB, R8, SF_BETA
         NEG16   RB
         ST16    RB, R9, SF_ALPHA
@@ -638,6 +670,8 @@ CLOCK:  LOAD    PIX_FRAME
         LDN     R7
         ADCI    0
         STR     R7
+        LOAD    FIXED                   ; (a fixed depth has no time limit)
+        LBNZ    CK_X
         LOAD    ROOT_DEPTH
         SMI     2
         LBNF    CK_X                    ; (the first iteration finishes)
@@ -944,6 +978,9 @@ PT_L:   UGE     RA, RB
         LBZ     PT_NEXT
         CALL    SWAP3
         ADD16I  R9, 3
+        TICKL   31                      ; (a capture: the swap's path)
+        ADD16I  RA, 3
+        LBR     PT_L
 PT_NEXT:
         TICKL   18
         ADD16I  RA, 3
@@ -953,7 +990,7 @@ PT_X:   RETN
 ;   promotions only, packed at the start: R9 = the new end.
 FILTER_Q:
         MOV16   RA, R9
-FQ_L:   TICKL   23
+FQ_L:   TICKL   24
         UGE     RA, RB
         LBDF    FQ_X
         CALL    ISCAP
@@ -999,16 +1036,35 @@ SL_NEXT:
 SL_X:   MOV16   RA, R7
         CALL    SWAP3
         RETN
-; ROOT_PV: R9 -> the first move, RB = the end: if the last iteration's best
-;   move (CH_MOVE) is in the list (after a PVOK), swap it to R9: D = 1, else 0.
-ROOT_PV:
-        PTR     R7, PVOK
+; HASH_FIRST: R9 -> the first move, RB = the end: the move to try first, if it
+;   is in the list, is swapped to R9: D = 1, else 0. That is the move in
+;   HMOVE (the table's, when HVALID); at the root the last iteration's best
+;   move (CH_MOVE, after a PVOK) goes in its place. A move from the table is
+;   used only if the list has it, so a collision costs a bad order, never an
+;   illegal move.
+HASH_FIRST:
+        LOAD    PLY
+        LBNZ    HF_TT
+        LOAD    PVOK
+        LBZ     HF_TT
+        PTR     R7, CH_MOVE
+        PTR     R8, HMOVE
+        LDA     R7
+        STR     R8
+        INC     R8
+        LDA     R7
+        STR     R8
+        INC     R8
         LDN     R7
+        STR     R8
+        LDI     1
+        STORE   HVALID
+HF_TT:  LOAD    HVALID
         LBZ     RP_NO
         MOV16   RA, R9
 RP_L:   UGE     RA, RB
         LBDF    RP_NO
-        PTR     R8, CH_MOVE
+        PTR     R8, HMOVE
         LDN     R8
         STR     R2
         LDN     RA
@@ -1040,6 +1096,291 @@ RP_NX:  TICKL   9
 RP_NO:  LDI     0
         RETN
 
+; ============================================================================
+; The transposition table: 512 entries of 8 bytes at TT, indexed by the low 9
+; bits of the position's key (KEY). An entry:
+;   +0, +1  key bytes 1 and 2 (with the index, the whole 24-bit key)
+;   +2..+4  the best move: from, to, flags (zeros if none)
+;   +5, +6  the score, high byte first; a mate's is relative to the node
+;   +7      depth (bits 0-3), bound (bits 4-5: 1 lower, 2 upper, 3 exact; 0 an
+;           empty entry), age (bit 6: TTAGE, flipped for each CPU move)
+; A new entry replaces an old one that is empty, from an earlier move, or not
+; deeper. Cleared at the start of a game (TT_CLEAR).
+; ============================================================================
+; TT_ADDR: R8 -> the entry of the position. Changes D, R7, RE.
+TT_ADDR:
+        PTR     R7, KEY
+        LDA     R7
+        PLO     RE                      ; key byte 0
+        LDN     R7                      ; key byte 1: its bit 0 is index bit 8
+        ANI     0x01
+        SHL
+        SHL
+        SHL
+        PHI     RE                      ; 8 * index bit 8
+        GLO     RE
+        SHR
+        SHR
+        SHR
+        SHR
+        SHR                             ; byte 0 / 32
+        STR     R2
+        GHI     RE
+        ADD
+        ADI     HIGH(TT)
+        PHI     R8
+        GLO     RE
+        SHL
+        SHL
+        SHL
+        PLO     R8
+        RETN
+; MATE_CLASS: RB = a score -> D = 1 a mate for the side to move (29000 to
+;   30000: high byte 71-76), 2 a mate against it, else 0.
+MATE_CLASS:
+        GHI     RB
+        SMI     0x71
+        LBNF    MCL_NEG
+        SMI     6                       ; high byte - 77
+        LBDF    MCL_NEG
+        LDI     1
+        RETN
+MCL_NEG:
+        GHI     RB
+        SMI     0x8A
+        LBNF    MCL_NO
+        SMI     5                       ; high byte - 8F
+        LBDF    MCL_NO
+        LDI     2
+        RETN
+MCL_NO: LDI     0
+        RETN
+; TT_PROBE: the node at PLY (a full node): HVALID / HMOVE = the entry's move
+;   if the position is in the table; D = 1 and RB = its score if that ends
+;   the search here (not at the root; deep enough; the bound decides).
+TT_PROBE:
+        CALL    TT_ADDR
+        LOAD    TTFORCE
+        LBNZ    TP_KEY                  ; (test hook: every entry matches)
+        PTR     R7, KEY+1
+        LDN     R7
+        STR     R2
+        LDN     R8
+        XOR
+        LBNZ    TP_NO
+        INC     R7
+        INC     R8
+        LDN     R7
+        STR     R2
+        LDN     R8
+        XOR
+        LBNZ    TP_NO
+        DEC     R8
+TP_KEY: GLO     R8
+        ADI     7
+        PLO     R8                      ; byte 7
+        LDN     R8
+        PLO     RE
+        ANI     0x30
+        LBZ     TP_NO                   ; an empty entry
+        GLO     R8
+        SMI     5
+        PLO     R8                      ; the move: bytes 2-4
+        PTR     R7, HMOVE
+        LDA     R8
+        STR     R7
+        INC     R7
+        LDA     R8
+        STR     R7
+        INC     R7
+        LDA     R8
+        STR     R7
+        LDI     1
+        STORE   HVALID
+        LDA     R8                      ; the score: bytes 5, 6
+        PHI     RB
+        LDN     R8
+        PLO     RB
+        LOAD    PLY
+        LBZ     TP_NO                   ; (no cutoff at the root)
+        CALL    FRAME
+        FLD     RA, R9, SF_DEPTH
+        LDN     RA
+        STR     R2
+        GLO     RE
+        ANI     0x0F
+        SM                              ; the entry's depth - this node's
+        LBNF    TP_NO                   ; too shallow
+        CALL    MATE_CLASS
+        LBZ     TP_BD
+        SMI     1
+        LBZ     TP_MP
+        LOAD    PLY                     ; a mate against: + ply
+        STR     R2
+        GLO     RB
+        ADD
+        PLO     RB
+        GHI     RB
+        ADCI    0
+        PHI     RB
+        LBR     TP_BD
+TP_MP:  LOAD    PLY                     ; a mate for: - ply
+        STR     R2
+        GLO     RB
+        SM
+        PLO     RB
+        GHI     RB
+        SMBI    0
+        PHI     RB
+TP_BD:  TICKL   30
+        GLO     RE                      ; the bound
+        SHR
+        SHR
+        SHR
+        SHR
+        ANI     0x03
+        PLO     RF
+        XRI     3
+        LBZ     TP_YES                  ; exact
+        GLO     RF
+        XRI     1
+        LBZ     TP_LOW
+        LD16    RC, R9, SF_ALPHA        ; an upper bound: enough if <= alpha
+        SGE     RC, RB
+        LBDF    TP_YES
+        LBR     TP_NO
+TP_LOW: LD16    RC, R9, SF_BETA         ; a lower bound: enough if >= beta
+        SGE     RB, RC
+        LBDF    TP_YES
+TP_NO:  TICKL   41                      ; (TICK changes D: before the result)
+        LDI     0
+        RETN
+TP_YES: TICKL   30
+        LDI     1
+        RETN
+; TT_STORE: RB = the score of the full node at PLY (kept): enter it.
+TT_STORE:
+        LOAD    TTON
+        LBZ     TS_X
+        LOAD    PLY
+        CALL    FRAME                   ; R9 -> the node's frame
+        LD16    RE, R9, SF_BETA         ; a lower bound if it reached beta,
+        SGE     RB, RE
+        LBNF    TS_B2
+        LDI     1
+        LBR     TS_BD
+TS_B2:  LD16    RE, R9, SF_ALPHA0       ;  an upper bound if it didn't get
+        SGE     RE, RB                  ;  above alpha as it began,
+        LBNF    TS_B3
+        LDI     2
+        LBR     TS_BD
+TS_B3:  LDI     3                       ;  else exact
+TS_BD:  SHL
+        SHL
+        SHL
+        SHL
+        STR     R2
+        FLD     RA, R9, SF_DEPTH
+        LDN     RA
+        OR
+        STR     R2
+        LOAD    TTAGE
+        OR
+        STORE   TSB7
+        MOV16   RC, RB                  ; RC = the score as stored
+        CALL    MATE_CLASS
+        LBZ     TS_ADJ
+        SMI     1
+        LBZ     TS_MP
+        LOAD    PLY                     ; a mate against: - ply
+        STR     R2
+        GLO     RC
+        SM
+        PLO     RC
+        GHI     RC
+        SMBI    0
+        PHI     RC
+        LBR     TS_ADJ
+TS_MP:  LOAD    PLY                     ; a mate for: + ply
+        STR     R2
+        GLO     RC
+        ADD
+        PLO     RC
+        GHI     RC
+        ADCI    0
+        PHI     RC
+TS_ADJ: TICKL   86
+        CALL    TT_ADDR                 ; R8 -> the entry
+        GHI     R8
+        PHI     RA
+        GLO     R8
+        ADI     7
+        PLO     RA
+        LDN     RA
+        ANI     0x30
+        LBZ     TS_W                    ; empty: write
+        LDN     RA
+        ANI     0x40
+        STR     R2
+        LOAD    TTAGE
+        XOR
+        LBNZ    TS_W                    ; from an earlier move: write
+        LDN     RA
+        ANI     0x0F
+        STR     R2
+        LOAD    TSB7
+        ANI     0x0F
+        SM
+        LBNF    TS_X                    ; the old one is deeper: keep it
+TS_W:   PTR     R7, KEY+1
+        LDA     R7
+        STR     R8
+        INC     R8
+        LDN     R7
+        STR     R8
+        INC     R8
+        FLD     RA, R9, SF_FOUND
+        LDN     RA
+        LBZ     TS_NM
+        FLD     RA, R9, SF_BMOVE
+        LDA     RA
+        STR     R8
+        INC     R8
+        LDA     RA
+        STR     R8
+        INC     R8
+        LDN     RA
+        STR     R8
+        INC     R8
+        LBR     TS_SC
+TS_NM:  LDI     0                       ; no move
+        STR     R8
+        INC     R8
+        STR     R8
+        INC     R8
+        STR     R8
+        INC     R8
+TS_SC:  GHI     RC
+        STR     R8
+        INC     R8
+        GLO     RC
+        STR     R8
+        INC     R8
+        LOAD    TSB7
+        STR     R8
+TS_X:   TICKL   26
+        RETN
+; TT_CLEAR: empty the table (the start of a game)
+TT_CLEAR:
+        PTR     R8, TT
+TC_L:   LDI     0
+        STR     R8
+        INC     R8
+        GHI     R8
+        XRI     HIGH(TT)+16
+        LBNZ    TC_L
+        RETN
+
 ; ---- Variables ---------------------------------------------------------------
 LIMITS:     DW  300, 900, 1800          ; frames (60 a second) a search may
 STOPS:      DW  100, 300, 600           ;  take, by level; no new iteration
@@ -1058,5 +1399,14 @@ RETV:       DW  0                       ; SEARCH's result
 NODES:      DB  0, 0, 0                 ; nodes searched this move (low first),
 DONE_DEPTH: DB  0                       ;  and the last completed depth (the
                                         ;  harness reports both)
+HVALID:     DB  0                       ; HMOVE is a move to try first
+HMOVE:      DB  0, 0, 0                 ;  (from the table; at the root CH_MOVE)
+TSB7:       DB  0                       ; TT_STORE's depth, bound and age
+TTAGE:      DB  0                       ; 0 or 40: flipped for each CPU move
+; Test hooks (the harness sets them; the game leaves them at these values)
+TTON:       DB  1                       ; 0: don't use the table
+TTFORCE:    DB  0                       ; 1: every entry matches (collisions)
+FIXED:      DB  0                       ; n: search to exactly depth n, no clock
+LIMITD:     DB  0                       ; the deepest iteration this move
         ENDP
         END

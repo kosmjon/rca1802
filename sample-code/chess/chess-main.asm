@@ -18,9 +18,9 @@
 ;                library (placed by the linker). It must end by 4FFF: check
 ;                "Highest address" in the link.
 ;   5000-58FF    MSTACK: the move stack (chess.inc)
-;   5900-59FF    free
+;   5900-59FF    SF: the search's frames for plies 0-7, 32 bytes a ply
 ;   5A00-5BFF    UNDO: the undo records, 16 bytes a ply
-;   5C00-5CFF    free (the test program's perft frames)
+;   5C00-5CFF    SF for plies 8-15 (the test program's perft frames there)
 ;   5D00-60FF    HIST: the game's position keys, for repetitions
 ;   6100-6183    GSTART: the game's start position, for take-backs
 ;   6184-62FF    free
@@ -35,9 +35,8 @@
 ;                     the result, and scratch for the strip's text
 ;                     (BL_STRIP_TEXT, BL_MSGSCR)
 ;   6F00-6FFF    the stack
-;   7000-71FF    SF: the search's frames, 32 bytes a ply, 16 plies (chess-ai)
-;   7200-7FFF    free (the transposition table, task 3.5, will need 4K:
-;                the final map, task 4.1, moves things)
+;   7000-7FFF    TT: the transposition table, 512 entries of 8 bytes
+;                (chess-ai)
 ;
 ; ---- Registers
 ;

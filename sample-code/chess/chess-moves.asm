@@ -210,7 +210,7 @@ GEN:
         STORE   OVF
         RETN
 G_ROOM:
-        TICKL   37
+        TICKL   38
         LOAD    SIDE                    ; in check? (CHKS[PLY], for
         PHI     RA                      ;  MOVER_IN_CHECK and castling)
         XRI     BLACK
@@ -227,7 +227,7 @@ G_ROOM:
         IDXPTR  R7, CHKS
         LDN     R2
         STR     R7
-        TICKL   8
+        TICKL   7
         LOAD    GENCAP                  ; RF.0 = 1: captures and promotions
         PLO     RF                      ;  only (the quiescence search)
         LDI     HIGH(BOARD88)
@@ -334,7 +334,7 @@ G_KNIGHT:
         LBR     G_NEXT
 G_KING: PTR     RB, DIRS
         CALL    G_STEPS
-        TICKL   44
+        TICKL   43
         LBR     G_CASTLE
 
 ; G_STEPS: RB -> 8 steps: a move to each that is on the board and not ours
@@ -626,7 +626,7 @@ AB_NX:  INC     RB
         LDI     0
         RETN
 AT_YES:
-        TICKL   6
+        TICKL   5
         LDI     1
         RETN
 
@@ -749,7 +749,7 @@ MC_FULL:
 ; R8.1 = the state's and board's page throughout.
 ; ============================================================================
 MAKE:
-        TICKL   22
+        TICKL   23
         LDI     HIGH(STATE)
         PHI     R7
         PHI     R8
@@ -902,7 +902,7 @@ MK_NOCASTLE:
         GHI     RB
         STR     R7
 MK_NOKING:
-        TICKL   37
+        TICKL   38
         SPTR    EPSQ                    ; ---- en passant square: the old one
         LDN     R7                      ;  out of the key
         XRI     NONE
@@ -1128,7 +1128,7 @@ UM_NOC: GLO     RA                      ; a king move: its square back
         GLO     RB
         STR     R7
 UM_NOK:
-        TICKL   13
+        TICKL   12
         SPTR    CASTLE                  ; the state back: CASTLE, EPSQ,
         LDA     RC                      ;  HALF, KEY
         STR     R7

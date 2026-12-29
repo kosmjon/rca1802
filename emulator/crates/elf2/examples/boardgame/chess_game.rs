@@ -27,7 +27,7 @@ use elf2::{Event, StopReason};
 use std::path::Path;
 
 const STACK: (u16, u16) = (0x6F00, 0x6FFF);
-const FREE: [(u16, u16); 4] = [(0x5900, 0x59FF), (0x5C00, 0x5CFF), (0x6184, 0x62FF), (0x7200, 0x7FFF)];
+const FREE: [(u16, u16); 1] = [(0x6184, 0x62FF)];
 const GS_NAMES: [&str; 6] = ["play", "checkmate", "stalemate", "fifty moves", "repetition", "material"];
 
 struct Errors(u32);
@@ -181,6 +181,7 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
     let mut slowest = [0.0f64; 4];
     const LEVEL_SECS: [f64; 4] = [0.0, 5.0, 15.0, 30.0];
     let mut scenario_set = false;
+    let mut hook_rng = Rng(0x2545F491);
     let mut results: Vec<String> = vec![];
     let mut total = 0u64;
     let limit = 40_000_000_000u64;
@@ -421,6 +422,20 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
             if profile_turn_no == Some(n_cpu + 1) {
                 profile_turn(&mut h, bp_cpu_board);
             }
+            // test hooks of the CPU's search (chess-ai.asm), set before each CPU turn:
+            // CHESS_TT=0 no transposition table; CHESS_FIXED=n search to depth n
+            // with no clock; CHESS_TTFORCE=1 every table entry matches every
+            // position, the table full of random bytes (forced collisions)
+            for (var, name) in [("CHESS_TT", "ai.TTON"), ("CHESS_FIXED", "ai.FIXED"), ("CHESS_TTFORCE", "ai.TTFORCE")] {
+                if let Some(v) = std::env::var(var).ok().and_then(|v| v.parse::<u8>().ok()) {
+                    let a = h.sym(name);
+                    h.m.poke(a, &[v]);
+                }
+            }
+            if std::env::var("CHESS_TTFORCE").is_ok() {
+                let junk: Vec<u8> = (0..4096).map(|_| hook_rng.next() as u8).collect();
+                h.m.poke(0x7000, &junk);
+            }
             // CHESS_SCEN="FEN|move move ...": at the first CPU turn put this
             // position on the board (the side to move must be the CPU's)
             // and check the CPU's move against the accepted ones
@@ -459,7 +474,13 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
             let Some(b) = cpu_before.take() else { continue };
             let found = b.legal().into_iter().find(|&m| b.apply(m) == pos);
             match found {
-                None => err.add(format!("game {game}: the CPU's move isn't legal")),
+                None => {
+                    if let Some((f, _)) = &scenario {
+                        println!("scenario {f}: the CPU's move isn't legal: FAIL");
+                        std::process::exit(1);
+                    }
+                    err.add(format!("game {game}: the CPU's move isn't legal"))
+                }
                 Some(m) => {
                     let hist = &line[..line.len() - 1];
                     let want = b.text(m, hist);
@@ -473,7 +494,7 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
                     // iteration that can't be cut short)
                     let secs = (total - cpu_start) as f64 / CPS;
                     slowest[level as usize] = slowest[level as usize].max(secs);
-                    if secs > LEVEL_SECS[level as usize] + 6.0 {
+                    if secs > LEVEL_SECS[level as usize] + 6.0 && std::env::var("CHESS_FIXED").is_err() {
                         err.add(format!("game {game}: a CPU turn took {secs:.1} s at level {level} (limit {} s)", LEVEL_SECS[level as usize]));
                     }
                     if let (Some((f, want)), None) = (&scenario, &scen_end) {
@@ -491,7 +512,9 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
                         // "move": accepted; "!move": must not be played
                         let accepted: Vec<&String> = want.iter().filter(|w| !w.starts_with('!')).collect();
                         let ok = !want.iter().any(|w| w.strip_prefix('!') == Some(name.as_str())) && (accepted.is_empty() || accepted.iter().any(|w| **w == name));
-                        println!("scenario {f}: the CPU played {name} (depth {}, {n} nodes), accepted {want:?}: {}", h.m.peek(depth_at, 1)[0], if ok { "ok" } else { "FAIL" });
+                        let rv = h.m.peek(h.sym("ai.RETV"), 2);
+                        let score = i16::from_be_bytes([rv[0], rv[1]]);
+                        println!("scenario {f}: the CPU played {name} (depth {}, {n} nodes, score {score}), accepted {want:?}: {}", h.m.peek(depth_at, 1)[0], if ok { "ok" } else { "FAIL" });
                         std::process::exit(if ok { 0 } else { 1 });
                     }
                     if verbose {

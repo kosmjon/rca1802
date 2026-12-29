@@ -263,7 +263,7 @@ task. Requirement numbers refer to `requirements.md`; sections to
   positions (a mate in one for White, the CPU's king in check, castling
   and en passant answers, a piece left hanging at the horizon).
   - _Requirements: 7.4_
-- [ ] 3.5 Transposition table:
+- [x] 3.5 Transposition table:
   - 512 � 8-byte entries; probe, cutoffs and the best move first;
   - replacement by depth and age;
   - mate scores adjusted by ply;
@@ -273,6 +273,33 @@ task. Requirement numbers refer to `requirements.md`; sections to
   Harness checks: the same move in fixed test positions as without the
   table, at the same depth, and no illegal move when collisions are forced.
   Record the node savings.
+  As built (`chess-ai.asm`, `TT_*`):
+  - The table is at 7000-7FFF. The search frames moved to the two free
+    pages 5900-59FF (plies 0-7) and 5C00-5CFF (plies 8-15); the game uses
+    neither (5C00 is only the test program's perft frames).
+  - Entry: key bytes 1-2 (the index is the low 9 bits), the move, the score,
+    and one byte of depth (bits 0-3), bound (bits 4-5: lower, upper, exact)
+    and age (bit 6, flipped for each CPU move).
+  - Full nodes only (quiescence nodes aren't stored). Probe before
+    generating: a deep enough entry ends the node if its bound allows (not
+    at the root); otherwise its move is searched first (`HASH_FIRST`, which
+    uses a move only if it is in the generated list). At the root the last
+    iteration's best move takes that place.
+  - Stored at a full node's end, unless the search was cut short. Replaces
+    an empty entry, one from an earlier move, or one no deeper. Mate scores
+    are made relative to the node on the way in and back on the way out.
+  - `TT_CLEAR` from `NEW_GAME`.
+  - Test hooks (`TTON`, `FIXED`, `TTFORCE`; harness `CHESS_TT`,
+    `CHESS_FIXED`, `CHESS_TTFORCE`): no table, a fixed depth with no clock,
+    every entry matching every position.
+  Results (`test\ttcheck.bat`, depth 3, 6 positions from opening to
+  endgame): the same move and score with and without the table in all 6;
+  nodes saved 3-29% (9906 to 8299, 6661 to 5177, 2662 to 1948, 5596 to
+  3996, 368 to 357, 273 to 213). With forced collisions and the table full
+  of random bytes, every move played was legal (the scores were nonsense,
+  as expected). Scenarios, rules, perft and 8 full games (both inputs) pass.
+  The program now ends at 4DFF (the limit is 4FFF). TICKs recalibrated;
+  bad strip frames rose to about 0.14% of the frames in a CPU turn (3.7).
   - _Requirements: 7.7_
 - [ ] 3.6 Opening book:
   - `book.txt` with at least 40 lines of 8-10 plies;

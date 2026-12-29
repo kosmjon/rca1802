@@ -89,8 +89,11 @@ TK_ST\@: STR    RD
 TK_OK\@:
         ENDM
 ; ---- The search's frames (chess-ai.asm): one per ply, SF_SIZE bytes, in two
-;      pages (7000-71FF). A word is high byte first.
-SF          EQU     0x7000
+;      pages: plies 0-7 at SF (5900-59FF), plies 8-15 at 5C00-5CFF. A word is
+;      high byte first.
+SF          EQU     0x5900
+TT          EQU     0x7000              ; the transposition table (chess-ai):
+                                        ;  512 entries of 8 bytes, 7000-7FFF
 SF_SIZE     EQU     32
 SF_MAXPLY   EQU     15                  ; a node at this ply isn't expanded
 SF_ALPHA    EQU     0                   ; the window, for the side to move
@@ -107,6 +110,8 @@ SF_DEPTH    EQU     18                  ; plies left; 0 = quiescence
 SF_NLEG     EQU     19                  ; legal moves tried
 SF_BMOVE    EQU     20                  ; the best move: from, to, flags
 SF_FOUND    EQU     23                  ; 1 once a move has a score
+SF_ALPHA0   EQU     24                  ; alpha as the node began (the bound
+                                        ;  type of its table entry)
 ; GAME_STATUS results
 GS_PLAY     EQU     0                   ; the game goes on
 GS_MATE     EQU     1                   ; the side to move is checkmated
