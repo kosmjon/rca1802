@@ -6,7 +6,7 @@
 ;
 ; THIS MODULE PROVIDES ROUTINES FOR PERFORMING 16-BIT
 ; UNSIGNED INTEGER MULTIPLICATION AND DIVISION.
-; 
+;
 ; THESE ROUTINES ARE MODIFIED VERSIONS OF THOSE THAT
 ; APPEARED IN "A 16-BIT MATH PACKAGE FOR THE 1802" IN THE
 ; AUGUST 1982 ISSUE OF POPULAR ELECTRONICS MAGAZINE.
@@ -15,7 +15,7 @@
 ;
 ; ENTRY: R8 CONTAINS THE MULTILPLIER.
 ;        R9 CONTAINS THE MULTIPLICAND.
-;        P=R3 is PC, X=R2 is stack pointing to next free byte        
+;        P=R3 is PC, X=R2 is stack pointing to next free byte
 ;
 ; EXIT:  R9 CONTAINS THE PRODUCT.
 ;
@@ -24,48 +24,37 @@
 ;
 GNMULT:;    ENTRY.
 ;
-            RA.0:STK;               Save work.
-            R7.0:STK;
+            RA.0,R7.0,R8.0:STK;     Save work.
+            R8.1:(R2);              and PLACE MULTIPLIER ON STACK.
 ;
-            R8.0:STK;               PLACE MULTIPLIER ON STACK.           
-            R8.1:(R2);
-;
-            D-(X)<<1:D;             CLEAR D, DF.
+            D-(RX)<<1:D;            CLEAR D, DF.
 ;
             R2--
-            D:STK;
-            D:(R2);                 CLEAR RESULT LOCATION.
+            D:STK:(R2);             CLEAR RESULT LOCATION.
 ;
             #11:RA.0;               SET BIT LOOP COUNT.
 ;
 MLP:        #04:R7.0;               SET BYTES TO SHIFT COUNT.
 ;
-MLP1:       LDX
-            D>>DF:D; SHRC
-            D:(R2); STR R2;         SHIFT RIGHT.
+MLP1:       (RX):D>>DF:(R2);        Shift right with carry
 ;
-            IRX
+            ++RX;
             R7--
-            R7.0:D
-            D<>0? /MLP1;            REPEAT UNTIL ALL BYTES SHIFTED.
+            R7.0<>0? /MLP1;         REPEAT UNTIL ALL BYTES SHIFTED.
 ;
             R2--*3;                 POINT BACK TO RESULT.
 ;
             RA--;                   REPEAT FOR ALL BITS, JUMPING
-            RA.0:D;                 TO COMMON RETURN WHEN DONE.
-            D=0? /CRTN
+            RA.0=0? /CRTN;          TO COMMON RETURN WHEN DONE.
 ;
             R2--;                   IF BIT SHIFTED OUT WAS ZER0
-            DF=0? //MLP;           DON'T ADD THE MULTIPLICAND
+            DF=0? //MLP;            DON'T ADD THE MULTIPLICAND
 ;                                   TO THE PARTIAL PRODUCT.
 ;
             R2++;
-            R9.0+(X):D
-            D:STK;
-            R9.1:D;                 ADD MULTIPLICAND TO PARTIAL
-            ADC;                    PRODUCT AND CONTINUE.
-            D:(R2);
-            //MLP;       
+            R9.0+(RX):STK;          ADD MULTIPLICAND TO PARTIAL
+            R9.1+(RX)+DF:(R2);      PRODUCT AND CONTINUE.
+            //MLP;
 ;
 ;----------------------------------------------------
 ;
@@ -80,64 +69,46 @@ MLP1:       LDX
 ;
 GNDIV:;     ENTRY.
 ;
-            RA.0:STK;               SAVE WORK REGISTERS.
-            R7.0:STK;
+            RA.0,R7.0,R8.0:STK;     SAVE WORK REGISTERS.
+            R8.1:(R2);              PUSH DIVIDEND TO STACK.
 ;
-            R8.0:STK;               PUSH DIVIDEND TO STACK.
-            R8.1:(R2);
-;
-            D-(X)<<1:D;             CLEAR D, DF.
+            D-(RX)<<1:D;            CLEAR D, DF.
 ;
             R2--;                   CLEAR RESULT LOCATION TO ZER0S.
-            D:STK;
-            D:(R2);                 MOLFIX: D:STK:(R2)
+            D:STK:(R2);
 ;
             #11:RA.0;               SET COUNT OF BITS.
 ;
-DLP:        IRX;                    POINT TO FIRST BYTE TO BE SHIFTED.
-            IRX*2;                  MOLFIX: ++RX*3
+DLP:        IRX*3;                  POINT TO FIRST BYTE TO BE SHIFTED.
 ;
             #04:R7.0;               SET COUNT OF BYTES TO SHIFT.
 ;
-DLP1:       LDX;                    MOLFIX: (RX):D<<DF:STK  or (RX):D<<DF:D:STK
-            D<<DF:D;                SHIFT LEFT ONE BIT.
-            D:STK;
+DLP1:       (RX)<<DF:STK;           SHIFT LEFT ONE BIT.
 ;
             R7--;
-            R7.0:D;
-            D<>0? //DLP1;           REPEAT FOR ALL BYTES.
+            R7.0<>0? //DLP1;        REPEAT FOR ALL BYTES.
 ;
-            IRX*2;
+            ++RX*2;
             RA--;
-            RA.0:D;
-            D=0? //DRTN;            REPEAT FOR ALL BITS.
+            RA.0=0? //DRTN;         REPEAT FOR ALL BITS.
 ;
-            R9.0:D;                 MOLFIX: these 3 lines should be R9.0:(X)-D:D:STK
-            SD;                     MOLFIX: SD by itself should be (X)-D:D;
-            D:STK;
-            R9.1:D                  
-            SDB;                    MOLFIX: SDB by itself should be (X)-D~DF:D
-            D:(R2);                 SUBTRACT DIVISOR FROM ADJUSTED DIVIDEND.
-;
+            R9.0:D;                 SUBTRACT DIVISOR FROM ADJUSTED DIVIDEND.
+            (RX)-D:STK
+            R9.1:D
+            (RX)-D~DF:(R2);
             DF=1? //DLP;            IF LAST BIT SHIFTED OUT WAS A ONE
 ;                                   DON'T ADD DIVISOR TO PARTIAL REMAINDER.
 ;
-            IRX
-            R9.0:D;
-            D+(X):D;                MOLFIX: should really be (X)+D:D
-            D:STK;
-            R9.1:D;                 MOLFIX: ideally next 3 lines should be: R9.1+(X)+DF:STK
-            ADC;                    MOLFIX: technically should be (X)+D+DF:D
-            D:(R2);                 ADD DIVISOR TO PARTIAL REMAINDER.
+            ++RX;
+            R9.0+(RX):STK;          ADD DIVISOR TO PARTIAL REMAINDER.
+            R9.1+(RX)+DF:(R2);
 ;
             0:DF;                   CLEAR DF
             //DLP;                  AND CONTINUE.
 ;
 DRTN:       R2--;
-            LDXA
-            D>>DF:R8.1;             (SHR LOST BIT 15 OF A REMAINDER >= #8000: DF HOLDS IT.)
-            LDX
-            D>>DF:R8.0;             COPY ADJUSTED REMAINDER TO R8.
+            (RX++)>>DF:R8.1;        (SHR LOST BIT 15 OF A REMAINDER >= #8000: DF HOLDS IT.)
+            (RX)>>DF:R8.0;          COPY ADJUSTED REMAINDER TO R8.
 ;
 ;           /CRTN;   JUMP TO COMMON RETURN.
 ;
@@ -158,26 +129,16 @@ DRTN:       R2--;
 ;
 CRTN:;      ENTRY.
 ;
-            ;;STK:R9,R7.0,RA.0;
-            ;;RETN;
-
-
-            IRX;                    MOLFIX: (++RX++):R9.1
-            LDXA
-            PHI R9
-            LDXA;                   MOLFIX: (RX++):R9.0;
-            PLO R9;                 COPY RESULT TO R9.
-;
-            LDXA
-            PLO R7;                 MOLFIX: (RX++):R7.0;
-            LDX
-            PLO RA;                 RESTORE WORK REGISTERS
-            RETN;                   AND RETURN.
+            STK:R9.1,R9.0,R7.0,RA.0;
+            RETN;
 ;
 ; ---- MODULE REVISION HISTORY -----------------------
 ;
-;      A-0-0  J. KOSMOSKI, AUGUST 15, 1982.
-;      ADAPTED FROM PE ARTICLE FOR GENERAL USE.
+;       A-0-0  J. KOSMOSKI, AUGUST 15, 1982.
+;       ADAPTED FROM PE ARTICLE FOR GENERAL USE.
+;
+;       J. Kosmoski December 28, 2026
+;       Rewritten in MOL1802 (~60 lines shorter.)
 ;
             ENDP
             END

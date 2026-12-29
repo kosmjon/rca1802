@@ -2,14 +2,26 @@
 ; FORTH-STYLE THREADED INTERPRETER/COMPILER FOR THE RCA 1802
 ; J. KOSMOSKI 09/02/81
 ;
-; Recovered from "DISSASSEMBLER VER 1.0" listing (forthscan_0001.pdf,
-; starting address 0100) with the author's handwritten labels and notes.
-; Names in [brackets] in the comments are the original listing addresses.
-; Names marked "(name inferred)" had no handwritten label and were named
-; from what the code does.
+; Recovered from "DISSASSEMBLER VER 1.0" listing (forthscan_0001.pdf and
+; forthscan_0002.pdf, addresses 0100-0A6C) with the author's handwritten
+; labels and notes. [Bracketed] addresses in the comments are the original
+; listing addresses. Words without a handwritten label take the name the
+; author gave them in the name tables (NAMTAB, IMMTAB) when there is one.
+; "(name inferred)" marks the rest, named from what the code does.
 ;
-; The scan ends at 07C9, part way through the last word (THEN), so the
-; rest of the program (and the name dictionary at 0900/3FD0) is missing.
+; TO RUN: start at COLDST [08D1], not START. COLDST copies the name tables
+; (NAMTAB..NAMEND) to the top of RAM, points NAMES at the copy, then
+; enters START. After that, new definitions grow up from CODE (initially
+; NAMTAB), over the original tables. The copy needs RAM up to RAMTOP.
+;
+; NOTES ON THE SCAN
+;   - 086A (BNF HDONE) is cut off at the page edge. 3B 70 is inferred from
+;     the code around it.
+;   - The 0900 table printed the LOOKUP entry's CFA as 02BA, but the word
+;     is at 02BE. This file points the entry at LOOKUP.
+;   - The listing's own ASCII text (names, strings) was printed as junk
+;     opcodes; it is DB here. A few bytes in buffers (COMBUF, NUMBUF,
+;     HEXBUF) are leftovers from the session that was dumped.
 ;
 ; REGISTER USAGE
 ;   R0  PC at reset, used only to start RA
@@ -47,16 +59,21 @@
 ;     sharing one LDI #01.
 ;   - EXECUTE loads HIGH(EXEC1) instead of using GHI R3 (same-page trick).
 ;   - COUT's SKP is replaced by a long branch.
+;   - HEXASC pushes HIGH(HEXBUF) with LDI instead of GHI RD (one byte
+;     longer), so it no longer depends on RD ending in the same page.
+;   - NAMTAB's LOOKUP entry points at LOOKUP (the dump had 02BA).
 ;   - JMP1 fetches both bytes before changing R8, so threaded jumps may
 ;     cross a page boundary after the shift.
 ;
 SSTACK:     EQU #00FF;              SCRT return stack top (grows down)
+RAMTOP:     EQU #3FFF;              top of RAM (name tables are copied below it)
 PSTACK:     EQU #0080;              parameter stack top (grows down)
 ;
             ORG #0100;
 ;
 ;*------------------------------------------------------------
-;* START [0100] - reset entry, R0 is PC. Make RA the PC at MAIN.
+;* START [0100] - Forth cold start (COLDST jumps here once the name
+;* tables are copied). R0 is PC. Make RA the PC at MAIN.
 ;*------------------------------------------------------------
 START:      LDI HIGH(MAIN);
             PHI RA;
@@ -132,16 +149,16 @@ SRET:       SEX R2;
             LBR SRETX;
 ;
 ;*------------------------------------------------------------
-;* TOP [0141] - threaded top-level loop: run the word in BOOTV forever
+;* TOP [0141] - threaded top-level loop: run the word in EXEC forever
 ;*------------------------------------------------------------
-TOP:        DW BOOTV;               push address of boot vector
+TOP:        DW EXEC;                push address of boot vector
             DW PEEKW;               fetch it
             DW EXECUTE;             run it (INTERACT)
             DW JUMP;
             DW TOP;
 ;
-; BOOTV [014B] - variable holding the CFA run by TOP (name inferred)
-BOOTV:      DW VARBL;
+; EXEC [014B] - variable holding the CFA run by TOP (dictionary name EXEC)
+EXEC:       DW VARBL;
             DW INTERACT;
 ;
 ;*------------------------------------------------------------
@@ -155,7 +172,7 @@ NEXT:       SEP RA;                 MAKE RA PC
             LDA R8;
             PHI R7;
             LDA R8;
-            PLO R7;                 PICK UP CODE WORD -> R7
+            PLO R7;                 PICK UP CODE GETWORD -> R7
             LDA R7;
             PHI R3;
             LDA R7;
@@ -239,7 +256,7 @@ TMINR7:     DW TMINR7+2;
             LBR NEXT;
 ;
 ;*------------------------------------------------------------
-;* MINR7 [01A7] - SUB TO COMPLEMENT (NEGATE) 16 BIT WORD IN R7
+;* MINR7 [01A7] - SUB TO COMPLEMENT (NEGATE) 16 BIT GETWORD IN R7
 ;* Entry: R7 = n          Exit: R7 = -n (two's complement)
 ;* Uses:  D
 ;*------------------------------------------------------------
@@ -458,7 +475,7 @@ SLOOP:      DW SCAN;
             DW EXECUTE;
             DW JUMP;
             DW SLOOP;
-NUMBR:      DW NUMBER;              [0298] try it as a number
+NUMBR:      DW CONAXB;              [0298] try it as a number
             DW JIFNZ;
             DW SLOOP;
             DW PUSH;
@@ -507,7 +524,7 @@ LSUCC:      DW SWAP;                [02E2] SUCCEED
 ;
 ;* NAMES [02F0] variable: start of the name list
 NAMES:      DW VARBL;
-            DW #0900;
+            DW NAMTAB;
 ;
 ;*------------------------------------------------------------
 ;* MATCH [02F4] ( s1 s2 -- s1 s2 flag ) compare counted strings,
@@ -616,7 +633,7 @@ BKSP:       DW TPOP;
 ;* out; it was PROMPT) (name inferred)
 PRINTN:     DW TCALL;
             DW DUP;
-            DW NUMSTR;
+PRNCNV:     DW CONBXA;
             DW PRINTS;
             DW TRET;
             DW RLOOP;               [037B] unreferenced
@@ -864,11 +881,11 @@ SCNONE:     LDI LOW(CBIDX);
             LBR NEXT;
 ;
 ;*------------------------------------------------------------
-;* NUMBER [04D3] ( str -- n -1 | str 0 ) convert a counted decimal
+;* CONAXB [04D3] ( str -- n -1 | str 0 ) convert a counted decimal
 ;* string. ("CMAXB" on listing, uncertain reading)
 ;* Uses R7, R9, RB, RE
 ;*------------------------------------------------------------
-NUMBER:     DW NUMBER+2;
+CONAXB:     DW CONAXB+2;
             IRX;
             LDXA;
             PLO R7;
@@ -1067,10 +1084,10 @@ DVNXT:      DEC RE;
             RETN;
 ;
 ;*------------------------------------------------------------
-;* NUMSTR [05AF] ( n -- str ) convert n to a counted decimal string
-;* in NUMBUF ("TCALL" written beside it on the listing) (name inferred)
+;* CONBXA [05AF] ( n -- str ) convert n to a counted decimal string
+;* in NUMBUF (handwritten "COMBXA" on the listing; dictionary name CONBXA)
 ;*------------------------------------------------------------
-NUMSTR:     DW TCALL;
+CONBXA:     DW TCALL;
             DW NEGONE;              end marker
             DW SWAP;
 NSDIV:      DW PUSH;
@@ -1128,18 +1145,18 @@ PEEKB:      DW PEEKB+2;
 ;
 ;*------------------------------------------------------------
 ;* COLON [0610] ( -- ) compile a new word: read its name, then compile
-;* words until STATE becomes nonzero (SEMI). (name inferred)
+;* words until STATE becomes nonzero (SEMI). Dictionary name ':'
 ;*------------------------------------------------------------
 COLON:      DW TCALL;
             DW ZERO;
             DW STATE;
             DW POKEW;               STATE = 0, compiling
-            DW WORD;
-            DW HEADER;              make name entry
+            DW GETWORD;
+            DW ENTER;               make name entry
             DW PUSH;
             DW TCALL;
-            DW COMMA;               code field = TCALL
-CLOOP:      DW WORD;
+            DW CMPLW;               code field = TCALL
+CLOOP:      DW GETWORD;
             DW IMMED;
             DW PEEKW;
             DW LOOKUP;              compile-time words?
@@ -1153,16 +1170,16 @@ CNORM:      DW NAMES;
             DW LOOKUP;
             DW JIFZ;
             DW CNUM;
-            DW COMMA;               compile its cfa
+            DW CMPLW;               compile its cfa
             DW JUMP;
             DW CTEST;
-CNUM:       DW NUMBER;
+CNUM:       DW CONAXB;
             DW JIFZ;
             DW CUNDEF;
             DW PUSH;
             DW PUSH;
-            DW COMMA;               compile PUSH
-            DW COMMA;               and the number
+            DW CMPLW;               compile PUSH
+            DW CMPLW;               and the number
             DW JUMP;
             DW CTEST;
 CUNDEF:     DW PRINTS;
@@ -1179,11 +1196,11 @@ CDONE:      DW TRET;
 UNDMSG:     DB 13,' IS UNDEFINED';
 ;
 ;*------------------------------------------------------------
-;* HEADER [067A] ( str -- ) add a name entry below NAMES, pointing at
-;* DP; "DICTIONARY FULL" if it would meet DP. (name inferred)
+;* ENTER [067A] ( str -- ) add a name entry below NAMES, pointing at
+;* CODE; "DICTIONARY FULL" if it would meet CODE. Dictionary name ENTER
 ;*------------------------------------------------------------
-HEADER:     DW TCALL;
-            DW DP;
+ENTER:      DW TCALL;
+            DW CODE;
             DW PEEKW;
             DW NAMES;
             DW PEEKW;
@@ -1201,7 +1218,7 @@ HEADER:     DW TCALL;
             DW SWAP;
             DW TSUB;
             DW DUP;
-            DW DP;
+            DW CODE;
             DW PEEKW;
             DW SWAP;
             DW JIFGE;
@@ -1211,7 +1228,7 @@ HEADER:     DW TCALL;
             DW POKEW;
             DW SWAP;
             DW TINC;
-            DW CMOVE;               copy the name
+            DW MVBYTES;             copy the name
             DW TRET;
 HFULL:      DW PUSH;
             DW FULMSG;
@@ -1220,19 +1237,19 @@ HFULL:      DW PUSH;
 FULMSG:     DB 16,'DICTIONARY FULL',#0D;
 ;
 ;* SEMI [06D1] ( -- ) end a definition: compile TRET, STATE = -1
-;* (name inferred)
+;* Dictionary name ';' (immediate)
 SEMI:       DW TCALL;
             DW PUSH;
             DW TRET;
-            DW COMMA;
+            DW CMPLW;
             DW NEGONE;
             DW STATE;
             DW POKEW;
             DW TRET;
 ;
-;* COMMA [06E1] ( w -- ) compile w at DP (name inferred)
-COMMA:      DW TCALL;
-            DW DP;
+;* CMPLW [06E1] ( w -- ) compile w at CODE (dictionary name CMPLW)
+CMPLW:      DW TCALL;
+            DW CODE;
             DW PEEKW;
             DW DUP;
             DW TINC;
@@ -1242,7 +1259,7 @@ COMMA:      DW TCALL;
             DW PEEKW;
             DW JIFGE;
             DW CFULL;
-            DW DP;
+            DW CODE;
             DW POKEW;
             DW POKEW;
             DW TRET;
@@ -1263,7 +1280,7 @@ CABORT:     DW TCALL;
             DW POKEW;
             DW TRET;
 ;
-;* CFAIL [0719] ( str -- ) remove the half-built name entry, reset DP,
+;* CFAIL [0719] ( str -- ) remove the half-built name entry, reset CODE,
 ;* then CABORT (name inferred)
 CFAIL:      DW TCALL;
             DW NAMES;
@@ -1278,25 +1295,25 @@ CFAIL:      DW TCALL;
             DW NAMES;
             DW POKEW;
             DW PEEKW;
-            DW DP;
+            DW CODE;
             DW POKEW;
             DW CABORT;
             DW TRET;
 ;
-DP:         DW VARBL;               [073B] next free code byte (name inferred)
-            DW #0900;
+CODE:       DW VARBL;               [073B] next free code byte (dictionary name CODE)
+            DW NAMTAB;
 IMMED:      DW VARBL;               [073F] compile-time name list (name inferred)
-            DW #3FD0;
+            DW RAMTOP-(NAMEND-IMMTAB);
 STATE:      DW VARBL;               [0743] 0 while compiling (name inferred)
             DW #FFFF;
-CONCOD:     DW CONST;               [0747] ( -- CONST ) (name inferred)
+CONCOD:     DW CONST;               [0747] ( -- CONST ) (dictionary name CONS)
             DW CONST;
-VARCOD:     DW CONST;               [074B] ( -- VARBL ) (name inferred)
+VARCOD:     DW CONST;               [074B] ( -- VARBL ) (dictionary name VARBL)
             DW VARBL;
 ;
-;* WORD [074F] ( -- str ) next word, reading new lines as needed
-;* (name inferred)
-WORD:       DW TCALL;
+;* GETWORD [074F] ( -- str ) next word, reading new lines as needed
+;* Dictionary name GETWORD
+GETWORD:    DW TCALL;
 WLOOP:      DW SCAN;
             DW JIFNZ;
             DW WDONE;
@@ -1305,7 +1322,7 @@ WLOOP:      DW SCAN;
             DW WLOOP;
 WDONE:      DW TRET;
 ;
-;* TEQ [075F] ( a b -- flag ) -1 if a = b (name inferred)   Uses R7
+;* TEQ [075F] ( a b -- flag ) -1 if a = b (dictionary name EQ)   Uses R7
 TEQ:        DW TEQ+2;
             IRX;
             LDXA;
@@ -1328,7 +1345,7 @@ TRUE:       LDI #FF;
             STXD;
             LBR NEXT;
 ;
-;* TNOT [077C] ( n -- flag ) -1 if n = 0 (name inferred)
+;* TNOT [077C] ( n -- flag ) -1 if n = 0 (dictionary name EQZ)
 TNOT:       DW TNOT+2;
             IRX;
             LDXA;
@@ -1352,9 +1369,9 @@ JIFGE:      DW JIFGE+2;
             LBNF SKIP;
             LBR JMP1;
 ;
-;* CMOVE [0797] ( src dest count -- ) copy count bytes (count < 256)
-;* (name inferred)   Uses R7, R9, RB
-CMOVE:      DW CMOVE+2;
+;* MVBYTES [0797] ( src dest count -- ) copy count bytes (count < 256)
+;* (dictionary name MVBYTES)   Uses R7, R9, RB
+MVBYTES:    DW MVBYTES+2;
             IRX;
             LDXA;
             PLO R7;
@@ -1377,23 +1394,374 @@ CMLOOP:     LDA RB;
             LBR NEXT;
 ;
 ;* IFW [07B0] compile-time IF: compile JIFZ and a 0 placeholder,
-;* leave the placeholder address (name inferred)
+;* leave the placeholder address (dictionary name IF)
 IFW:        DW TCALL;
             DW PUSH;
             DW JIFZ;
-            DW COMMA;
-            DW DP;
+            DW CMPLW;
+            DW CODE;
             DW PEEKW;
             DW ZERO;
-            DW COMMA;
+            DW CMPLW;
             DW TRET;
 ;
-;* THENW [07C2] compile-time THEN (name inferred). THE SCAN ENDS HERE:
-;* the listing stops after SWAP; the rest of this word is missing.
+;* THENW [07C2] compile-time THEN ( addr -- ) patch the placeholder
+;* left by IF/UNTIL with the current CODE (DP) address
 THENW:      DW TCALL;
-            DW DP;
+            DW CODE;
             DW PEEKW;
             DW SWAP;
-;           ...                     (listing ends at 07C9)
+            DW POKEW;
+            DW TRET;
+            DW TRET;                [07CE] unreferenced second TRET
 ;
-            END START;
+;* ELSEW [07D0] compile-time ELSE ( ph -- ph2 ) compile JUMP with a new
+;* placeholder, then patch the IF placeholder to here
+ELSEW:      DW TCALL;
+            DW PUSH;
+            DW JUMP;
+            DW CMPLW;
+            DW CODE;
+            DW PEEKW;
+            DW ZERO;
+            DW CMPLW;
+            DW SWAP;
+            DW CODE;
+            DW PEEKW;
+            DW SWAP;
+            DW POKEW;
+            DW TRET;
+            DW TRET;                [07EC] unreferenced second TRET
+;
+;* REPEATW [07EE] compile-time REPEAT ( -- addr ) mark loop start
+REPEATW:    DW TCALL;
+            DW CODE;
+            DW PEEKW;
+            DW TRET;
+            DW TRET;                [07F6] unreferenced second TRET
+;
+;* UNTILW [07F8] compile-time UNTIL ( -- ph ) compile JIFNZ and a 0
+;* placeholder (leave the loop when the flag is true)
+UNTILW:     DW TCALL;
+            DW PUSH;
+            DW JIFNZ;
+            DW CMPLW;
+            DW CODE;
+            DW PEEKW;
+            DW ZERO;
+            DW CMPLW;
+            DW TRET;
+;
+;* LOOPW [080A] compile-time LOOP ( start ph -- ) compile JUMP back to
+;* start and patch the UNTIL placeholder to here
+LOOPW:      DW TCALL;
+            DW PUSH;
+            DW JUMP;
+            DW CMPLW;
+            DW SWAP;
+            DW CMPLW;
+            DW CODE;
+            DW PEEKW;
+            DW SWAP;
+            DW POKEW;
+            DW TRET;
+;
+;* CLS [0820] ( -- ) clear screen: send form feed
+CLS:        DW TCALL;
+            DW PUSH;
+            DW #000C;
+            DW COUT;
+            DW TRET;
+;
+;*------------------------------------------------------------
+;* HEXASC [082A] ( n -- str ) convert n to 4 hex digits in HEXBUF
+;* Uses R7, RD, SCRT (HEXDIG)
+;*------------------------------------------------------------
+HEXASC:     DW HEXASC+2;
+            IRX;
+            LDI HIGH(HEXBUF+1);
+            PHI RD;
+            LDI LOW(HEXBUF+1);
+            PLO RD;                 RD = first digit position
+            NOP;
+            LDXA;
+            PLO R7;
+            LDX;
+            PHI R7;                 POP N
+            GHI R7;
+            ANI #F0;
+            SHR;
+            SHR;
+            SHR;
+            SHR;
+            STR RD;
+            CALL HEXDIG;
+            GHI R7;
+            ANI #0F;
+            STR RD;
+            CALL HEXDIG;
+            GLO R7;
+            ANI #F0;
+            SHR;
+            SHR;
+            SHR;
+            SHR;
+            STR RD;
+            CALL HEXDIG;
+            GLO R7;
+            ANI #0F;
+            STR RD;
+            CALL HEXDIG;
+            LDI HIGH(HEXBUF);
+            STXD;
+            LDI LOW(HEXBUF);
+            STXD;                   PUSH ADDRESS OF HEXBUF
+            LBR NEXT;
+;
+;*------------------------------------------------------------
+;* HEXDIG [0864] - convert binary nibble at M(RD) to ASCII, advance RD
+;* Entry: RD -> nibble 0-F     Exit: M(RD) = '0'-'9','A'-'F', RD += 1
+;* Uses:  D
+;*------------------------------------------------------------
+HEXDIG:     LDN RD;
+            ADI #30;
+            STR RD;
+            SMI #3A;
+            LBNF HDONE;             DIGIT 0-9
+            LDN RD;
+            ADI #07;                A-F
+            STR RD;
+HDONE:      INC RD;
+            RETN;
+;
+;* HEXBUF [0872] counted string: 4 hex digits (bytes left from last use)
+HEXBUF:     DB 4,'0022';
+;
+;* HEX [0877] ( -- ) print numbers in hex: patch PRINTN to use HEXASC
+HEX:        DW TCALL;
+            DW PUSH;
+            DW HEXASC;
+            DW PUSH;
+            DW PRNCNV;
+            DW POKEW;
+            DW TRET;
+;
+;* DECIMAL [0885] ( -- ) print numbers in decimal: patch PRINTN to
+;* use CONBXA
+DECIMAL:    DW TCALL;
+            DW PUSH;
+            DW CONBXA;
+            DW PUSH;
+            DW PRNCNV;
+            DW POKEW;
+            DW TRET;
+;
+;*------------------------------------------------------------
+;* MULT [0893] ( a b -- a*b ) 16 x 16 shift-and-add multiply, low 16 bits
+;* Uses R7, R9, RB, RE (the product accumulates on the parameter stack)
+;*------------------------------------------------------------
+MULT:       DW MULT+2;
+            LDI #10;
+            PLO RE;                 16 BITS
+            IRX;
+            LDXA;
+            PLO R7;
+            LDXA;
+            PHI R7;                 R7 = a
+            LDXA;
+            PLO R9;
+            LDX;
+            PHI R9;                 R9 = b
+            GHI R7;
+            STXD;
+            PHI RB;
+            GLO R7;
+            STR R1;
+            PLO RB;                 RB = a, product starts as a
+MULLP:      LDX;
+            SHL;
+            STR R1;
+            IRX;
+            LDX;
+            SHLC;
+            STXD;                   PRODUCT = PRODUCT * 2
+            GLO R9;
+            SHL;
+            PLO R9;
+            GHI R9;
+            SHLC;
+            PHI R9;                 B = B * 2, CARRY = TOP BIT
+            LBNF MULNA;
+            GLO RB;
+            ADD;
+            STR R1;
+            IRX;
+            GHI RB;
+            ADC;
+            STXD;                   ADD A TO PRODUCT
+MULNA:      DEC RE;
+            GLO RE;
+            LBNZ MULLP;
+            DEC R1;
+            LBR NEXT;
+;
+;* DOT [08C5] ( n -- ) print n, then a space
+DOT:        DW TCALL;
+            DW PRINTN;
+            DW PUSH;
+            DW #0020;
+            DW COUT;
+            DW TRET;
+;
+;*------------------------------------------------------------
+;* COLDST [08D1] - START HERE (entry point of the whole program).
+;* Copies the name tables NAMTAB..NAMEND (365 bytes) to the top of RAM
+;* (RAMTOP downward) so that new definitions growing up from CODE can
+;* overwrite the originals. Points NAMES at the copy, then enters START.
+;* The IMMED variable already holds the copy's address of IMMTAB.
+;* Uses RB (copy dest, X), RC (source), RD (count)
+;*------------------------------------------------------------
+COLDST:     LDI HIGH(RAMTOP);
+            PHI RB;
+            LDI LOW(RAMTOP);
+            PLO RB;
+            SEX RB;
+            LDI HIGH(NAMEND);
+            PHI RC;
+            LDI LOW(NAMEND);
+            PLO RC;                 SOURCE = LAST BYTE
+            LDI HIGH(NAMEND-NAMTAB+1);
+            PHI RD;
+            LDI LOW(NAMEND-NAMTAB+1);
+            PLO RD;                 COUNT
+CPLOOP:     LDN RC;
+            STXD;
+            DEC RC;
+            DEC RD;
+            GLO RD;
+            LBNZ CPLOOP;
+            GHI RD;
+            LBNZ CPLOOP;
+            INC RB;                 FIRST COPIED BYTE
+            LDI HIGH(NAMES+2);
+            PHI RD;
+            LDI LOW(NAMES+2);
+            PLO RD;
+            GHI RB;
+            STR RD;
+            INC RD;
+            GLO RB;
+            STR RD;                 NAMES = COPY
+            LBR START;
+;
+            DB #01,#EB,#00;         [08FD] leftover bytes before the name table
+;
+;*------------------------------------------------------------
+;* NAME TABLES [0900-0A6C]. Entry: [length][name][2-byte CFA].
+;* NAMTAB lists the words typed to the interpreter, ends with a 0 byte.
+;* IMMTAB lists compile-time words (checked first by ':'), ends with 0.
+;*------------------------------------------------------------
+NAMTAB:     DB 1,':';
+            DW COLON;
+            DB 1,'.';
+            DW DOT;
+            DB 3,'HEX';
+            DW HEX;
+            DB 6,'HEXASC';
+            DW HEXASC;
+            DB 7,'DECIMAL';
+            DW DECIMAL;
+            DB 1,'*';
+            DW MULT;
+            DB 3,'CLS';
+            DW CLS;
+            DB 4,'CODE';
+            DW CODE;
+            DB 5,'NAMES';
+            DW NAMES;
+            DB 7,'GETWORD';
+            DW GETWORD;
+            DB 4,'COUT';
+            DW COUT;
+            DB 2,'EQ';
+            DW TEQ;
+            DB 3,'EQZ';
+            DW TNOT;
+            DB 5,'ENTER';
+            DW ENTER;
+            DB 5,'CMPLW';
+            DW CMPLW;
+            DB 7,'MVBYTES';
+            DW MVBYTES;
+            DB 1,'+';
+            DW TADD;
+            DB 1,'-';
+            DW TSUB;
+            DB 3,'DIV';
+            DW DIV;
+            DB 7,'EXECUTE';
+            DW EXECUTE;
+            DB 5,'CLEAR';
+            DW CLEAR;
+            DB 5,'MATCH';
+            DW MATCH;
+            DB 6,'LOOKUP';
+            DW LOOKUP;
+            DB 4,'EXEC';
+            DW EXEC;
+            DB 6,'MEMORY';
+            DW MEMORY;
+            DB 6,'CONBXA';
+            DW CONBXA;
+            DB 3,'INC';
+            DW TINC;
+            DB 3,'DEC';
+            DW TDEC;
+            DB 5,'MINUS';
+            DW TMINR7;
+            DB 5,'PEEKW';
+            DW PEEKW;
+            DB 5,'POKEW';
+            DW POKEW;
+            DB 5,'PEEKB';
+            DW PEEKB;
+            DB 5,'POKEB';
+            DW POKEB;
+            DB 3,'POP';
+            DW TPOP;
+            DB 4,'SWAP';
+            DW SWAP;
+            DB 3,'DUP';
+            DW DUP;
+            DB 5,'FIRST';
+            DW FIRST;
+            DB 8,'READLINE';
+            DW READLINE;
+            DB 4,'SCAN';
+            DW SCAN;
+            DB 6,'CONAXB';
+            DW CONAXB;
+            DB 6,'PRINTS';
+            DW PRINTS;
+            DB 4,'CONS';
+            DW CONCOD;
+            DB 5,'VARBL';
+            DW VARCOD;
+            DB 0;                   END OF NAMES
+IMMTAB:     DB 2,'IF';
+            DW IFW;
+            DB 4,'THEN';
+            DW THENW;
+            DB 4,'ELSE';
+            DW ELSEW;
+            DB 6,'REPEAT';
+            DW REPEATW;
+            DB 5,'UNTIL';
+            DW UNTILW;
+            DB 4,'LOOP';
+            DW LOOPW;
+            DB 1,#3B;               ';'
+            DW SEMI;
+NAMEND:     DB 0;                   END OF IMMEDIATE NAMES [0A6C]
+;
+            END COLDST;

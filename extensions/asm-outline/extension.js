@@ -114,8 +114,31 @@ function activate(context) {
 
   context.subscriptions.push(
     vscode.languages.registerDocumentSymbolProvider(FILE_SELECTOR, symbolProvider),
-    vscode.languages.registerDefinitionProvider(FILE_SELECTOR, definitionProvider)
+    vscode.languages.registerDefinitionProvider(FILE_SELECTOR, definitionProvider),
+    vscode.commands.registerCommand('asmOutline.toggleComment', toggleComment)
   );
+}
+
+// Toggle a ';' in column 1 on each selected non-blank line.
+function toggleComment() {
+  const editor = vscode.window.activeTextEditor;
+  if (!editor) return;
+  const doc = editor.document;
+  const lines = new Set();
+  for (const sel of editor.selections) {
+    let last = sel.end.line;
+    if (last > sel.start.line && sel.end.character === 0) last--;
+    for (let l = sel.start.line; l <= last; l++) lines.add(l);
+  }
+  const targets = [...lines].filter(l => doc.lineAt(l).text.trim() !== '');
+  if (targets.length === 0) return;
+  const allCommented = targets.every(l => doc.lineAt(l).text.startsWith(';'));
+  editor.edit(eb => {
+    for (const l of targets) {
+      if (allCommented) eb.delete(new vscode.Range(l, 0, l, 1));
+      else eb.insert(new vscode.Position(l, 0), ';');
+    }
+  });
 }
 
 module.exports = { activate };

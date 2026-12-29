@@ -8,7 +8,7 @@
 ;
 ; THIS MODULE PROVIDES ROUTINES FOR PERFORMING 16-BIT
 ; UNSIGNED INTEGER MULTIPLICATION AND DIVISION.
-; 
+;
 ; THESE ROUTINES ARE MODIFIED VERSIONS OF THOSE THAT
 ; APPEARED IN "A 16-BIT MATH PACKAGE FOR THE 1802" IN THE
 ; AUGUST 1982 ISSUE OF POPULAR ELECTRONICS MAGAZINE.
@@ -17,7 +17,7 @@
 ;
 ; ENTRY: R8 CONTAINS THE MULTILPLIER.
 ;        R9 CONTAINS THE MULTIPLICAND.
-;        P=R3 is PC, X=R2 is stack pointing to next free byte        
+;        P=R3 is PC, X=R2 is stack pointing to next free byte
 ;
 ; EXIT:  R9 CONTAINS THE PRODUCT.
 ;
@@ -26,21 +26,20 @@
 ;
 GNMULT:;    ENTRY.
 ;
-            GLO RA ; RA.0:STK
-            STXD ; Save work.
-            GLO R7 ; R7.0:STK
+            GLO RA ; RA.0,R7.0,R8.0:STK
             STXD
-;
-            GLO R8 ; R8.0:STK
-            STXD ; PLACE MULTIPLIER ON STACK.
+            GLO R7
+            STXD
+            GLO R8
+            STXD ; Save work.
             GHI R8 ; R8.1:(R2)
-            STR R2
+            STR R2 ; and PLACE MULTIPLIER ON STACK.
 ;
-            SM ; D-(X)<<1:D
+            SM ; D-(RX)<<1:D
             SHL ; CLEAR D, DF.
 ;
             DEC R2
-            STXD
+            STXD ; D:STK:(R2)
             STR R2 ; CLEAR RESULT LOCATION.
 ;
             LDI #11 ; #11:RA.0
@@ -49,13 +48,13 @@ GNMULT:;    ENTRY.
 MLP:        LDI #04 ; #04:R7.0
             PLO R7 ; SET BYTES TO SHIFT COUNT.
 ;
-MLP1:       LDX
-            SHRC ; SHRC
-            STR R2 ; STR R2;         SHIFT RIGHT.
+MLP1:       LDX ; (RX):D>>DF:(R2)
+            SHRC
+            STR R2 ; Shift right with carry
 ;
             IRX
             DEC R7
-            GLO R7
+            GLO R7 ; R7.0<>0? /MLP1
             BNZ MLP1 ; REPEAT UNTIL ALL BYTES SHIFTED.
 ;
             DEC R2
@@ -63,20 +62,20 @@ MLP1:       LDX
             DEC R2
 ;
             DEC RA ; REPEAT FOR ALL BITS, JUMPING
-            GLO RA ; TO COMMON RETURN WHEN DONE.
-            BZ CRTN
+            GLO RA ; RA.0=0? /CRTN
+            BZ CRTN ; TO COMMON RETURN WHEN DONE.
 ;
             DEC R2 ; IF BIT SHIFTED OUT WAS ZER0
             LBNF MLP ; DON'T ADD THE MULTIPLICAND
 ;                                   TO THE PARTIAL PRODUCT.
 ;
             INC R2
-            GLO R9 ; R9.0+(X):D
+            GLO R9 ; R9.0+(RX):STK
             ADD
-            STXD
-            GHI R9 ; ADD MULTIPLICAND TO PARTIAL
-            ADC;                    PRODUCT AND CONTINUE.
-            STR R2
+            STXD ; ADD MULTIPLICAND TO PARTIAL
+            GHI R9 ; R9.1+(RX)+DF:(R2)
+            ADC
+            STR R2 ; PRODUCT AND CONTINUE.
             LBR MLP
 ;
 ;----------------------------------------------------
@@ -92,22 +91,22 @@ MLP1:       LDX
 ;
 GNDIV:;     ENTRY.
 ;
-            GLO RA ; RA.0:STK
-            STXD ; SAVE WORK REGISTERS.
-            GLO R7 ; R7.0:STK
+            GLO RA ; RA.0,R7.0,R8.0:STK
             STXD
-;
-            GLO R8 ; R8.0:STK
-            STXD ; PUSH DIVIDEND TO STACK.
+            GLO R7
+            STXD
+            GLO R8
+            STXD ; SAVE WORK REGISTERS.
             GHI R8 ; R8.1:(R2)
-            STR R2
+            STR R2 ; PUSH DIVIDEND TO STACK.
 ;
-            SM ; D-(X)<<1:D
+            SM ; D-(RX)<<1:D
             SHL ; CLEAR D, DF.
 ;
-            DEC R2 ; CLEAR RESULT LOCATION TO ZER0S.
-            STXD
-            STR R2 ; MOLFIX: D:STK:(R2)
+            ;;R2--;                   CLEAR RESULT LOCATION TO ZER0S.
+            STXD ; D:STK:(--R2)
+            DEC R2
+            STR R2
 ;
             LDI #11 ; #11:RA.0
             PLO RA ; SET COUNT OF BITS.
@@ -181,21 +180,16 @@ DRTN:       DEC R2
 ;
 CRTN:;      ENTRY.
 ;
-            ;;STK:R9,R7.0,RA.0;
-            ;;RETN;
-
-
-            IRX;                    MOLFIX: (++RX++):R9.1
+            IRX ; STK:R9.1,R9.0,R7.0,RA.0
             LDXA
             PHI R9
-            LDXA;                   MOLFIX: (RX++):R9.0;
-            PLO R9;                 COPY RESULT TO R9.
-;
             LDXA
-            PLO R7;                 MOLFIX: (RX++):R7.0;
+            PLO R9
+            LDXA
+            PLO R7
             LDX
-            PLO RA;                 RESTORE WORK REGISTERS
-            RETN;                   AND RETURN.
+            PLO RA
+            RETN;
 ;
 ; ---- MODULE REVISION HISTORY -----------------------
 ;

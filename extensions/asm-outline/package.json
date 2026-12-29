@@ -12,5 +12,20 @@
     "onLanguage:asm",
     "onLanguage:plaintext"
   ],
-  "main": "./extension.js"
+  "main": "./extension.js",
+  "scripts": {
+    "package": "npx --yes @vscode/vsce package --allow-missing-repository"
+  },
+  "contributes": {
+    "commands": [
+      { "command": "asmOutline.toggleComment", "title": "ASM: Toggle ; Comment in Column 1" }
+    ],
+    "keybindings": [
+      {
+        "command": "asmOutline.toggleComment",
+        "key": "ctrl+/",
+        "when": "editorTextFocus && !editorReadonly && resourceExtname =~ /^\\.(asm|m18|inc)$/"
+      }
+    ]
+  }
 }
