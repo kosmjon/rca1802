@@ -234,13 +234,27 @@ task. Requirement numbers refer to `requirements.md`; sections to
   tactical positions go deeper). Display: 0.06-0.08% of the frames in a CPU
   turn are not the strip (a late re-arm; see 3.7).
   - _Requirements: 7.1, 7.3, 7.6_
-- [ ] 3.3 Rust reference rules in the harness. Random and greedy full games
+- [x] 3.3 Rust reference rules in the harness. Random and greedy full games
   in both modes checking:
   - legality of every move;
   - take-back;
   - each game end (forced test positions);
   - strip frames;
   - think times.
+  As built: the reference rules (`chess_ref.rs`) and the player (random,
+  mate in one when it has one, captures half the time, take-backs, wrong
+  first picks) came with 3.1. Added: a think-time check on every CPU turn
+  (the level's limit + 6 s for the move display and replay; the longest
+  turns seen were 8.9 s at level 1, 20.6 s at level 2 and 32.8 s at level
+  3, and the harness prints the longest per level), and forced game ends
+  through `CHESS_SCEN="FEN|moves|end"`: the CPU's mate, the fifty-move
+  draw, and material (the CPU takes the last piece), run by
+  `test\scens.bat`. Repetition and stalemate endings come up in random
+  games but have no forced position yet; the CPU's search avoids
+  stalemating a won position (scenario).
+  Result: 8 more games, both inputs: every CPU move legal, move text right,
+  0 errors other than the bad strip frames of 3.7 (33 and 38 of about 60,000
+  frames).
   - _Requirements: 5.1-5.3, 6.3-6.7, 7.3, 7.6_
 - [ ] 3.4 Mate-in-one and hanging-piece test positions: the CPU finds the
   mate, and doesn't leave a piece where quiescence sees it lost.

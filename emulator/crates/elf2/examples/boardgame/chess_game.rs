@@ -167,10 +167,19 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
     let mut backs_in_game = 0u32;
     // CHESS_PROFILE=n: profile the n-th CPU turn (cycles by routine, TICK sites)
     let profile_turn_no: Option<u32> = std::env::var("CHESS_PROFILE").ok().and_then(|v| v.parse().ok());
+    // CHESS_SCEN="FEN|moves[|end]": with an end ("fifty moves", "I win (mate)",
+    // "material", ...) the game goes on to its end, which must be that one
+    let scen_end: Option<String> = std::env::var("CHESS_SCEN").ok().and_then(|v| v.split('|').nth(2).map(String::from)).filter(|e| !e.is_empty());
     let scenario: Option<(String, Vec<String>)> = std::env::var("CHESS_SCEN").ok().and_then(|v| {
-        let (f, m) = v.split_once('|')?;
+        let mut p = v.split('|');
+        let f = p.next()?;
+        let m = p.next()?;
         Some((f.to_string(), m.split_whitespace().map(String::from).collect()))
     });
+    // the level chosen, and the longest CPU turn seen at each (seconds)
+    let mut level = 1u8;
+    let mut slowest = [0.0f64; 4];
+    const LEVEL_SECS: [f64; 4] = [0.0, 5.0, 15.0, 30.0];
     let mut scenario_set = false;
     let mut results: Vec<String> = vec![];
     let mut total = 0u64;
@@ -282,6 +291,7 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
         }
         if pc == bp_level {
             let lv = 1 + rng.below(3) as u8;
+            level = lv;
             get_key(&mut h, b'0' + lv, Some(lv));
             continue;
         }
@@ -458,7 +468,15 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
                     if got != want {
                         err.add(format!("game {game}: the CPU's move text {got:?}, want {want:?}"));
                     }
-                    if let Some((f, want)) = &scenario {
+                    // think time: the level's limit, plus what the turn does around
+                    // the search (the move shown for 50 frames, the replay, the
+                    // iteration that can't be cut short)
+                    let secs = (total - cpu_start) as f64 / CPS;
+                    slowest[level as usize] = slowest[level as usize].max(secs);
+                    if secs > LEVEL_SECS[level as usize] + 6.0 {
+                        err.add(format!("game {game}: a CPU turn took {secs:.1} s at level {level} (limit {} s)", LEVEL_SECS[level as usize]));
+                    }
+                    if let (Some((f, want)), None) = (&scenario, &scen_end) {
                         let sqn = |s: u8| format!("{}{}", (b'a' + (s & 7)) as char, (b'1' + (s >> 4)) as char);
                         let promo = match m.2 & 7 {
                             2 => "n",
@@ -485,6 +503,11 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
             continue;
         }
         if let Some(&(name, _)) = ends.iter().find(|e| e.1 == pc) {
+            if let (Some((f, _)), Some(e)) = (&scenario, &scen_end) {
+                let ok = name == e;
+                println!("scenario {f}: the game ended \"{name}\", wanted \"{e}\": {}", if ok { "ok" } else { "FAIL" });
+                std::process::exit(if ok { 0 } else { 1 });
+            }
             // ---- the game's end
             if line.last() != Some(&pos) {
                 line.push(pos.clone());
@@ -539,6 +562,7 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
     }
     println!("results {results:?}");
     println!("player moves {n_player} (promotions {n_promo}, wrong pieces first {n_wrong}, in check {n_check}), take-backs {n_back}, CPU moves {n_cpu}");
+    println!("longest CPU turn by level: 1 {:.1} s (limit 5), 2 {:.1} s (15), 3 {:.1} s (30)", slowest[1], slowest[2], slowest[3]);
     println!("frames in CPU turns: strip {f_strip}, board {f_board}, other {f_other}; stack used {used} of {} bytes; emulated {:.0} s", st.len(), total as f64 / CPS);
     println!("ERRORS {}", err.0);
     err.0
