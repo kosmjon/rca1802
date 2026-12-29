@@ -1,3 +1,5 @@
+; GENERATED FILE -- DO NOT HAND-EDIT.
+; Transpiled by mol1802 from enhvidmon_x.m18; edit that file and rebuild instead.
 ; =============================================================================
 ;  ENHVIDMON -- 1802 monitor, rewritten in extended MOL1802
 ;
@@ -96,6 +98,7 @@ SCRTRET: PHI RF
         GHI RF
         BR RETNE
 ;
+;;      HOMEX R2                ; from here on X is R2 between statements
 ;
 ; ---- Character output (entry points chain by skipping the next LDI) ---------
 ;
@@ -125,7 +128,7 @@ RDBYTE: CALL GETCH
         CALL GETCH
         CALL HEXVAL
         STR R2
-        GLO RF ; NIB|(X):CH
+        GLO RF ; NIB|(RX):CH
         OR
         PHI RF ; (R2) OR RF.0
         RETN
@@ -187,14 +190,14 @@ RDRANGE: CALL RDADDR
 ;
 CHKEND: GHI R9 ; LIMIT.1:(R2)
         STR R2
-        GHI R8 ; ADDR.1^(X):D
+        GHI R8 ; ADDR.1^(RX):D
         XOR
         BNZ CHKEND__done
         GLO R9 ; LIMIT.0:(R2)
         STR R2
-        GLO R8 ; ADDR.0^(X):D
+        GLO R8 ; ADDR.0^(RX):D
         XOR
-        LBZ MLOOP
+        LBZ MLOOP ; Bad!!!
 CHKEND__done:  RETN
 ;
 ; ---- Print the address followed by ": " -------------------------------------
@@ -236,11 +239,11 @@ MOL_BK1_end:
 MOL_BK3_top: ; do{ ; ASCII column
         LDN R7 ; (ASCP)-#20:D
         SMI #20
-        SMI #5F ; D<#5F? /MOL_BK3_top__ok
-        BNF MOL_BK3_top__ok ; printable if 0x20 <= c < 0x7F
+        SMI #5F ; D<#5F? /DUMP__ok
+        BNF DUMP__ok ; printable if 0x20 <= c < 0x7F
         LDI #2E ; otherwise a dot
         SKP ; skip the reload below
-MOL_BK3_top__ok: LDN R7
+DUMP__ok: LDN R7
         CALL PUTC
         GLO R7
         INC R7
@@ -343,11 +346,11 @@ MOL_BK5_end:
 ;
 PUTC:   GHI RF ; CH:(R2)
         STR R2 ; char staged for OUT
-        LDI #0A ; #0A^(X):D
+        LDI #0A ; #0A^(RX):D
         XOR ; LF?
         BZ PUTC__done ; skip LF
 MOL_S0: BN1 MOL_S0 ; wait for the printer
-        OUT 3 ; (R2):PRT
+        OUT 3 ; (R2--):PRT
         DEC R2 ; OUT 3, then put R2 back
 PUTC__done: GHI RF ; return the char in D
         RETN

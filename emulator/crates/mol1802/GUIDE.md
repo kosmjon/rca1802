@@ -293,9 +293,32 @@ one spot.
 
 Numbers and labels are never evaluated by MOL1802 itself -- whatever you
 write is copied verbatim into the generated `asm1802` line, so every
-expression form `asm1802` supports (`#FF`, `0x0F`, `0FH`, `LOW x`,
-`HIGH x`, arithmetic, forward references, ...) works exactly as it does
-in hand-written `asm1802`.
+expression form `asm1802` supports (`#FF`, `0x0F`, `0FH`, `0b1010`, `'A'`,
+`LOW x`, `HIGH x`, `+ - * / % << >> & | ^ ~`, parentheses, forward
+references, ...) works exactly as it does in hand-written `asm1802`.
+
+**Constant expressions stay whole.** When a source is made only of
+constants (no `D`, register, memory operand, or `DF`), MOL1802 hands the
+whole expression to `asm1802` as one immediate instead of splitting it into
+run-time ALU steps:
+
+```
+    128-4:R7.0          ; LDI 128-4 / PLO R7       (asm1802 makes it #7C)
+    (LEN-1)*2:D         ; LDI (LEN-1)*2
+    (HIGH BUFF)+1:R7.1  ; LDI (HIGH BUFF)+1 / PHI R7
+    BUFF+1:R4           ; LDI HIGH(BUFF+1) / PHI R4 / LDI LOW(BUFF+1) / PLO R4
+```
+
+As soon as a term is a run-time value, it is an ALU step again:
+`#05-D:D` is `SDI #05`, and `D+(LEN-1):D` is `ADI (LEN-1)`. An operand of a
+step can carry its own sign or complement (`D&~MASK:D` is `ANI ~MASK`,
+`D+-1:D` is `ADI -1`). Parentheses around an expression make it a constant
+(`(128-4)`), but a bare `(NAME)` is still an error, since it is almost
+always a mistyped pointer.
+
+`HIGH` and `LOW` apply to everything after them, as in `asm1802`:
+`HIGH(BUFF)+1` is `HIGH(BUFF+1)`. To add to the high byte itself, write
+`(HIGH BUFF)+1`.
 
 ## Register-transfer assignment
 
@@ -494,48 +517,40 @@ have a polling loop between the `SEX` and the `OUT`/`INP` (a common real
 the `PORT(n)` sugar -- the loop's own branch line sits between the `SEX`
 and the `OUT`, which the one-line rule doesn't allow.
 
-Pairing `PORT(n)` with `D` requires you to own `X`; pairing it with a pointer
-register lets MOL1802 own the `SEX` instead (below). Anything else (a register
-half, an immediate) is an error -- move it through `D` or a pointer first.
+Pairing `PORT(n)` with `D` needs the `SEX` on the line before; pairing it with
+a pointer (below) does not. Anything else (a register half, an immediate) is an
+error -- move it through `D` or a pointer first.
 
 ### Through a pointer register
 
-Pair `PORT(n)` with a memory operand `(Rn)` and MOL1802 manages the `SEX` for
-you:
+Pair `PORT(n)` with a memory operand `(Rn)` to name the register `X`
+designates. MOL1802 **never emits a `SEX`** for this: setting `X` is your job,
+and the register you write is the one you have already made `X`. You also say
+exactly what happens to the pointer around the `INP`/`OUT`:
 
 | Write | Emits |
 |---|---|
-| `PORT(n):(Rn)` | `SEX Rn` / `INP n` |
-| `PORT(n):(Rn++)` | `SEX Rn` / `INP n` / `INC Rn` |
-| `(Rn):PORT(n)` | `SEX Rn` / `OUT n` / `DEC Rn` |
-| `(Rn++):PORT(n)` | `SEX Rn` / `OUT n` |
+| `(Rn):PORT(n)` | `OUT n` |
+| `(Rn--):PORT(n)` | `OUT n` / `DEC Rn` (pointer put back) |
+| `(++Rn):PORT(n)` | `INC Rn` / `OUT n` |
+| `(++Rn--):PORT(n)` | `INC Rn` / `OUT n` / `DEC Rn` |
+| `PORT(n):(Rn)` | `INP n` |
+| `PORT(n):(Rn++)` | `INP n` / `INC Rn` |
+| `PORT(n):(--Rn)` | `DEC Rn` / `INP n` |
 
-A plain `(Rn)` on an `OUT` **preserves the pointer**: `OUT` auto-increments
-`R(X)`, so MOL1802 adds a `DEC Rn` to put it back. Use `(Rn++)` when you want
-the advance kept.
+`OUT` increments `R(X)` by itself, so `(Rn)` and `(Rn++)` are both a bare `OUT`,
+and `(Rn--)` is how you keep the pointer where it was. `INP` does not move
+`R(X)`, so every step you write is emitted.
 
-The `SEX Rn` is emitted lazily -- skipped when the line right before is already
-`SEX Rn` (the same one-line lookback as above).
+`(RX)` works too, since `INP`/`OUT` always use `R(X)`: `(RX):PORT(4)` is
+`OUT 4` and `(++RX):PORT(4)` is `IRX` / `OUT 4`. A `--` on `(RX)` is an
+error (nothing decrements `R(X)` alone); name the register instead.
 
 ### `HOMEX Rn`
 
-`HOMEX Rn` declares that `X` is `Rn` between statements, for the lines that
-follow. With it in effect:
-
-- a port through the home register emits **no** `SEX` (`(R2):PRT` becomes a bare
-  `OUT 3` / `DEC R2` when `HOMEX R2` is in scope);
-- a port through a *different* register emits `SEX Rother` before and `SEX R2`
-  after, restoring the home.
-
-```
-        HOMEX R2
-        KBD:(R2)        ; INP 5            (no SEX -- R2 is home)
-        (R2):PRT        ; OUT 3 / DEC R2
-        PORT(5):(R3)    ; SEX R3 / INP 5 / SEX R2
-```
-
-`HOMEX` documents an assumption MOL1802 can't otherwise see; a raw line that
-changes `X` yourself is still your responsibility.
+`HOMEX Rn` used to tell port statements which `SEX` to restore. Port
+statements no longer emit any `SEX`, so `HOMEX` has no effect. It is still
+accepted, with a warning asking you to remove it.
 
 ## Branches and conditions
 

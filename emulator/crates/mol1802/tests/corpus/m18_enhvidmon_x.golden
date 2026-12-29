@@ -1,4 +1,5 @@
-; WARNINGS: 4
+; WARNINGS: 5
+;   line 75: `HOMEX` no longer has any effect (port statements never insert `SEX`); remove it
 ;   line 102: `(X)` is deprecated; write `(RX)`
 ;   line 151: `(X)` is deprecated; write `(RX)`
 ;   line 154: `(X)` is deprecated; write `(RX)`
@@ -7,7 +8,7 @@
 ;   line 43: undefined symbol `BSINIT`
 ;   line 328: undefined symbol `SEROUT`
 ;   line 333: undefined symbol `SEROUT`
-;   line 355: INCLUDE needs a file to include from
+;   line 354: INCLUDE needs a file to include from
 ; ---- generated asm1802 source ----
 ; =============================================================================
 ;  ENHVIDMON -- 1802 monitor, rewritten in extended MOL1802
@@ -358,8 +359,7 @@ PUTC:   GHI RF ; CH:(R2)
         XOR ; LF?
         BZ PUTC__done ; skip LF
 MOL_S0: BN1 MOL_S0 ; wait for the printer
-        OUT 3 ; (R2):PRT
-        DEC R2 ; OUT 3, then put R2 back
+        OUT 3 ; OUT 3, then put R2 back
 PUTC__done: GHI RF ; return the char in D
         RETN
 ;

@@ -699,42 +699,39 @@ fn flag_line_has_no_skip_form() {
 
 // --- Ports and HOMEX (enhancements task 8) -----------------------------------
 
-/// `PORT(k):(Rn)` / `(Rn):PORT(k)` let MOL1802 manage the `SEX`. A plain `(Rn)`
-/// OUT preserves the pointer (`OUT` auto-increments R(X), so a `DEC` follows).
+/// A port through a pointer emits exactly the `INP`/`OUT` and the written
+/// steps, never a `SEX`: the programmer has already made `X` that register.
+/// `OUT` increments `R(X)` itself, so `(Rn)` and `(Rn++)` are both a bare
+/// `OUT`; `INP` does not, so its steps are all literal.
 #[test]
-fn port_through_a_pointer_manages_sex() {
-    // INP to memory: SEX R3 / INP 5.
-    assert_eq!(
-        insns(&transpile("    PORT(5):(R3)\n").unwrap()),
-        vec!["SEX R3", "INP 5"]
-    );
-    // OUT from memory, pointer preserved: SEX R3 / OUT 3 / DEC R3.
-    assert_eq!(
-        insns(&transpile("    (R3):PORT(3)\n").unwrap()),
-        vec!["SEX R3", "OUT 3", "DEC R3"]
-    );
-    // OUT with post-increment keeps the advance: SEX R3 / OUT 3 (OUT already
-    // increments).
-    assert_eq!(
-        insns(&transpile("    (R3++):PORT(3)\n").unwrap()),
-        vec!["SEX R3", "OUT 3"]
-    );
+fn port_through_a_pointer_never_emits_sex() {
+    assert_eq!(one("(R2):PORT(6)"), vec!["OUT 6"]);
+    assert_eq!(one("(R2++):PORT(6)"), vec!["OUT 6"]);
+    assert_eq!(one("(R2--):PORT(6)"), vec!["OUT 6", "DEC R2"]);
+    assert_eq!(one("(++R2):PORT(6)"), vec!["INC R2", "OUT 6"]);
+    assert_eq!(one("(++R2--):PORT(6)"), vec!["INC R2", "OUT 6", "DEC R2"]);
+    assert_eq!(one("(--R9):PORT(1)"), vec!["DEC R9", "OUT 1"]);
+    assert_eq!(one("PORT(5):(R3)"), vec!["INP 5"]);
+    assert_eq!(one("PORT(5):(R3++)"), vec!["INP 5", "INC R3"]);
+    assert_eq!(one("PORT(5):(--R3)"), vec!["DEC R3", "INP 5"]);
+    // `(RX)` is the honest spelling: OUT/INP always use R(X).
+    assert_eq!(one("(RX):PORT(4)"), vec!["OUT 4"]);
+    assert_eq!(one("(++RX):PORT(4)"), vec!["IRX", "OUT 4"]);
+    assert_eq!(one("PORT(4):(RX++)"), vec!["INP 4", "IRX"]);
+    assert!(one_err("(RX--):PORT(4)").contains("R(X)"));
 }
 
-/// `HOMEX Rn` drops the `SEX` when the pointer is the home register, and wraps
-/// a port through a different register in `SEX away` / `SEX home`.
+/// `HOMEX` no longer does anything; it is accepted with a warning and a bad
+/// operand is still an error.
 #[test]
-fn homex_governs_sex() {
-    // Home R2, port through R2: no SEX (the enhvidmon `(R2):PRT` case).
-    assert_eq!(
-        insns(&transpile("        HOMEX R2\n        (R2):PORT(3)\n").unwrap()),
-        vec!["OUT 3", "DEC R2"]
-    );
-    // Home R2, port through R3: SEX R3 before, SEX R2 after.
-    assert_eq!(
-        insns(&transpile("        HOMEX R2\n        PORT(5):(R3)\n").unwrap()),
-        vec!["SEX R3", "INP 5", "SEX R2"]
-    );
+fn homex_is_a_no_op_with_a_warning() {
+    let t = transpile_with_warnings("        HOMEX R2\n        (R2):PORT(3)\n").unwrap();
+    assert_eq!(insns(&t.text), vec!["OUT 3"]);
+    assert_eq!(t.warnings.len(), 1, "{:?}", t.warnings);
+    assert!(t.warnings[0].message.contains("HOMEX"));
+    let t = transpile_with_warnings("        HOMEX R2\n        PORT(5):(R3)\n").unwrap();
+    assert_eq!(insns(&t.text), vec!["INP 5"]);
+    assert!(transpile("        HOMEX R2.0\n").is_err());
 }
 
 /// Aliased port and pointer resolve (the enhvidmon `KBD:(R2)` / `(R2):PRT`).
@@ -1181,6 +1178,73 @@ fn stk_half_list_round_trip_on_the_real_cpu() {
     assert_eq!(cpu.r[7] & 0xFF, 0x56, "{out}");
     assert_eq!(cpu.r[10] & 0xFF, 0x78, "{out}");
     assert_eq!(cpu.r[2], 0x00F0, "{out}");
+}
+
+/// A source made only of constants is one expression for `asm1802` to
+/// evaluate: one `LDI`, never run-time ALU steps.
+#[test]
+fn constant_expressions_pass_through_whole() {
+    assert_eq!(one("128-4:R7.0"), vec!["LDI 128-4", "PLO R7"]);
+    assert_eq!(one("(128-4):R7.0"), vec!["LDI (128-4)", "PLO R7"]);
+    assert_eq!(one("(128-4)*2:D"), vec!["LDI (128-4)*2"]);
+    assert_eq!(one("(1)+(2):D"), vec!["LDI (1)+(2)"]);
+    assert_eq!(one("LEN-1:D"), vec!["LDI LEN-1"]);
+    assert_eq!(one("1<<3:D"), vec!["LDI 1<<3"]);
+    assert_eq!(one("3*4%5:D"), vec!["LDI 3*4%5"]);
+    assert_eq!(one("0b1010|#F0:D"), vec!["LDI 0b1010|#F0"]);
+    assert_eq!(one("HIGH(BUFF)+1:R7.1"), vec!["LDI HIGH(BUFF)+1", "PHI R7"]);
+    assert_eq!(
+        one("(HIGH BUFF)+1:R7.1"),
+        vec!["LDI (HIGH BUFF)+1", "PHI R7"]
+    );
+    assert_eq!(one("HIGH BUFF:R7.1"), vec!["LDI HIGH BUFF", "PHI R7"]);
+    assert_eq!(one("-LEN+1:D"), vec!["LDI -LEN+1"]);
+    assert_eq!(
+        one("BUFF+1:R4"),
+        vec!["LDI HIGH(BUFF+1)", "PHI R4", "LDI LOW(BUFF+1)", "PLO R4"]
+    );
+    // A real run-time step stays a step.
+    assert_eq!(one("#05-D:D"), vec!["SDI #05"]);
+    assert_eq!(one("#05+DF:D"), vec!["LDI #05", "ADCI #00"]);
+    assert_eq!(one("#00+(RX):D"), vec!["LDI #00", "ADD"]);
+}
+
+/// An operand of a run-time step may itself be an expression, including a
+/// unary sign or complement.
+#[test]
+fn expression_operands_of_alu_steps() {
+    assert_eq!(one("D+(LEN-1):D"), vec!["ADI (LEN-1)"]);
+    assert_eq!(one("D&~MASK:D"), vec!["ANI ~MASK"]);
+    assert_eq!(one("D+-1:D"), vec!["ADI -1"]);
+    assert_eq!(
+        one("R7.0|HIGH BUFF:R7.0"),
+        vec!["GLO R7", "ORI HIGH BUFF", "PLO R7"]
+    );
+    // `~DF` is still the borrow marker.
+    assert_eq!(one("D-#05~DF:D"), vec!["SMBI #05"]);
+    assert_eq!(one("D=(LEN-1)? /X"), vec!["XRI (LEN-1)", "BZ X"]);
+    assert_eq!(one("R7.0=LEN-1? /X"), vec!["GLO R7", "XRI LEN-1", "BZ X"]);
+    // A bare `(NAME)` is still a pointer typo, not a constant.
+    assert!(one_err("(BUFF):D").contains("memory operand"));
+    assert!(one_err("(R16):D").contains("memory operand"));
+}
+
+/// Folded expressions assemble to the right byte on the real CPU.
+#[test]
+fn constant_expressions_on_the_real_cpu() {
+    let source = "
+LEN     EQU 10
+BUFF    EQU 0x1234
+    128-4:R7.0
+    (HIGH BUFF)+1:R7.1
+    (LEN-1)*2:R8.0
+    #F0:D
+    D&~#0F:R8.1
+";
+    let out = transpile(source).expect("transpiles");
+    let cpu = run_to_completion(&out);
+    assert_eq!(cpu.r[7], 0x137C, "{out}");
+    assert_eq!(cpu.r[8], 0xF012, "{out}");
 }
 
 /// A labelled repeat defines its label once: `DLP: IRX*3` is `DLP: IRX` then

@@ -61,8 +61,6 @@ pub fn transpile_with_warnings(source: &str) -> Result<Transpiled, Vec<Diagnosti
     let mut needs_scratch = false;
     // Register aliases, per file (Decision D3: aliases do not cross INCLUDE).
     let mut aliases = alias::AliasTable::new();
-    // The home `X` register declared by `HOMEX Rn` (Requirement 8.4), if any.
-    let mut home: Option<ast::RegRef> = None;
     // Counter for generated branch-around labels (`MOL_C{n}`) emitted by
     // guarded calls and conditional returns (Requirement 10), unique per file.
     let mut next_label: usize = 0;
@@ -187,11 +185,17 @@ pub fn transpile_with_warnings(source: &str) -> Result<Transpiled, Vec<Diagnosti
                 }
             }
             Classification::Homex { reg_text } => {
-                // `HOMEX Rn` sets the home X register for the lines that follow
-                // (Requirement 8.4); it emits nothing. The operand may be an
-                // alias of a full register.
+                // `HOMEX Rn` used to tell port statements which `SEX` to
+                // restore. Port statements no longer emit `SEX` at all, so it
+                // has no effect; it is still checked, and it warns.
                 match parser::parse_home_register(reg_text, &aliases) {
-                    Ok(reg) => home = Some(reg),
+                    Ok(_) => warnings.push(Diagnostic {
+                        file: String::new(),
+                        line,
+                        message: "`HOMEX` no longer has any effect (port statements \
+                                  never insert `SEX`); remove it"
+                            .to_string(),
+                    }),
                     Err(message) => errors.push(Diagnostic {
                         file: String::new(),
                         line,
@@ -219,7 +223,7 @@ pub fn transpile_with_warnings(source: &str) -> Result<Transpiled, Vec<Diagnosti
                 match parser::parse_statement_line_in(label, parse_body, comment, &aliases) {
                     Ok(parsed) => {
                         needs_scratch |= uses_scratch(&parsed.statement);
-                        match lower_statement(&parsed.statement, &output, home, &mut next_label) {
+                        match lower_statement(&parsed.statement, &output, &mut next_label) {
                             Ok(lines) => {
                                 // A repeated statement's label goes on the first
                                 // copy only, so it is defined once.
@@ -463,19 +467,18 @@ fn uses_scratch(stmt: &Statement) -> bool {
 fn lower_statement(
     stmt: &Statement,
     output_so_far: &[EmittedLine],
-    home: Option<ast::RegRef>,
     next_label: &mut usize,
 ) -> Result<Vec<EmittedLine>, String> {
     match stmt {
         Statement::Seq(parts) => {
             let mut lines = Vec::new();
             for part in parts {
-                lines.extend(lower_statement(part, output_so_far, home, next_label)?);
+                lines.extend(lower_statement(part, output_so_far, next_label)?);
             }
             Ok(lines)
         }
         Statement::Chain(ops) => match ops.as_slice() {
-            [a, b] => lower::lower_chain_statement(a, b, output_so_far, home),
+            [a, b] => lower::lower_chain_statement(a, b, output_so_far),
             ops if ops.len() > 2 => Ok(lower::lower_fanout_chain(ops)?
                 .into_iter()
                 .map(EmittedLine::new)

@@ -34,10 +34,9 @@ pub(crate) fn lower_chain_statement(
     a: &Operand,
     b: &Operand,
     output_so_far: &[EmittedLine],
-    home: Option<RegRef>,
 ) -> Result<Vec<EmittedLine>, String> {
     if matches!(a, Operand::Port(_)) || matches!(b, Operand::Port(_)) {
-        return lower_port_chain(a, b, output_so_far, home);
+        return lower_port_chain(a, b, output_so_far);
     }
     if let Some((left, is_add)) = register_arithmetic_chain(a, b) {
         return Ok(lower_register_arithmetic(&left, is_add, b, output_so_far));
@@ -88,7 +87,6 @@ fn lower_port_chain(
     a: &Operand,
     b: &Operand,
     output_so_far: &[EmittedLine],
-    home: Option<RegRef>,
 ) -> Result<Vec<EmittedLine>, String> {
     let (is_inp, port, other) = match (a, b) {
         (Operand::Port(n), other) => (true, n, other),
@@ -109,80 +107,72 @@ fn lower_port_chain(
                 return Err(format!(
                     "`PORT({port})` with `D` needs an explicit `SEX Rn` on the \
                      line immediately before it (INP/OUT address memory through \
-                     whatever X currently designates); or pair `PORT({port})` \
-                     with a pointer register `(Rn)` to let MOL1802 manage SEX"
+                     whatever X currently designates); or write the pointer \
+                     X designates, `(Rn):PORT({port})` / `PORT({port}):(Rn)`"
                 ));
             }
             Ok(vec![EmittedLine::new(io)])
         }
-        // Enhancement: `PORT(n):(Rn...)` / `(Rn...):PORT(n)` -- MOL1802 owns the
-        // `SEX` (Requirement 8). A plain `(Rn)` (no adjust) on an OUT preserves
-        // the pointer: OUT auto-increments R(X), so emit a `DEC Rn` after.
-        Operand::Mem(reg, adjust) => {
-            lower_port_mem(is_inp, &io, *reg, *adjust, output_so_far, home)
-        }
+        // `PORT(n):(Rn...)` / `(Rn...):PORT(n)`: the pointer names the
+        // register `X` must already designate. MOL1802 never emits a `SEX`
+        // here; the programmer owns `X`.
+        Operand::Mem(reg, adjust) => Ok(lower_port_mem(is_inp, &io, &reg.asm_name(), *adjust)?
+            .into_iter()
+            .map(EmittedLine::new)
+            .collect()),
+        Operand::XMem(adjust) => Ok(lower_port_mem(is_inp, &io, "RX", *adjust)?
+            .into_iter()
+            .map(EmittedLine::new)
+            .collect()),
         _ => Err(format!(
-            "`PORT({port})` pairs with `D` or a pointer register `(Rn)`, not \
+            "`PORT({port})` pairs with `D` or a pointer `(Rn)` / `(RX)`, not \
              `{}`",
             operand_name(other)
         )),
     }
 }
 
-/// `PORT(n)` paired with a memory operand `(Rn...)` (Requirement 8). Emits a
-/// `SEX Rn` (managed by MOL1802, respecting `HOMEX` and the one-line lookback),
-/// the `INP`/`OUT`, the post-adjust, and a restoring `SEX home` when the home X
-/// differs from the pointer register.
+/// `PORT(n)` paired with a memory operand: the `INP`/`OUT` with the written
+/// steps around it, and no `SEX` (the programmer has already made `X` this
+/// register). `name` is the register's spelling (`R2`, or `RX`, which steps
+/// with `IRX`).
+///
+/// `OUT` reads `M(R(X))` and increments `R(X)` itself, so `(Rn)` and `(Rn++)`
+/// are both a bare `OUT`; `(Rn--)` adds a `DEC` after it (putting the pointer
+/// back) and `(++Rn)` an `INC` before it. `INP` writes `M(R(X))` without
+/// moving `R(X)`, so every written step is emitted.
 fn lower_port_mem(
     is_inp: bool,
     io: &str,
-    reg: RegRef,
+    name: &str,
     adjust: Adjust,
-    output_so_far: &[EmittedLine],
-    home: Option<RegRef>,
-) -> Result<Vec<EmittedLine>, String> {
-    // A pre/post decrement or a pre-increment has no clean "port through this
-    // pointer" meaning; only a plain `(Rn)` or a post-increment do.
-    if !matches!(adjust, Adjust::None | Adjust::PostInc) {
-        return Err(format!(
-            "a port through `{}` isn't defined; use `({})` (pointer \
-             preserved) or `({}++)` (pointer advanced)",
-            adjust.spell(&reg.asm_name()),
-            reg.asm_name(),
-            reg.asm_name()
-        ));
-    }
-
+) -> Result<Vec<String>, String> {
+    let step = |s: Step| -> Result<Option<String>, String> {
+        Ok(match (s, name) {
+            (Step::None, _) => None,
+            (Step::Inc, "RX") => Some("IRX".to_string()),
+            (Step::Dec, "RX") => {
+                return Err(format!(
+                    "`{}` with a port: the 1802 has no instruction that only \
+                     decrements R(X); name the register (`(R2--)`)",
+                    adjust.spell("RX")
+                ))
+            }
+            (Step::Inc, _) => Some(format!("INC {name}")),
+            (Step::Dec, _) => Some(format!("DEC {name}")),
+        })
+    };
     let mut lines: Vec<String> = Vec::new();
-
-    // Lead `SEX Rn`: not needed if the home X is already `Rn`, nor if the
-    // immediately preceding emitted line already is that `SEX` (the one-line
-    // lookback, so a run of port statements through the same pointer emits one
-    // SEX).
-    let need_lead_sex = home != Some(reg) && preceding_sex(output_so_far) != Some(reg);
-    if need_lead_sex {
-        lines.push(format!("SEX {}", reg.asm_name()));
-    }
-
+    lines.extend(step(adjust.pre)?);
     lines.push(io.to_string());
-
-    // `OUT` auto-increments R(X); a plain `(Rn)` (no `++`) means "keep the
-    // pointer", so undo the increment with a `DEC`. `INP` does not
-    // auto-increment, so a plain `(Rn)` needs nothing and `(Rn++)` adds an INC.
-    match (is_inp, adjust) {
-        (false, Adjust::None) => lines.push(format!("DEC {}", reg.asm_name())),
-        (true, Adjust::PostInc) => lines.push(format!("INC {}", reg.asm_name())),
-        _ => {}
-    }
-
-    // Restore the home X if we moved it.
-    if let Some(h) = home {
-        if h != reg {
-            lines.push(format!("SEX {}", h.asm_name()));
-        }
-    }
-
-    Ok(lines.into_iter().map(EmittedLine::new).collect())
+    // `OUT` already did the post-increment.
+    let post = if !is_inp && adjust.post == Step::Inc {
+        Step::None
+    } else {
+        adjust.post
+    };
+    lines.extend(step(post)?);
+    Ok(lines)
 }
 
 /// Lowers one register-transfer chain `a : b` to the `asm1802` instruction
@@ -1626,8 +1616,7 @@ mod tests {
             lower_chain_statement(
                 &imm("R3.0 + R4.0"),
                 &Operand::RegHalf(reg(4), Half::Low),
-                &history,
-                None
+                &history
             ),
             Ok(vec![
                 EmittedLine::new("GLO R3"),
@@ -1646,8 +1635,7 @@ mod tests {
             lower_chain_statement(
                 &imm("R3.0 - R4.0"),
                 &Operand::RegHalf(reg(4), Half::Low),
-                &history,
-                None
+                &history
             ),
             Ok(vec![
                 EmittedLine::new("GLO R4"),
@@ -1663,7 +1651,7 @@ mod tests {
     fn full_16bit_register_add_propagates_carry() {
         let history = [EmittedLine::new("SEX R6")];
         assert_eq!(
-            lower_chain_statement(&imm("R3 + R4"), &Operand::Reg(reg(4)), &history, None),
+            lower_chain_statement(&imm("R3 + R4"), &Operand::Reg(reg(4)), &history),
             Ok(vec![
                 EmittedLine::new("GLO R3"),
                 EmittedLine::new("STR R6"),
@@ -1683,7 +1671,7 @@ mod tests {
     fn full_16bit_register_subtract_propagates_borrow() {
         let history = [EmittedLine::new("SEX R6")];
         assert_eq!(
-            lower_chain_statement(&imm("R3 - R4"), &Operand::Reg(reg(4)), &history, None),
+            lower_chain_statement(&imm("R3 - R4"), &Operand::Reg(reg(4)), &history),
             Ok(vec![
                 EmittedLine::new("GLO R4"),
                 EmittedLine::new("STR R6"),
@@ -1702,7 +1690,7 @@ mod tests {
     #[test]
     fn register_arithmetic_inserts_sex_r6_when_needed() {
         assert_eq!(
-            lower_chain_statement(&imm("R3 + R4"), &Operand::Reg(reg(4)), &[], None),
+            lower_chain_statement(&imm("R3 + R4"), &Operand::Reg(reg(4)), &[]),
             Ok(vec![
                 EmittedLine::new("SEX R6"),
                 EmittedLine::new("GLO R3"),
@@ -1767,7 +1755,7 @@ mod tests {
     fn inp_with_a_preceding_sex() {
         let history = [EmittedLine::new("SEX R3")];
         assert_eq!(
-            lower_chain_statement(&port("4"), &Operand::D, &history, None),
+            lower_chain_statement(&port("4"), &Operand::D, &history),
             Ok(vec![EmittedLine::new("INP 4")])
         );
     }
@@ -1776,41 +1764,38 @@ mod tests {
     fn out_with_a_preceding_sex() {
         let history = [EmittedLine::new("SEX R3")];
         assert_eq!(
-            lower_chain_statement(&Operand::D, &port("4"), &history, None),
+            lower_chain_statement(&Operand::D, &port("4"), &history),
             Ok(vec![EmittedLine::new("OUT 4")])
         );
     }
 
     #[test]
     fn inp_out_without_a_preceding_sex_is_an_error() {
-        assert!(lower_chain_statement(&port("4"), &Operand::D, &[], None).is_err());
+        assert!(lower_chain_statement(&port("4"), &Operand::D, &[]).is_err());
         let history = [EmittedLine::new("LDI 5")];
-        assert!(lower_chain_statement(&port("4"), &Operand::D, &history, None).is_err());
+        assert!(lower_chain_statement(&port("4"), &Operand::D, &history).is_err());
     }
 
     #[test]
     fn inp_out_without_a_preceding_sex_two_lines_back_is_still_an_error() {
         let history = [EmittedLine::new("SEX R3"), EmittedLine::new("LDI 5")];
-        assert!(lower_chain_statement(&port("4"), &Operand::D, &history, None).is_err());
+        assert!(lower_chain_statement(&port("4"), &Operand::D, &history).is_err());
     }
 
     #[test]
     fn port_paired_with_anything_but_d_is_an_error() {
         let history = [EmittedLine::new("SEX R3")];
-        assert!(lower_chain_statement(&port("4"), &Operand::Reg(reg(3)), &history, None).is_err());
-        assert!(lower_chain_statement(
-            &Operand::RegHalf(reg(3), Half::Low),
-            &port("4"),
-            &history,
-            None
-        )
-        .is_err());
+        assert!(lower_chain_statement(&port("4"), &Operand::Reg(reg(3)), &history).is_err());
+        assert!(
+            lower_chain_statement(&Operand::RegHalf(reg(3), Half::Low), &port("4"), &history)
+                .is_err()
+        );
     }
 
     #[test]
     fn non_port_chains_route_through_the_requirement_3_table() {
         assert_eq!(
-            lower_chain_statement(&Operand::D, &Operand::RegHalf(reg(3), Half::Low), &[], None),
+            lower_chain_statement(&Operand::D, &Operand::RegHalf(reg(3), Half::Low), &[]),
             Ok(vec![EmittedLine::new("PLO R3")])
         );
     }

@@ -4,9 +4,9 @@
 ;   line 5: `EXTRN` needs object mode (assemble with --obj)
 ;   line 6: `PROC` needs object mode (assemble with --obj)
 ;   line 7: `PUBLIC` needs object mode (assemble with --obj)
-;   line 25: undefined symbol `SEROUT`
-;   line 30: undefined symbol `SEROUT`
-;   line 50: `ENDP` needs object mode (assemble with --obj)
+;   line 24: undefined symbol `SEROUT`
+;   line 29: undefined symbol `SEROUT`
+;   line 47: `ENDP` needs object mode (assemble with --obj)
 ; ---- generated asm1802 source ----
 ; ----------------------------------------------------------------------
 ; SCM INPUT AND OUTPUT
@@ -26,7 +26,6 @@
 ;       echo-none, echo-screen, echo-printer, echo-both
 ;
 SCMIC:  BN2 SCMIC ; Wait for a keypress
-        SEX R2 ; KBD:(R2)
         INP 5 ; INP 5 -> (R2) and D
         STXD
         XRI #0D
@@ -51,9 +50,7 @@ SCMPC:  STR R2 ; Char staged for OUT
         XOR ; LF?
         BZ SCMPC__done ; If so, skip it
 MOL_S0: BN1 MOL_S0                    wait for the printer
-        SEX R2 ; (R2):PRT
-        OUT 3
-        DEC R2 ; OUT 3, then put R2 back
+        OUT 3 ; OUT 3, then put R2 back
 SCMPC__done: GHI RF ; return the char in D
         RETN
 ;

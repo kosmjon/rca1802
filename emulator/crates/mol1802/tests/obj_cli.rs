@@ -34,6 +34,46 @@ const GREET: &str = concat!(
     "    endp\n",
 );
 
+/// A source that isn't a `.m18` file is refused, and nothing is written (a
+/// `.hex` would otherwise pass through untouched and overwrite its `.asm`).
+#[test]
+fn non_m18_source_is_rejected_and_writes_nothing() {
+    let dir = scratch_dir("nonm18");
+    let hex = dir.join("prog.hex");
+    std::fs::write(&hex, ":00000001FF\n").unwrap();
+    let o = run(&[&hex]);
+    assert!(!o.status.success(), "a .hex source should be rejected");
+    assert!(
+        stderr(&o).contains("expected a .m18 file"),
+        "{}",
+        stderr(&o)
+    );
+    assert!(!dir.join("prog.asm").exists(), "no .asm may be written");
+
+    // An `.asm` source would otherwise be overwritten in place.
+    let asm = dir.join("other.asm");
+    std::fs::write(&asm, "    NOP\n").unwrap();
+    let o = run(&[&asm]);
+    assert!(!o.status.success(), "an .asm source should be rejected");
+    assert_eq!(std::fs::read_to_string(&asm).unwrap(), "    NOP\n");
+}
+
+/// `-o` naming the source file itself is refused.
+#[test]
+fn output_over_the_source_is_rejected() {
+    let dir = scratch_dir("oversrc");
+    let src = dir.join("a.m18");
+    std::fs::write(&src, "    NOP\n").unwrap();
+    let o = run(&[&src, Path::new("-o"), &src]);
+    assert!(!o.status.success());
+    assert!(
+        stderr(&o).contains("overwrite the source"),
+        "{}",
+        stderr(&o)
+    );
+    assert_eq!(std::fs::read_to_string(&src).unwrap(), "    NOP\n");
+}
+
 #[test]
 fn obj_flag_transpiles_then_writes_a_link02_object() {
     let dir = scratch_dir("obj");

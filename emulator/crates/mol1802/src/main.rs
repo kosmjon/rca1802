@@ -83,6 +83,20 @@ fn parse_args() -> Result<Args, String> {
         }
     }
     let source = source.ok_or("no source file given")?;
+    // Only a `.m18` file is MOL1802 source. Anything else (a `.hex`, an `.asm`)
+    // would "transpile" as all pass-through lines and overwrite its `.asm`.
+    if !mol1802::is_m18(&source.to_string_lossy()) {
+        return Err(format!(
+            "{}: not a MOL1802 source file (expected a .m18 file)",
+            source.display()
+        ));
+    }
+    if output.as_deref().is_some_and(|o| same_path(o, &source)) {
+        return Err(format!(
+            "{}: the output would overwrite the source file",
+            source.display()
+        ));
+    }
     // Object mode produces relocatable text, not an absolute image, so the
     // image-only format flag cannot combine with it (mirrors asm1802's CLI).
     if object && bin {
@@ -113,6 +127,17 @@ fn parse_args() -> Result<Args, String> {
         listing,
         max_errors,
     })
+}
+
+/// Whether two paths name the same file: compared canonically when both exist,
+/// otherwise as written (case-insensitively, as on Windows).
+fn same_path(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&b.to_string_lossy()),
+    }
 }
 
 fn main() -> ExitCode {

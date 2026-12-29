@@ -100,6 +100,10 @@ fn resolve_mem_alias(token: &str, aliases: &AliasTable) -> Option<String> {
 /// the token structurally commits to this shape (a leading `(`), so any
 /// failure here is a hard error, never an `Imm` fallback.
 pub(crate) fn parse_mem(token: &str) -> Result<Operand, String> {
+    // `(128-4)*2` starts with `(` but is an expression, not `( ... )`.
+    if !parens_wrap_whole(token) && parens_balanced(token) {
+        return Ok(Operand::Imm(token.to_string()));
+    }
     let inner = token
         .strip_prefix('(')
         .and_then(|s| s.strip_suffix(')'))
@@ -115,15 +119,67 @@ pub(crate) fn parse_mem(token: &str) -> Result<Operand, String> {
     if reg_part == "RX" || reg_part == "STK" {
         return Ok(Operand::XMem(adjust));
     }
-    let Some(reg_part) = reg_part.strip_prefix('R') else {
-        return Err(format!("unrecognized memory operand `{token}`"));
-    };
-    match classify_reg_part(reg_part) {
-        RegShape::Valid(n) => Ok(Operand::Mem(RegRef(n), adjust)),
-        RegShape::OutOfRange | RegShape::NotRegister => {
-            Err(format!("unrecognized memory operand `{token}`"))
+    if let Some(n) = reg_part.strip_prefix('R') {
+        match classify_reg_part(n) {
+            RegShape::Valid(n) => return Ok(Operand::Mem(RegRef(n), adjust)),
+            RegShape::OutOfRange => return Err(format!("unrecognized memory operand `{token}`")),
+            RegShape::NotRegister => {}
         }
     }
+    // A parenthesized constant expression (`(128-4)`, `(LEN*2)`, `(5)`) is an
+    // immediate for `asm1802` to evaluate. A bare `(NAME)` stays an error: it
+    // is almost always a mistyped pointer.
+    if adjust == Adjust::None && is_parenthesized_expression(inner) {
+        return Ok(Operand::Imm(token.to_string()));
+    }
+    Err(format!("unrecognized memory operand `{token}`"))
+}
+
+/// Whether `token`'s leading `(` is closed by its final `)`, i.e. the
+/// parentheses enclose the whole token (`(R3)`, `(1+2)`; not `(1)+(2)`).
+fn parens_wrap_whole(token: &str) -> bool {
+    let mut depth = 0i32;
+    for (i, c) in token.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return i == token.len() - 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Whether every `(` in `s` has a matching `)`.
+fn parens_balanced(s: &str) -> bool {
+    let mut depth = 0i32;
+    for c in s.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        if depth < 0 {
+            return false;
+        }
+    }
+    depth == 0
+}
+
+/// Whether the text inside `( )` is an expression rather than a would-be
+/// register name: it has an operator or a space, or it is a number.
+fn is_parenthesized_expression(inner: &str) -> bool {
+    let inner = inner.trim();
+    let has_operator = inner.chars().any(|c| "+-*/%&|^~<>!() ".contains(c));
+    let is_number = inner
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_digit() || c == '#' || c == '$');
+    !inner.is_empty() && (has_operator || is_number)
 }
 
 /// Splits a leading `++`/`--` off `s`.
@@ -711,6 +767,18 @@ fn try_parse_alu_source(
     if matches!(parse_operand_in(first_text, aliases), Ok(Operand::Reg(_))) {
         return Ok(None);
     }
+    // Only constants (`128-4`, `LEN-1`, `HIGH(BUFF)+1`, `1<<3`): one
+    // expression for `asm1802` to evaluate, not run-time ALU steps.
+    let is_constant =
+        |text: &str| matches!(parse_operand_in(text.trim(), aliases), Ok(Operand::Imm(_)));
+    if is_constant(first_text)
+        && segments
+            .ops
+            .iter()
+            .all(|(op, operand)| *op != "~" && is_constant(operand))
+    {
+        return Ok(None);
+    }
 
     // First term: `~D`/`-D` unary, a reversed subtract (`(RX)-D`, `#k-R9.0`),
     // or a D-loadable byte operand.
@@ -720,9 +788,6 @@ fn try_parse_alu_source(
         // `~T`/`-T`: load the byte term `T` into `D`, then complement/negate.
         // A unary on a constant (`-5:D`) is an assembler expression instead.
         let term = parse_operand_in(first_text, aliases)?;
-        if matches!(term, Operand::Imm(_)) && segments.ops.is_empty() {
-            return Ok(None);
-        }
         if !is_byte_loadable(&term) || matches!(term, Operand::Imm(_)) {
             return Err(format!(
                 "unary `~`/`-` applies to `D`, a register half, or a memory \
@@ -945,8 +1010,18 @@ fn split_alu(lhs: &str) -> AluSplit<'_> {
                 seg_start = i;
                 continue;
             }
-            // `~` between terms is the borrow marker (`D-(RX)~DF`); a leading
-            // `~` was already taken as the unary complement above.
+            // An operator with nothing before it in this term is a unary sign
+            // or complement inside the operand (`D&~MASK`, `D+-1`), not a new
+            // step.
+            b'+' | b'-' | b'&' | b'|' | b'^' | b'~'
+                if depth == 0 && i > scan_start && lhs[seg_start..i].trim().is_empty() =>
+            {
+                i += 1;
+                continue;
+            }
+            // `~` after a term is the borrow marker (`D-(RX)~DF`); anything but
+            // `~DF` there is reported by the caller. A leading `~` was already
+            // taken as the unary complement above.
             b'+' | b'-' | b'&' | b'|' | b'^' | b'~' if depth == 0 => {
                 let op = &lhs[i..i + 1];
                 record_segment(lhs, &mut ops, &mut first_end, seg_start, i, op);

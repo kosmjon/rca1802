@@ -5,7 +5,7 @@ KBD     == PORT(5)
 PRT     == PORT(3)
 KEYRDY  == EF2
 PRTRDY  == EF1
-;       
+;
         EXTRN SEROUT;
         PROC SCMINOUT
         PUBLIC SCMIC, SCMPC
@@ -37,7 +37,7 @@ SCMPC:  D:(R2);                         Char staged for OUT
         '\n'^(X):D;                      LF?
         D=0? /.done;                     If so, skip it
         PRTRDY=0? /.                    wait for the printer
-        (R2):PRT;                        OUT 3, then put R2 back
+        (R2--):PRT;                     OUT 3, then put R2 back
 .done:  RF.1:D;                         return the char in D
         RETN
 ;
