@@ -9,7 +9,7 @@
 ; author gave them in the name tables (NAMTAB, IMMTAB) when there is one.
 ; "(name inferred)" marks the rest, named from what the code does.
 ;
-; TO RUN: start at COLDST [08D1], not START. COLDST copies the name tables
+; TO RUN: start at COLDST, not START. COLDST copies the name tables
 ; (NAMTAB..NAMEND) to the top of RAM, points NAMES at the copy, then
 ; enters START. After that, new definitions grow up from CODE (initially
 ; NAMTAB), over the original tables. The copy needs RAM up to RAMTOP.
@@ -55,6 +55,10 @@
 SSTACK:     EQU #00FF;              SCRT return stack top (grows down)
 RAMTOP:     EQU #3FFF;              top of RAM (name tables are copied below it)
 PSTACK:     EQU #0080;              parameter stack top (grows down)
+;
+            ORG #0000;
+;
+            LBR COLDST;
 ;
             ORG #0100;
 ;
@@ -1606,7 +1610,7 @@ DOT:        DW TCALL;
             DW TRET;
 ;
 ;*------------------------------------------------------------
-;* COLDST [08D1] - START HERE (entry point of the whole program).
+;* COLDST - START HERE (entry point of the whole program).
 ;* Copies the name tables NAMTAB..NAMEND (365 bytes) to the top of RAM
 ;* (RAMTOP downward) so that new definitions growing up from CODE can
 ;* overwrite the originals. Points NAMES at the copy, then enters START.
