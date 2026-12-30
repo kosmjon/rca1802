@@ -27,14 +27,18 @@ MV_SIZE     EQU     3
 ; 8 Black O-O-O.
 
 ; ---- Memory (fixed areas; the final map is fixed with the game) ----------------
-MSTACK      EQU     0x5000              ; move stack: 3-byte moves, 5000-58FF
-MSTACK_END  EQU     0x5900
-UNDO        EQU     0x5A00              ; undo records, 16 bytes a ply, 32 plies
-UNDO_SIZE   EQU     16
-MAXPLY      EQU     32
-PFRAMES     EQU     0x5C00              ; perft's frames, 8 bytes a ply
-HIST        EQU     0x5D00              ; the game's position keys, 3 bytes
-HIST_MAX    EQU     340                 ;  each (5D00-60FF), for repetitions
+MSTACK      EQU     0x5600              ; move stack: 3-byte moves, 5600-5BFF.
+MSTACK_END  EQU     0x5C00              ;  GEN starts only with room for a full
+                                        ;  position's moves (0x300) left, so the
+                                        ;  search has 0x300 of its own (peak use
+                                        ;  measured in games: about 0x170)
+UNDO        EQU     0x5E00              ; undo records, 16 bytes a ply, 16 plies
+UNDO_SIZE   EQU     16                  ;  (5E00-5EFF; the search makes moves up
+                                        ;  to ply 14, perft to ply 3)
+PFRAMES     EQU     0x5C00              ; perft's frames, 8 bytes a ply (the test
+                                        ;  program only: the game's SF is there)
+HIST        EQU     0x5F00              ; the game's position keys, 3 bytes
+HIST_MAX    EQU     340                 ;  each (5F00-62FB), for repetitions
 BOARD88     EQU     0x6300              ; the board, 128 bytes, page-aligned
 STATE       EQU     0x6380              ; the position's state and globals:
 SIDE        EQU     STATE+0             ;  side to move: 0 White, 8 Black
@@ -60,9 +64,6 @@ CHKS        EQU     STATE+0x20          ;  GEN: 1 if the side to move at ply n
 ; set R7.1 once and reach them all through R7.0.
 
 ; ---- The game's areas (chess-main.asm has the whole map) ----------------------
-GSTART      EQU     0x6100              ; the game's start position: the board
-                                        ;  (128 bytes), then SIDE, CASTLE, EPSQ,
-                                        ;  HALF (6100-6183), for take-backs
 GREC        EQU     0x6400              ; the game record: from, to, flags (3
                                         ;  bytes) a ply, HIST_MAX plies
                                         ;  (6400-67FB)
@@ -89,9 +90,8 @@ TK_ST\@: STR    RD
 TK_OK\@:
         ENDM
 ; ---- The search's frames (chess-ai.asm): one per ply, SF_SIZE bytes, in two
-;      pages: plies 0-7 at SF (5900-59FF), plies 8-15 at 5C00-5CFF. A word is
-;      high byte first.
-SF          EQU     0x5900
+;      pages, 5C00-5DFF (plies 0-7, then 8-15). A word is high byte first.
+SF          EQU     0x5C00
 TT          EQU     0x7000              ; the transposition table (chess-ai):
                                         ;  512 entries of 8 bytes, 7000-7FFF
 SF_SIZE     EQU     32

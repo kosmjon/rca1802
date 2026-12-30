@@ -210,7 +210,7 @@ GEN:
         STORE   OVF
         RETN
 G_ROOM:
-        TICKL   38
+        TICKL   37
         LOAD    SIDE                    ; in check? (CHKS[PLY], for
         PHI     RA                      ;  MOVER_IN_CHECK and castling)
         XRI     BLACK
@@ -334,7 +334,7 @@ G_KNIGHT:
         LBR     G_NEXT
 G_KING: PTR     RB, DIRS
         CALL    G_STEPS
-        TICKL   43
+        TICKL   44
         LBR     G_CASTLE
 
 ; G_STEPS: RB -> 8 steps: a move to each that is on the board and not ours
@@ -738,7 +738,7 @@ MC_YES:
         LDI     1
         RETN
 MC_FULL:
-        TICKL   15
+        TICKL   14
         GLO     RE                      ; (ATTACKED returns to our caller)
         LBR     ATTACKED
 
@@ -749,7 +749,7 @@ MC_FULL:
 ; R8.1 = the state's and board's page throughout.
 ; ============================================================================
 MAKE:
-        TICKL   23
+        TICKL   22
         LDI     HIGH(STATE)
         PHI     R7
         PHI     R8

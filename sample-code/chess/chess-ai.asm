@@ -32,7 +32,7 @@
 ;
         INCLUDE "chess.inc"
         EXTRN   GM_FROM, GM_TO, GM_PROMO
-        EXTRN   GEN, MAKE, UNMAKE, MOVER_IN_CHECK
+        EXTRN   GEN, MAKE, UNMAKE, MOVER_IN_CHECK, BOOK_FIND
         EXTRN   PSTADDR, VAL_LO, VAL_HI
         EXTRN   LEVEL, PIX_REARM, PIX_FRAME
 MAXDEPTH    EQU     8                   ; the deepest iteration
@@ -142,7 +142,7 @@ RECB    MACRO   K
 
         PROCALIGN PAGE
         PROC    CHESS_AI
-        PUBLIC  CPU_MOVE, TT_CLEAR
+        PUBLIC  CPU_MOVE, AI_NEW_GAME
 
 ; ============================================================================
 ; CPU_MOVE: choose the move.
@@ -155,6 +155,31 @@ CPU_MOVE:
         LOAD    TTAGE                   ; a new move: the table's old entries
         XRI     0x40                    ;  are from an earlier one
         STORE   TTAGE
+        LDI     0
+        STORE   BOOKED
+        LOAD    INBOOK                  ; ---- the opening book, until the
+        LBZ     CM_NOBOOK               ;  first position not in it
+        LOAD    BOOKON
+        LBZ     CM_NOBOOK
+        LDI     8                       ; a random byte: the choice among
+        STORE   RCNT                    ;  the position's book moves
+CM_RBIT:
+        TICKL   17
+        CALL    BL_RANDBIT
+        STR     R2
+        LOAD    RVAL
+        SHL
+        OR
+        STORE   RVAL
+        DECM    RCNT
+        LBNZ    CM_RBIT
+        LOAD    RVAL
+        CALL    BOOK_FIND               ; D = 1: a legal book move, GM_* set
+        XRI     1
+        LBZ     CM_BOOKED
+        LDI     0                       ; out of the book for this game
+        STORE   INBOOK
+CM_NOBOOK:
         LOAD    FIXED                   ; the deepest iteration
         LBNZ    CM_FIX
         LDI     MAXDEPTH
@@ -303,6 +328,18 @@ CM_DONE:
         STORE   GM_PROMO
         RETN
 
+CM_BOOKED:                              ; a book move: GM_FROM, GM_TO and
+        LDI     1                       ;  GM_PROMO are set
+        STORE   BOOKED
+        LDI     0
+        STORE   NODES
+        STORE   NODES+1
+        STORE   NODES+2
+        STORE   DONE_DEPTH
+        CALL    BL_RUNOUT
+        CALL    BL_THINK_END
+        RETN
+
 ; ---- TAKE_ROOT: CH_MOVE = the root frame's best move
 TAKE_ROOT:
         PTR     R7, SF+SF_BMOVE
@@ -322,11 +359,8 @@ TAKE_ROOT:
 FRAME:  PLO     R9
         SHR
         SHR
-        SHR                             ; 0: plies 0-7, 1: plies 8-15
-        STR     R2
-        SHL
-        ADD                             ; 3 times that: the pages are 5900
-        ADI     HIGH(SF)                ;  and 5C00
+        SHR                             ; 0: plies 0-7, 1: plies 8-15 (the
+        ADI     HIGH(SF)                ;  next page)
         PHI     R9
         GLO     R9
         SHL
@@ -468,7 +502,7 @@ S_QF:   LD16    RC, R9, SF_MBASE
         LD16    RC, R9, SF_MBASE
         ST16    RC, R9, SF_SELS
 ; ---- The move loop
-S_NEXT: TICKL   25
+S_NEXT: TICKL   24
         LOAD    PLY
         CALL    FRAME
         LD16    RB, R9, SF_MPTR
@@ -501,7 +535,7 @@ S_LEGAL:
         CALL    GAIN                    ; RC = the mover's gain
         TICKL   11
         CALL    SETUP_CHILD
-        TICKL   51
+        TICKL   50
         CALL    SEARCH
         CALL    UNMAKE
         TICKL   4
@@ -587,7 +621,7 @@ S_EXIT: LOAD    PLY
         INC     R7
         GLO     RC
         STR     R7
-        TICKL   40                      ; (a node's exit)
+        TICKL   38                      ; (a node's exit)
 S_RET:  PTR     R7, RETV
         GHI     RB
         STR     R7
@@ -595,7 +629,7 @@ S_RET:  PTR     R7, RETV
         GLO     RB
         STR     R7
 S_ABT:  RETN
-S_PICKD: TICKL  25                      ; (no selection: the move as it is)
+S_PICKD: TICKL  24                      ; (no selection: the move as it is)
         LBR     S_PICK
 ; ---- A full node: the transposition table first. Its move (if the position
 ;      is in it) goes first; its score ends the search here if it is deep
@@ -614,7 +648,7 @@ SF_NOTT:
         LD16    RB, R9, SF_ALPHA
         ST16    RB, R9, SF_ALPHA0
         LBR     S_GO
-S_RETQ: TICKL   23                      ; (a quiescence return, cheap)
+S_RETQ: TICKL   22                      ; (a quiescence return, cheap)
         LBR     S_RET
 
 ; ---- SETUP_CHILD: after MAKE (PLY = n + 1), RC = the mover's gain: the
@@ -672,9 +706,12 @@ CLOCK:  LOAD    PIX_FRAME
         STR     R7
         LOAD    FIXED                   ; (a fixed depth has no time limit)
         LBNZ    CK_X
-        LOAD    ROOT_DEPTH
-        SMI     2
-        LBNF    CK_X                    ; (the first iteration finishes)
+        LOAD    ROOT_DEPTH              ; the first iteration stops only once
+        SMI     2                       ;  a root move has a score (it is
+        LBDF    CK_T                    ;  played: CM_ABORT)
+        LOAD    SF+SF_FOUND
+        LBZ     CK_X
+CK_T:
         PTR     R7, LIMIT
         PTR     R8, ELAPSED
         LDA     R7
@@ -774,9 +811,9 @@ EV_SQ:  LDI     HIGH(BOARD88)
         LBR     EV_NEXT
 EV_THEM:
         SUB16M  RC, RB
-        TICKL   27
+        TICKL   49
         LBR     EV_NEXT
-EV_E:   TICKL   3                       ; an empty square
+EV_E:   TICKL   4                       ; an empty square
 EV_NEXT:
         INC     R9                      ; the next square (skip 0x88 gaps)
         GLO     R9
@@ -990,7 +1027,7 @@ PT_X:   RETN
 ;   promotions only, packed at the start: R9 = the new end.
 FILTER_Q:
         MOV16   RA, R9
-FQ_L:   TICKL   24
+FQ_L:   TICKL   23
         UGE     RA, RB
         LBDF    FQ_X
         CALL    ISCAP
@@ -1252,7 +1289,7 @@ TP_BD:  TICKL   30
 TP_LOW: LD16    RC, R9, SF_BETA         ; a lower bound: enough if >= beta
         SGE     RB, RC
         LBDF    TP_YES
-TP_NO:  TICKL   41                      ; (TICK changes D: before the result)
+TP_NO:  TICKL   40                      ; (TICK changes D: before the result)
         LDI     0
         RETN
 TP_YES: TICKL   30
@@ -1309,7 +1346,7 @@ TS_MP:  LOAD    PLY                     ; a mate for: + ply
         GHI     RC
         ADCI    0
         PHI     RC
-TS_ADJ: TICKL   86
+TS_ADJ: TICKL   84
         CALL    TT_ADDR                 ; R8 -> the entry
         GHI     R8
         PHI     RA
@@ -1370,8 +1407,10 @@ TS_SC:  GHI     RC
         STR     R8
 TS_X:   TICKL   26
         RETN
-; TT_CLEAR: empty the table (the start of a game)
-TT_CLEAR:
+; AI_NEW_GAME: a new game: the table emptied, the opening book on again
+AI_NEW_GAME:
+        LDI     1
+        STORE   INBOOK
         PTR     R8, TT
 TC_L:   LDI     0
         STR     R8
@@ -1408,5 +1447,10 @@ TTON:       DB  1                       ; 0: don't use the table
 TTFORCE:    DB  0                       ; 1: every entry matches (collisions)
 FIXED:      DB  0                       ; n: search to exactly depth n, no clock
 LIMITD:     DB  0                       ; the deepest iteration this move
+BOOKON:     DB  1                       ; 0: don't use the opening book
+INBOOK:     DB  1                       ; the game is still in the book
+BOOKED:     DB  0                       ; 1: the last move came from the book
+RVAL:       DB  0                       ; the random choice byte
+RCNT:       DB  0                       ;  its bits left
         ENDP
         END

@@ -23,6 +23,7 @@ const SQUI: u8 = 7;
 const SPRITE: u8 = 8;
 const OWN: u8 = 9;
 const CAPS: u8 = 10;
+const BOOK: u8 = 11;
 
 const GS: [&str; 6] = ["play", "mate", "stalemate", "fifty", "repetition", "material"];
 const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -294,6 +295,52 @@ pub fn run(emu: &Path) -> u32 {
         }
     }
     t.check("GAME_SPRITE, GAME_OWN at the start", bad.is_empty(), format!("{} wrong {:?}", bad.len(), &bad[..bad.len().min(4)]));
+
+    // The opening book (mkbook.py's lines, played on the 1802): at each position
+    // before a book move, BOOK_FIND must find the position (the Python and 1802
+    // keys agree), every one of its entries must be a legal move, and the line's
+    // move must be one of them. A position off the book must not be found.
+    let lines = std::fs::read_to_string(emu.join("../sample-code/chess/build/book-lines.txt")).unwrap_or_default();
+    let (mut positions, mut probes, mut bad) = (0u32, 0u32, vec![]);
+    for (no, line) in lines.lines().filter(|l| !l.trim().is_empty()).enumerate() {
+        t.cmd(SETUP);
+        for mv in line.split_whitespace() {
+            let (f, to) = (sq(&mv[0..2]), sq(&mv[2..4]));
+            t.poke("ARG", 0);
+            let r = t.cmd(BOOK);
+            let n = t.peek("BOOKCNT");
+            positions += 1;
+            if r == 0 || n == 0 {
+                bad.push(format!("line {}: {mv}: the position isn't found", no + 1));
+                break;
+            }
+            let mut found = false;
+            for k in 0..n {
+                t.poke("ARG", k);
+                let r = t.cmd(BOOK);
+                probes += 1;
+                let (gf, gt) = (t.peek("GM_FROM"), t.peek("GM_TO"));
+                if r != 1 {
+                    bad.push(format!("line {}: before {mv}: entry {k} isn't legal", no + 1));
+                }
+                found |= gf == f && gt == to;
+            }
+            if !found {
+                bad.push(format!("line {}: {mv} isn't among the {n} entries", no + 1));
+            }
+            if t.mv(mv) != 1 {
+                bad.push(format!("line {}: {mv} refused by GAME_MOVE", no + 1));
+                break;
+            }
+        }
+    }
+    let n_lines = lines.lines().filter(|l| !l.trim().is_empty()).count();
+    t.check("book: every line's positions and moves", n_lines >= 40 && bad.is_empty(), format!("{n_lines} lines, {positions} positions, {probes} entries tried, {} wrong {:?}", bad.len(), &bad[..bad.len().min(4)]));
+    t.cmd(SETUP);
+    t.mv("a2a4");
+    t.poke("ARG", 0);
+    let r = t.cmd(BOOK);
+    t.check("book: 1.a4 isn't in the book", r == 0, format!("result {r}, {} entries", t.peek("BOOKCNT")));
 
     // GEN's captures-only mode (the quiescence search's)
     for (what, f) in [

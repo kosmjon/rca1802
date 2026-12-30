@@ -61,14 +61,17 @@ nodes. It also takes environment variables for single checks:
 | `CHESS_PROFILE=n` | profile CPU turn n (the n-th overall): machine cycles by routine, each TICK site's source line, mean, spread and weight (the cycles since the previous TICK, in 10-cycle units), the longest stretches without a TICK, and the strip re-arm intervals (display off to on, window 1400-3100). Then exit. |
 | `CHESS_SCEN="FEN\|moves"` | at the first CPU turn put this position on the board (Black to move: the harness plays White in game 1) and check the CPU's move against the accepted ones; `!move` entries must not be played. Then exit. |
 | `CHESS_SCEN="FEN\|moves\|end"` | as above, then play on: the game must end that way (`fifty moves`, `I win (mate)`, `material`, ...) |
-| `CHESS_TT=0`, `CHESS_FIXED=n`, `CHESS_TTFORCE=1` | the search's test hooks, set at each CPU turn: no transposition table; exactly depth n with no clock (the think-time check is off); every table entry matches every position, with the table filled with random bytes (forced collisions) |
+| `CHESS_BOOK=0`, `CHESS_TT=0`, `CHESS_FIXED=n`, `CHESS_TTFORCE=1` | the search's test hooks, set at each CPU turn: no opening book; no transposition table; exactly depth n with no clock (the think-time check is off); every table entry matches every position, with the table filled with random bytes (forced collisions) |
 | `CHESS_SHOTS=folder` | save a few frames |
 
 `sample-code/chess/test` has the batch files that use them: `scens.bat`
 (the CPU's scenario positions), `ttcheck.bat` (the transposition table:
 same results with and without it, node savings, forced collisions), `calib.bat` and `profturns.bat` (TICK
 calibration, with `applyticks.py` one folder up). `chess-rules` also
-checks the captures-only mode of `GEN` against the reference rules.
+checks the captures-only mode of `GEN` against the reference rules, and
+plays every opening book line (`build/book-lines.txt`, written by
+`mkbook.py`) on the 1802: each position must be found by `BOOK_FIND`, each
+of its entries legal, the line's move among them.
 
 ## Files
 

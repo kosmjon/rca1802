@@ -301,7 +301,7 @@ task. Requirement numbers refer to `requirements.md`; sections to
   The program now ends at 4DFF (the limit is 4FFF). TICKs recalibrated;
   bad strip frames rose to about 0.14% of the frames in a CPU turn (3.7).
   - _Requirements: 7.7_
-- [ ] 3.6 Opening book:
+- [x] 3.6 Opening book:
   - `book.txt` with at least 40 lines of 8-10 plies;
   - `mkbook.py` generates `chess-book.asm` (key-sorted entries);
   - lookup by binary search, a random choice among the position's moves,
@@ -310,6 +310,40 @@ task. Requirement numbers refer to `requirements.md`; sections to
 
   Harness check: every book line played on the 1802, with every book move
   legal and found (this also proves the Python and 1802 keys agree).
+  As built:
+  - `book.txt`: 42 lines of 10 plies (Ruy Lopez, Italian, Scotch, Petrov,
+    Sicilians, French, Caro-Kann, QGD/QGA, Slav, Indian defences, English,
+    Reti and others). `mkbook.py` plays them with a move generator of its
+    own (SAN, every move checked legal and unambiguous), keys from
+    `mktables.keys()` with the same en passant rule as `MAKE`, and writes
+    `chess-book.asm` (301 entries, 259 positions, 1507 bytes) and
+    `build/book-lines.txt` for the harness.
+  - `chess-opening.asm` `BOOK_FIND`: binary search for the first entry not
+    below the key, count the position's entries, pick one by a random byte
+    (8 `BL_RANDBIT`s), check it against `LEGAL`'s list (from, to; the flags
+    come from the list). Linked into the game and the test program
+    (command 11).
+  - `CPU_MOVE` asks the book first while `INBOOK` is set (`AI_NEW_GAME`
+    sets it); the first miss clears it for the game. A book move takes
+    about 2.8 s (the strip, the move shown). `BOOKON` (harness
+    `CHESS_BOOK=0`) turns the book off, used by the TICK calibration.
+  - Memory: the book needed the program area to grow, so the RAM areas
+    were repacked (chess-main.asm has the map): the move stack is 1536
+    bytes (5600-5BFF; peak use in games 315-471 bytes, and GEN keeps its
+    full 768-byte guard), the undo records 16 plies (5E00), the search
+    frames 5C00-5DFF, `HIST` 5F00-62FB. `GSTART` is gone: a take-back
+    starts from `SETUP_START` (every game starts there). The program may
+    now end at 55FF, and the build checks it (`hexend.py`). It ends at
+    55F4: 11 bytes free (to be revisited in 4.1). 45 lines didn't fit; 3
+    were dropped.
+  - Also fixed: the first iteration of the search could not be cut short,
+    so a big quiescence tree at depth 1 took up to 38 s at level 1. It now
+    stops once a root move has a score (that move is played).
+  Checks: `chess-rules` plays all 42 lines on the 1802: 420 positions all
+  found, 866 entries tried all legal, each line's move among its
+  position's entries; 1.a4 is not found. 8 games (both inputs): 4 book
+  moves a game, think times within the limits, 0 errors other than bad
+  strip frames (59 and 176, 0.1-0.23%; 3.7). Scenarios and `ttcheck` pass.
   - _Requirements: 7.5_
 - [ ] 3.7 Calibrate the TICK weights by profiling, and measure the
   nodes / s and depth per level with the transposition table on. Tune the

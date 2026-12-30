@@ -28,11 +28,14 @@ PIXLIB		= $(PIXDIR)\build\pixie_isr.obj $(PIXDIR)\build\pixie_ctl.obj \
 BLDIR		= ..\boardlib
 BLLIB		= $(BLDIR)\build\bl_ui.obj $(BLDIR)\build\bl_cpu.obj
 
-# The game's modules, the main one first (it is ORG'd at 0000).
+# The game's modules, the main one first (it is ORG'd at 0000). The book's
+# data (chess-book, not page-aligned) is linked last, after the libraries,
+# so no alignment gap follows it.
 GAME		= $(OUT_DIR)\chess-main.obj $(OUT_DIR)\chess-play.obj \
 		  $(OUT_DIR)\chess-ai.obj $(OUT_DIR)\chess-board.obj \
 		  $(OUT_DIR)\chess-moves.obj $(OUT_DIR)\chess-tables.obj \
 		  $(OUT_DIR)\chess-sprites.obj
+BOOKOBJ		= $(OUT_DIR)\chess-opening.obj $(OUT_DIR)\chess-book.obj
 
 .SUFFIXES:
 .SUFFIXES: .asm .obj
@@ -57,16 +60,20 @@ chess-tables.asm: mktables.py
 	python mktables.py
 chess-sprites.asm: mksprites.py
 	python mksprites.py
+chess-book.asm: mkbook.py book.txt mktables.py
+	python mkbook.py
 
-# The game. The program must end by 4FFF (chess-main.asm's map).
-$(OUT_DIR)\chess.hex: $(GAME) $(BLLIB) $(PIXLIB)
+# The game. The program must end by 55FF (chess-main.asm's map): checked.
+$(OUT_DIR)\chess.hex: $(GAME) $(BLLIB) $(PIXLIB) $(BOOKOBJ)
 	$(LNK) $(LDFLAGS) -o $@ $**
-	python ..\..\tools\pagecheck.py $(OUT_DIR)\chess-play.lst $(OUT_DIR)\chess-ai.lst $(OUT_DIR)\chess-board.lst $(OUT_DIR)\chess-moves.lst
+	python ..\..\tools\pagecheck.py $(OUT_DIR)\chess-play.lst $(OUT_DIR)\chess-ai.lst $(OUT_DIR)\chess-board.lst $(OUT_DIR)\chess-moves.lst $(OUT_DIR)\chess-opening.lst
+	python hexend.py $@ 55FF
 
 # The test program: ORG'd at 0000 too.
-$(OUT_DIR)\chess-test.hex: $(OUT_DIR)\chess-test.obj $(OUT_DIR)\chess-moves.obj $(OUT_DIR)\chess-board.obj $(OUT_DIR)\chess-tables.obj
+$(OUT_DIR)\chess-test.hex: $(OUT_DIR)\chess-test.obj $(OUT_DIR)\chess-moves.obj $(OUT_DIR)\chess-board.obj $(OUT_DIR)\chess-tables.obj $(BOOKOBJ)
 	$(LNK) $(LDFLAGS) -o $@ $**
-	python ..\..\tools\pagecheck.py $(OUT_DIR)\chess-moves.lst $(OUT_DIR)\chess-board.lst
+	python ..\..\tools\pagecheck.py $(OUT_DIR)\chess-moves.lst $(OUT_DIR)\chess-board.lst $(OUT_DIR)\chess-opening.lst
+	python hexend.py $@ 55FF
 
 clean:
 	@if exist "$(OUT_DIR)" rmdir /s /q "$(OUT_DIR)"

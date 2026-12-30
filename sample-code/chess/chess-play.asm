@@ -11,8 +11,8 @@
 ; through the board's orientation. Commands: keyboard T (take back) and R R
 ; (resign); keypad 00 and FF, with INPUT.
 ;
-; The game record (GREC: from, to, flags a ply) and the start position
-; (GSTART) make a take-back: the start position again, then the record
+; The game record (GREC: from, to, flags a ply) makes a take-back: the start
+; position again (SETUP_START: every game starts there), then the record
 ; replayed without the last two plies.
 ;
 ; Registers: everything except R0-R6 may change; nothing is kept in
@@ -25,7 +25,7 @@
         EXTRN   GAME_MOVE, GM_FROM, GM_TO, GM_PROMO, GM_FLAGS, MAKE_GAME
         EXTRN   GAME_STATUS, INCHECK, UI_TO_88, SQ88_TO_UI
         EXTRN   FLIPR, FLIPC, PLAYER
-        EXTRN   CPU_MOVE, TT_CLEAR      ; chess-ai
+        EXTRN   CPU_MOVE, AI_NEW_GAME   ; chess-ai
 
 END_PAUSE   EQU     120                 ; frames to look at the final board
 SHOW_MOVE   EQU     50                  ; frames the CPU's move text shows
@@ -322,14 +322,11 @@ CH_LS:  STORE   LEVEL
         RETN
 
 ; ============================================================================
-; NEW_GAME: the start position, kept in GSTART; an empty game record
+; NEW_GAME: the start position; an empty game record
 ; ============================================================================
 NEW_GAME:
-        CALL    TT_CLEAR                ; the CPU's transposition table
+        CALL    AI_NEW_GAME             ; the CPU's table and opening book
         CALL    SETUP_START
-        PTR     R8, BOARD88
-        PTR     R9, GSTART
-        CALL    COPY_POS
         LDI     0
         STORE   GRFULL
         PTR     R7, GREC_N
@@ -337,23 +334,6 @@ NEW_GAME:
         STR     R7
         INC     R7
         STR     R7
-        RETN
-
-; ---- COPY_POS: R8 -> a board (128 bytes) and its SIDE, CASTLE, EPSQ, HALF
-;      (BOARD88 then STATE+0..3, or GSTART): copied to R9 (the same layout)
-COPY_POS:
-        LDI     128
-        PLO     RC
-CP_B:   LDA     R8
-        STR     R9
-        INC     R9
-        DJNZ    RC, CP_B
-        LDI     4                       ; STATE follows BOARD88 directly
-        PLO     RC                      ;  (6380), and GSTART's state its
-CP_S:   LDA     R8                      ;  board
-        STR     R9
-        INC     R9
-        DJNZ    RC, CP_S
         RETN
 
 ; ============================================================================
@@ -685,10 +665,7 @@ TB_OK:  DEC     RC                      ; two plies fewer
         INC     R7
         GLO     RC
         STR     R7
-        PTR     R8, GSTART              ; the start position
-        PTR     R9, BOARD88
-        CALL    COPY_POS
-        CALL    INIT_STATE
+        CALL    SETUP_START             ; the start position (and INIT_STATE)
         PTR     R7, TB_P                ; replay: TB_P -> the next entry,
         LDI     HIGH(GREC)              ;  TB_N = entries left
         STR     R7

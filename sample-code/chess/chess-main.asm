@@ -12,18 +12,18 @@
 ;
 ; ---- Memory map (32K for now: the final map is task 4.1)
 ;
-;   0000-4FFF    the program: start-up, SCRT, main flow, messages; then
+;   0000-55FF    the program: start-up, SCRT, main flow, messages; then
 ;                chess-play, chess-ai, chess-board, chess-moves, the
-;                tables, the sprites, the board-game library and the Pixie
-;                library (placed by the linker). It must end by 4FFF: check
-;                "Highest address" in the link.
-;   5000-58FF    MSTACK: the move stack (chess.inc)
-;   5900-59FF    SF: the search's frames for plies 0-7, 32 bytes a ply
-;   5A00-5BFF    UNDO: the undo records, 16 bytes a ply
-;   5C00-5CFF    SF for plies 8-15 (the test program's perft frames there)
-;   5D00-60FF    HIST: the game's position keys, for repetitions
-;   6100-6183    GSTART: the game's start position, for take-backs
-;   6184-62FF    free
+;                tables, the sprites, the board-game library, the Pixie
+;                library, and last the opening book's code and data
+;                (placed by the linker). The build checks that it ends by
+;                55FF (hexend.py).
+;   5600-5BFF    MSTACK: the move stack (chess.inc)
+;   5C00-5DFF    SF: the search's frames, 32 bytes a ply, plies 0-15 (the
+;                test program's perft frames there)
+;   5E00-5EFF    UNDO: the undo records, 16 bytes a ply, 16 plies
+;   5F00-62FB    HIST: the game's position keys, for repetitions
+;   62FC-62FF    free
 ;   6300-63FF    BOARD88, STATE, CHKS (one page: chess-moves relies on it)
 ;   6400-67FB    GREC: the game record (from, to, flags a ply)
 ;   6800-6A7D    UI_LIST (UI_MOVES): the player's legal moves for the library
@@ -60,7 +60,7 @@ STACK       EQU     0x6FFF
 POLL_RATE   EQU     12
 
             PUBLIC  PIX_SCREENS, PIX_VBUF, BOARD_SCR, UI_MOVES
-            PUBLIC  BOARD88, SIDE, CASTLE, EPSQ, HALF  ; (for the harness)
+            PUBLIC  BOARD88, SIDE, CASTLE, EPSQ, HALF, HIST ; (the harness)
             EXTRN   RUN_GAME                ; chess-play
 
 ; ---- Start-up

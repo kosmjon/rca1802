@@ -27,7 +27,9 @@ use elf2::{Event, StopReason};
 use std::path::Path;
 
 const STACK: (u16, u16) = (0x6F00, 0x6FFF);
-const FREE: [(u16, u16); 1] = [(0x6184, 0x62FF)];
+const FREE: [(u16, u16); 1] = [(0x62FC, 0x62FF)];
+/// The move stack (chess.inc MSTACK..MSTACK_END): its high-water mark is reported.
+const MSTACK: (u16, u16) = (0x5600, 0x5BFF);
 const GS_NAMES: [&str; 6] = ["play", "checkmate", "stalemate", "fifty moves", "repetition", "material"];
 
 struct Errors(u32);
@@ -121,6 +123,7 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
     for &(lo, hi) in &FREE {
         h.m.poke(lo, &vec![0x5A; (hi - lo + 1) as usize]);
     }
+    h.m.poke(MSTACK.0, &vec![0x5A; (MSTACK.1 - MSTACK.0 + 1) as usize]);
     println!("chess with the {}, 32K RAM; reference perft(3) {n3}", if keyboard { "ASCII keyboard" } else { "hex keypad" });
 
     let s = |h: &H, n: &str| h.sym(n);
@@ -182,6 +185,7 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
     const LEVEL_SECS: [f64; 4] = [0.0, 5.0, 15.0, 30.0];
     let mut scenario_set = false;
     let mut hook_rng = Rng(0x2545F491);
+    let mut n_book = 0u32; // CPU moves from the book (counted with -v)
     let mut results: Vec<String> = vec![];
     let mut total = 0u64;
     let limit = 40_000_000_000u64;
@@ -426,7 +430,7 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
             // CHESS_TT=0 no transposition table; CHESS_FIXED=n search to depth n
             // with no clock; CHESS_TTFORCE=1 every table entry matches every
             // position, the table full of random bytes (forced collisions)
-            for (var, name) in [("CHESS_TT", "ai.TTON"), ("CHESS_FIXED", "ai.FIXED"), ("CHESS_TTFORCE", "ai.TTFORCE")] {
+            for (var, name) in [("CHESS_TT", "ai.TTON"), ("CHESS_FIXED", "ai.FIXED"), ("CHESS_TTFORCE", "ai.TTFORCE"), ("CHESS_BOOK", "ai.BOOKON")] {
                 if let Some(v) = std::env::var(var).ok().and_then(|v| v.parse::<u8>().ok()) {
                     let a = h.sym(name);
                     h.m.poke(a, &[v]);
@@ -449,7 +453,8 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
                 let key = crate::chess_perft::key_from_tables(&h.m, &h.syms, &p);
                 h.m.poke(st + 4, &[key as u8, (key >> 8) as u8, (key >> 16) as u8]);
                 h.m.poke(st + 20, &[0, 1]); // HISTN = 1
-                h.m.poke(0x5D00, &[key as u8, (key >> 8) as u8, (key >> 16) as u8]);
+                let hist = h.sym("HIST");
+                h.m.poke(hist, &[key as u8, (key >> 8) as u8, (key >> 16) as u8]);
                 scenario_set = true;
                 read_pos(&h)
             } else {
@@ -518,7 +523,7 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
                         std::process::exit(if ok { 0 } else { 1 });
                     }
                     if verbose {
-                        let nd = h.m.peek(nodes_at, 3); let n = nd[0] as u32 | (nd[1] as u32) << 8 | (nd[2] as u32) << 16; println!("  game {game} CPU {got} ({:.1} s, depth {}, {n} nodes)", (total - cpu_start) as f64 / CPS, h.m.peek(depth_at, 1)[0]);
+                        let nd = h.m.peek(nodes_at, 3); let n = nd[0] as u32 | (nd[1] as u32) << 8 | (nd[2] as u32) << 16; if h.byte("ai.BOOKED") != 0 { n_book += 1; println!("  game {game} CPU {got} ({:.1} s, book)", (total - cpu_start) as f64 / CPS); } else { println!("  game {game} CPU {got} ({:.1} s, depth {}, {n} nodes)", (total - cpu_start) as f64 / CPS, h.m.peek(depth_at, 1)[0]); }
                     }
                 }
             }
@@ -582,6 +587,12 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
     }
     if game <= games {
         err.add(format!("stopped in game {game} (cycle limit)"));
+    }
+    let ms = h.m.peek(MSTACK.0, (MSTACK.1 - MSTACK.0 + 1) as usize);
+    let ms_used = ms.iter().rposition(|&b| b != 0x5A).map(|i| i + 1).unwrap_or(0);
+    println!("move stack used {ms_used} of {} bytes ({} moves)", ms.len(), ms_used / 3);
+    if verbose {
+        println!("CPU moves from the book: {n_book}");
     }
     println!("results {results:?}");
     println!("player moves {n_player} (promotions {n_promo}, wrong pieces first {n_wrong}, in check {n_check}), take-backs {n_back}, CPU moves {n_cpu}");

@@ -38,7 +38,7 @@ BSAVE   EQU     0x6200                  ; the board before the search (128 bytes
         EXTRN   GEN, MAKE, UNMAKE, MOVER_IN_CHECK, KEYCALC, KEYC
         EXTRN   SETUP_START, INIT_STATE, LEGAL, LS_RESET, LCOUNT
         EXTRN   GAME_MOVE, GAME_STATUS, UI_TO_88, SQ88_TO_UI
-        EXTRN   GAME_SPRITE, GAME_OWN
+        EXTRN   GAME_SPRITE, GAME_OWN, BOOK_FIND
 
         ORG     0x0000
         DIS                             ; X = 0, P = 0, interrupts off
@@ -157,6 +157,8 @@ CMD_LOOP:
         LBZ     C_OWN
         SMI     1
         LBZ     C_CAPS
+        SMI     1
+        LBZ     C_BOOK
         LDI     0xEE                    ; an unknown command
         LBR     C_RES
 C_SETUP:
@@ -174,6 +176,9 @@ C_LEGAL:
         CALL    LS_RESET
         LOAD    LCOUNT
         LBR     C_RES
+C_BOOK: LOAD    ARG                     ; the opening book: ARG = the choice
+        CALL    BOOK_FIND               ;  -> RESULT 0 / 1 / 2, BOOKCNT,
+        LBR     C_RES                   ;  GM_FROM, GM_TO
 C_CAPS: LDI     1                       ; the legal captures and promotions only
         STORE   GENCAP                  ;  (the quiescence search's GEN mode)
         CALL    LEGAL
