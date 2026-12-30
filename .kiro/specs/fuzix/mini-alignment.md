@@ -169,6 +169,14 @@ is set. S. A device in "group n" answers when bit n of the register is set.
     status clears PE, FE, OE per the chip (PSI/ES per table).
   - Clock inputs are 16x the bit rate. The transmit shift register loads one clock
     period after the write, and THRE sets one clock later.
+- **Group select header (S, read from the Rev B schematic image).** J7 `GRP_SEL` is a
+  2 x 21 header. Its odd pins 1-39 carry the twenty group lines of J6 `GRP_EXP`; its even
+  pins 2-42 are all one net, `GROUP`, which goes through U2F (an inverter) into the
+  chip-select gate U8A. Pin 41 is ground. A jumper across a pair connects that group line
+  to `GROUP`. A jumper across 41-42 would hold `GROUP` at ground, which with active-low
+  group lines should mean "always selected": the card's counterpart of the model's
+  `group: "all"`. That position is an inference from the drawing: neither the card's
+  README nor the BOM says so. Check on the real card (validation item B9).
 - **Baud register (card logic, S):** a write (MRD low) to the odd port with BUS4
   clear asserts /CS2-inhibit: the 1854 is not selected and LATCH = TPB AND CS2 AND
   CS3 loads a 74LS174 from BUS0-3, BUS5, BUS6. A write with BUS4 set goes to the

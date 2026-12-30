@@ -68,6 +68,20 @@ With JP16 on EF2 and no cable on J9, read EF2 (a meter on the bus, or a program 
   the position that reads low, and note it; if it reads high, the BIOS waits for one key
   at each reset (the model does the same with `serial_idle` = `mark`).
 
+### B9. Can the 1854 card answer in every group?
+
+The card's group header J7 (GRP_SEL) has pin 41 on ground and pins 2-42 on one `GROUP`
+net. A jumper across 41-42 should make the card select in any group.
+
+1. Fit only a jumper across 41-42 on J7.
+2. `OUT 5` with 0F (all four groups), then `INP 7`. Repeat with 00, 01 and 08.
+
+- **Model:** `serial_1854.group` = `"all"` makes the card answer for every value of the
+  group register. The default is group 0.
+- **Record:** whether `INP 7` reads a 1854 status (bit 7 and 6 set at idle, so C0 or D0)
+  for each value. If it does, the handler need not worry which group is selected when a
+  receive interrupt arrives.
+
 ### B2. CDP1854 ES input (status bit 4)
 
 1. Drive the peer's handshake line into the card asserted, then deasserted.

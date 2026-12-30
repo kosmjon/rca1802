@@ -204,6 +204,11 @@ and behaves as before for existing configs.
   held, `boot rom`, then `format //1` (answer `YES`), `mkdir //1/os`,
   `copy //0/os/kernel //1/os/kernel`, `sys //1`; a reset without IN then boots Mini/DOS
   from the card. Drives are `//0` (the ROM disk when booted with `boot rom`) and `//1`.
+- Interrupt handler cost (done, `mini_irq.rs`; results in `mini-hardware.md`). Possible
+  next step was a bank-switching handler: done as the segment/loader/MTLINK model
+  (`mini_seg.asm`, `mini_seg.rs`; see "Segments, a loader and MTLINK" in
+  `mini-hardware.md`). Not done: relocatable segments (the test re-assembles at the
+  placed address; `asm1802` has Link/02 object output that could replace that).
 - A second CDP1854 card in another group, for a second terminal (the model has one
   `serial_1854`; it would become a list).
 - Second CF drive (group 4).

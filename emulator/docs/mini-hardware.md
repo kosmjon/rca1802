@@ -321,6 +321,86 @@ does to its EF line with no cable. S (Rev C schematic)
   the 1854 and its baud latch, the CF latch and counter and the RTC interrupt enable.
   Memory contents, the RTC time and inserted disk images are kept.
 
+## Interrupt handling for an operating system
+
+Measured with `tests/programs/mini_irq.asm` and `crates/asm1802/tests/mini_irq.rs`
+(4 MHz, so a machine cycle is 2 us): a handler takes CDP1854 receive interrupts and the
+RTC's 1/64 s tick while a main loop counts. The 1854 holds one received character, so the
+handler must read it within one character time of the interrupt. The emulated terminal
+holds the next character back when a read is late, so a stream that takes longer than
+characters x character time means the handler fell behind (a real line would overrun).
+
+| Baud | Cycles per character | Light handler: CPU taken | Heavy handler: CPU taken |
+|---|---|---|---|
+| 4800 | 1042 | 4.5% | 24.3% |
+| 9600 | 521 | 9.0% | 48.9% |
+| 19200 | 260 | 18.1% | 96.9% (keeps up, no CPU left) |
+| 38400 | 130 | 35.9% | falls behind |
+| 57600 | 87 | 53.4% | falls behind |
+
+- The light handler stores the character in a ring in common RAM and returns: about 45
+  cycles. The heavy one also saves and restores eleven registers, as a handler that calls
+  compiled code would: about 200 cycles more. Everything in the table keeps up except the
+  two "falls behind" entries, over 1000 characters with the RTC tick landing among them.
+- Plan on a fast path for the receive character that does not save the whole context, and
+  keep the baud rate at 19200 or below unless it is that fast path. A full-context
+  handler leaves almost nothing for the program at 19200.
+- The handler tries the UART first, with the group register at 0, so a received character
+  never touches the group register. The RTC acknowledgment needs group 1 for four `OUT`s
+  (about 70 cycles for the whole tick). That works if the kernel keeps group 0 selected
+  whenever interrupts are on and changes groups only with interrupts off.
+- `/INT` is not gated by the group, so any card interrupts whatever group is selected.
+- The fast path touches only common RAM, so it does not need to know which bank is in
+  the window, or to read the bank latch back. A handler that changes the bank must save
+  and restore it: with `readback` on it can read the latch; otherwise the kernel keeps a
+  shadow copy in common RAM, updated with interrupts off.
+- 19200 baud is the working choice for the Mini (decision recorded here).
+
+## Segments, a loader and MTLINK
+
+`tests/programs/mini_seg.asm`, `mini_seg.inc` and `crates/asm1802/tests/mini_seg.rs`
+model code cut into segments numbered 0 to 255 and placed in banks by a loader. A
+segment never holds a bank number or another segment's address. It calls another with
+
+```
+            SEP R4
+            DB segment,entry
+```
+
+and returns with `SEP R5`. R4 is MTCALL and R5 is MTRET, both in common RAM (the stack
+too), so they run whichever bank is mapped.
+
+**Tables.** The loader fills these in common RAM, one byte per segment in a page each:
+`SEGBANK` (0 = in common RAM, otherwise the enable bit plus the bank), `SEGBASEHI`,
+`SEGBASELO`, `ENTPTRHI` and `ENTPTRLO`. The last two point into `ENTAREA`, which holds
+each segment's entry offsets (two bytes, high first), counted from the start of the
+segment. A segment is therefore placed anywhere and the table says where.
+
+**Call.** MTCALL pushes the caller's R6 and bank, reads the segment and entry, finds the
+address from the tables, writes the shadow copy of the latch, then the latch, and enters
+the segment. MTRET reads the frame through a second pointer, pops it, and switches back
+the same way. A segment in common RAM costs no bank change.
+
+**Order matters.** The copy must be written before the latch. The interrupt routine
+restores the bank from the copy (or from the latch, with `readback`). If an interrupt
+lands between the two writes, the copy-first order restores the bank that is now
+current. The latch-first order restores the old one under running code. With
+`WRONGORDER` the test run stalls with mismatches, so the order is checked, not assumed.
+
+**Interrupt routine.** The receive path saves the current bank, selects bank 7, stores
+the character in the ring at F000, and puts the bank back. It leaves M(R2) alone, so a
+call frame being built just above it is safe.
+
+**Loader.** First-fit decreasing over common RAM (1000-6FFF) and banks 1-7, after the
+pinned segments. Each segment is assembled at the address it was given, because the
+1802 code is not position independent; a real tool would relocate. The test runs eleven
+segments under two packings (two banks of 32 KiB, then 12 KiB banks with segment 255
+pinned to bank 5 and segment 1 to common RAM) and the same sources pass both, with a
+stream of 1500 characters arriving at 19200 baud and the RTC ticking.
+
+**Cost** (machine cycles, 8 clocks each, a call and its return, no interrupts): 168 for a
+segment in common RAM, 191 for one in a bank. A bank change adds about 23 cycles.
+
 ## Differences from the generic Fuzix devices (`fuzix.json`)
 
 | Service | `fuzix.json` | 1802/Mini |
