@@ -8,8 +8,11 @@
 #     cargo run --release -p elf2 --example boardgame -- chess
 # Build with:  nmake   (or: nmake clean)
 #
-# Modules are assembled without -r (no link-time relaxation), each starting
-# on a page, so tools/pagecheck.py can check their short branches.
+# Modules are assembled without -r (no link-time relaxation). The chess code
+# modules are not page-aligned (they use long branches only); after each link
+# tools/pagecheck.py --map checks every short branch (the libraries') at its
+# final address, from the objects in link order. Only the tables (ZOB, ALIGN),
+# the sprites (one page) and the libraries are page-aligned.
 
 TLDIR1  	= $(USERPROFILE)\git\rca1802\emulator\target\debug
 AS     	 	= $(TLDIR1)\asm1802.exe
@@ -66,13 +69,13 @@ chess-book.asm: mkbook.py book.txt mktables.py
 # The game. The program must end by 55FF (chess-main.asm's map): checked.
 $(OUT_DIR)\chess.hex: $(GAME) $(BLLIB) $(PIXLIB) $(BOOKOBJ)
 	$(LNK) $(LDFLAGS) -o $@ $**
-	python ..\..\tools\pagecheck.py $(OUT_DIR)\chess-play.lst $(OUT_DIR)\chess-ai.lst $(OUT_DIR)\chess-board.lst $(OUT_DIR)\chess-moves.lst $(OUT_DIR)\chess-opening.lst
+	python ..\..\tools\pagecheck.py --map $**
 	python hexend.py $@ 55FF
 
 # The test program: ORG'd at 0000 too.
 $(OUT_DIR)\chess-test.hex: $(OUT_DIR)\chess-test.obj $(OUT_DIR)\chess-moves.obj $(OUT_DIR)\chess-board.obj $(OUT_DIR)\chess-tables.obj $(BOOKOBJ)
 	$(LNK) $(LDFLAGS) -o $@ $**
-	python ..\..\tools\pagecheck.py $(OUT_DIR)\chess-moves.lst $(OUT_DIR)\chess-board.lst $(OUT_DIR)\chess-opening.lst
+	python ..\..\tools\pagecheck.py --map $**
 	python hexend.py $@ 55FF
 
 clean:

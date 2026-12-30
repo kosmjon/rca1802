@@ -25,7 +25,6 @@
         EXTRN   GEN, MAKE, UNMAKE, ATTACKED, MOVER_IN_CHECK, KEYCALC, KEYC
         EXTRN   PIX_REARM
 
-        PROCALIGN PAGE
         PROC    CHESS_BOARD
         PUBLIC  SETUP_START, INIT_STATE, LEGAL, LSTART, LCOUNT
         PUBLIC  GAME_MOVE, GM_FROM, GM_TO, GM_PROMO, GAME_STATUS, INCHECK
@@ -42,7 +41,7 @@ SETUP_START:
 SS_CLR: LDI     0
         STR     R8
         INC     R8
-        DJNZ    RC, SS_CLR
+        LDJNZ   RC, SS_CLR
         PTR     R8, BOARD88             ; the back ranks and the pawns
         PTR     R9, BOARD88+0x70
         PTR     RA, BACKRANK
@@ -68,7 +67,7 @@ SS_BACK:
         INC     R8
         INC     R9
         INC     RA
-        DJNZ    RC, SS_BACK
+        LDJNZ   RC, SS_BACK
         LDI     0
         STORE   SIDE
         STORE   HALF

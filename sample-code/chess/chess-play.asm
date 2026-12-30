@@ -37,7 +37,6 @@ KEY_T       EQU     0x54
 KEY_W       EQU     0x57
 KEY_ENTER   EQU     0x0D
 
-        PROCALIGN PAGE
         PROC    CHESS_PLAY
         PUBLIC  RUN_GAME, LEVEL, GREC_N
 

@@ -140,7 +140,6 @@ RECB    MACRO   K
         LDN     RA
         ENDM
 
-        PROCALIGN PAGE
         PROC    CHESS_AI
         PUBLIC  CPU_MOVE, AI_NEW_GAME
 

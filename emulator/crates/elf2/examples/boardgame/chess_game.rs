@@ -27,7 +27,10 @@ use elf2::{Event, StopReason};
 use std::path::Path;
 
 const STACK: (u16, u16) = (0x6F00, 0x6FFF);
-const FREE: [(u16, u16); 1] = [(0x62FC, 0x62FF)];
+/// The memory map's unused bytes (chess-main.asm): nothing may write them.
+const FREE: [(u16, u16); 3] = [(0x62FC, 0x62FF), (0x67FC, 0x67FF), (0x6A7E, 0x6A7F)];
+/// The RAM size of the final map (chess-main.asm): 32K, 0000-7FFF.
+const RAM: u32 = 32768;
 /// The move stack (chess.inc MSTACK..MSTACK_END): its high-water mark is reported.
 const MSTACK: (u16, u16) = (0x5600, 0x5BFF);
 const GS_NAMES: [&str; 6] = ["play", "checkmate", "stalemate", "fifty moves", "repetition", "material"];
@@ -118,13 +121,13 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
             ("board", "chess-board.lst", "CHESS_BOARD"),
         ],
     );
-    let mut h = H::new(emu, &build, "chess.hex", 32768, syms, keyboard);
+    let mut h = H::new(emu, &build, "chess.hex", RAM, syms, keyboard);
     h.m.poke(STACK.0, &vec![0xA5; (STACK.1 - STACK.0 + 1) as usize]);
     for &(lo, hi) in &FREE {
         h.m.poke(lo, &vec![0x5A; (hi - lo + 1) as usize]);
     }
     h.m.poke(MSTACK.0, &vec![0x5A; (MSTACK.1 - MSTACK.0 + 1) as usize]);
-    println!("chess with the {}, 32K RAM; reference perft(3) {n3}", if keyboard { "ASCII keyboard" } else { "hex keypad" });
+    println!("chess with the {}, {}K RAM; reference perft(3) {n3}", if keyboard { "ASCII keyboard" } else { "hex keypad" }, RAM / 1024);
 
     let s = |h: &H, n: &str| h.sym(n);
     let (nodes_at, depth_at) = (s(&h, "ai.NODES"), s(&h, "ai.DONE_DEPTH"));
@@ -619,7 +622,7 @@ fn profile_turn(h: &mut H, stop: u16) -> ! {
         }
     }
     let routines: [(&str, &[&str]); 3] = [
-        ("ai", &["CPU_MOVE", "TAKE_ROOT", "FRAME", "SEARCH", "SETUP_CHILD", "CLOCK", "PVAL", "EVAL_ROOT", "GAIN", "ISCAP", "KEYOF", "SWAP3", "PARTITION", "FILTER_Q", "SELECT", "ROOT_PV"]),
+        ("ai", &["CPU_MOVE", "TAKE_ROOT", "FRAME", "SEARCH", "SETUP_CHILD", "CLOCK", "PVAL", "EVAL_ROOT", "GAIN", "ISCAP", "KEYOF", "SWAP3", "PARTITION", "FILTER_Q", "SELECT", "HASH_FIRST", "TT_ADDR", "TT_PROBE", "TT_STORE", "MATE_CLASS"]),
         ("moves", &["GEN", "G_STEPS", "ATT0", "ATTACKED", "MOVER_IN_CHECK", "MAKE", "UNMAKE", "KEYCALC"]),
         ("cpu", &["BL_POLL", "BL_SPIN_TICK", "BL_RUNOUT", "BL_THINK_BEGIN", "BL_THINK_END"]),
     ];

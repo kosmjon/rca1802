@@ -362,10 +362,28 @@ task. Requirement numbers refer to `requirements.md`; sections to
 
 ## Phase 4: memory and tuning
 
-- [ ] 4.1 Fix the memory map (target 28K, with the book and the table):
+- [x] 4.1 Fix the memory map (target 28K, with the book and the table):
   - document it in the main module;
   - the build checks the program's end against its area;
   - test at the chosen RAM size in the harness.
+  As built: the final map is 32K (agreed; the 28K aim isn't reachable: the
+  RAM areas take 10.5K, 4K of it the transposition table, and the program
+  21K). `chess-main.asm` has the map: the program 0000-55FF (it ends at
+  54F4, 267 bytes free), the RAM areas 5600-7FFF with each area's range and
+  the unused bytes (62FC-62FF, 67FC-67FF, 6A7E-6A7F).
+  - Program room: chess-play, chess-ai, chess-board and chess-moves are no
+    longer page-aligned (they use long branches only; chess-board's two
+    `DJNZ` became `LDJNZ`), which saved a page (from 11 bytes free to 267).
+    The build now checks short branches at their final addresses with
+    `pagecheck --map` over the linked objects (its placement matches
+    Link/02's), not the module listings.
+  - The build checks the program's end (`hexend.py`, 55FF) for the game and
+    the test program.
+  - The harness runs the game in 32K (`RAM` in `chess_game.rs`), checks
+    the unused bytes stay unwritten and the stack stays in its page, and
+    reports the move stack's high-water mark (315-471 of 1536 bytes seen).
+  Checks: rules, perft(3), 10 scenarios, `ttcheck` and 8 games (both
+  inputs) pass; the only errors are the bad strip frames (3.7).
   - _Requirements: 8.1, 8.2_
 - [ ] 4.2 Optional: killer moves (2 per ply), and a larger transposition
   table if the map leaves room under 32K, if the phase 3 measurements show
