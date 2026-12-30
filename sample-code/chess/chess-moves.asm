@@ -260,7 +260,7 @@ G_EMPTY:                                ; a square without a piece of ours
         TICKL   4                       ;  ticks at once (a piece of ours
         LBR     G_NEXT                  ;  ticks when its moves are made)
 G_THEIRS:
-        TICKL   5
+        TICKL   4
 G_NEXT: INC     RA                      ; the next square: file + 1, past
         GLO     RA                      ;  file h to the next rank
         ANI     0x08
@@ -396,12 +396,13 @@ GS_RAY: GLO     R8
         ADDMV   0                       ; a capture: stop
         LBR     GS_NEXT
 GS_EMPTY:
+        TICKL   6                       ; (each empty square of a ray)
         GLO     RF                      ; (captures only: just walk on)
         LBNZ    GS_RAY
         ADDMV   0
         LBR     GS_RAY
 GS_NEXT:
-        TICKL   7
+        TICKL   6
         INC     RB
         LDJNZ   RC, GS_DIR
         LBR     G_NEXT
@@ -737,7 +738,7 @@ MC_YES:
         LDI     1
         RETN
 MC_FULL:
-        TICKL   14
+        TICKL   15
         GLO     RE                      ; (ATTACKED returns to our caller)
         LBR     ATTACKED
 
@@ -1127,7 +1128,7 @@ UM_NOC: GLO     RA                      ; a king move: its square back
         GLO     RB
         STR     R7
 UM_NOK:
-        TICKL   12
+        TICKL   13
         SPTR    CASTLE                  ; the state back: CASTLE, EPSQ,
         LDA     RC                      ;  HALF, KEY
         STR     R7

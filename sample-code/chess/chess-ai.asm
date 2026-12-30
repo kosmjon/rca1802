@@ -508,7 +508,7 @@ S_QF:   LD16    RC, R9, SF_MBASE
         LD16    RC, R9, SF_MBASE
         ST16    RC, R9, SF_SELS
 ; ---- The move loop
-S_NEXT: TICKL   24
+S_NEXT: TICKL   21
         LOAD    PLY
         CALL    FRAME
         LD16    RB, R9, SF_MPTR
@@ -580,6 +580,7 @@ S_LEGAL:
         FLD     RA, R9, SF_FOUND
         LDI     1
         STR     RA
+        TICKL   29                      ; (a new best move recorded)
         LD16    RC, R9, SF_ALPHA
         SGE     RC, RB
         LBDF    S_NEXT                  ; (not above alpha)
@@ -615,8 +616,10 @@ S_STALE:
 S_FINF: LD16    RB, R9, SF_BEST
 S_STORE:                                ; a full node's result goes in the
         CALL    TT_STORE                ;  transposition table
+        TICKL   4                      ; (the full node's exit path)
         LBR     S_EXIT
-S_FIN:  LD16    RB, R9, SF_BEST
+S_FIN:  TICKL   28                      ; (a quiescence node's end)
+        LD16    RB, R9, SF_BEST
 ; RB = the score: drop this node's moves, return it
 S_EXIT: LOAD    PLY
         CALL    FRAME
@@ -627,7 +630,7 @@ S_EXIT: LOAD    PLY
         INC     R7
         GLO     RC
         STR     R7
-        TICKL   38                      ; (a node's exit)
+        TICKL   17                      ; (a node's exit)
 S_RET:  PTR     R7, RETV
         GHI     RB
         STR     R7
@@ -791,6 +794,7 @@ PV_S:   PHI     RB
 
 ; ---- EVAL_ROOT: ROOTEVAL = the position's score for the side to move
 EVAL_ROOT:
+        TICKL   30                      ; (CPU_MOVE's set-up before it)
         LDI     0
         PHI     RC
         PLO     RC
@@ -817,9 +821,9 @@ EV_SQ:  LDI     HIGH(BOARD88)
         LBR     EV_NEXT
 EV_THEM:
         SUB16M  RC, RB
-        TICKL   49
+        TICKL   27
         LBR     EV_NEXT
-EV_E:   TICKL   4                       ; an empty square
+EV_E:   TICKL   3                       ; an empty square
 EV_NEXT:
         INC     R9                      ; the next square (skip 0x88 gaps)
         GLO     R9
@@ -1021,7 +1025,7 @@ PT_L:   UGE     RA, RB
         LBZ     PT_NEXT
         CALL    SWAP3
         ADD16I  R9, 3
-        TICKL   31                      ; (a capture: the swap's path)
+        TICKL   32                      ; (a capture: the swap's path)
         ADD16I  RA, 3
         LBR     PT_L
 PT_NEXT:
@@ -1352,7 +1356,7 @@ TS_MP:  LOAD    PLY                     ; a mate for: + ply
         GHI     RC
         ADCI    0
         PHI     RC
-TS_ADJ: TICKL   84
+TS_ADJ: TICKL   63
         CALL    TT_ADDR                 ; R8 -> the entry
         GHI     R8
         PHI     RA
@@ -1427,9 +1431,12 @@ TC_L:   LDI     0
         RETN
 
 ; ---- Variables ---------------------------------------------------------------
-LIMITS:     DW  300, 900, 1800          ; frames (60 a second) a search may
-STOPS:      DW  100, 300, 600           ;  take, by level; no new iteration
-                                        ;  after
+LIMITS:     DW  130, 730, 1630          ; frames (61 a second) a search may
+STOPS:      DW  43, 243, 543            ;  take, by level, and no new iteration
+                                        ;  after a third of that. A turn has
+                                        ;  about 170 frames more (the strip
+                                        ;  drawn, the move shown, the replay),
+                                        ;  so turns take about 5, 15 and 30 s
 LIMIT:      DW  0                       ; this search's
 STOPAT:     DW  0
 ELAPSED:    DW  0                       ; frames since the search began

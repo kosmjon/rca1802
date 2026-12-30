@@ -38,7 +38,7 @@ BOOK_FIND:
         PLO     RA
 ; ---- binary search: the first entry whose key isn't below KEY
 BF_LOOP:
-        TICKL   30
+        TICKL   33
         GLO     RA                      ; lo < hi?
         STR     R2
         GLO     R9
@@ -90,7 +90,7 @@ BF_FOUND:
         GHI     RA
         SMB
         PHI     RA
-BF_CNT: TICKL   20
+BF_CNT: TICKL   23
         GLO     RA
         LBNZ    BF_CMORE
         GHI     RA
@@ -147,7 +147,7 @@ BF_MOD: SM
         PHI     RC
         LOAD    BKTO
         PLO     RC
-BF_LEG: TICKL   10
+BF_LEG: TICKL   7
         GLO     RB
         LBZ     BF_ILLEGAL
         DEC     RB

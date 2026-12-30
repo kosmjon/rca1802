@@ -20,9 +20,17 @@ MIN_N = 5
 here = os.path.dirname(os.path.abspath(__file__))
 pat = re.compile(r"(chess-\w+\.asm):(\d+) now (\w+)\s+n\s+(\d+)\s+mean\s+(\d+)")
 changes = {}
+# optional: python applyticks.py LOG FILE[:LINE] ... -- only those sites
+only = sys.argv[2:]
+
+
+def wanted(f, no):
+    return not only or any(o == f or o == f"{f}:{no}" for o in only)
+
+
 for line in open(sys.argv[1], errors="replace"):
     m = pat.search(line)
-    if m and int(m.group(4)) >= MIN_N:
+    if m and int(m.group(4)) >= MIN_N and wanted(m.group(1), m.group(2)):
         weight = max(1, min(255, round(int(m.group(5)) / 10)))
         changes.setdefault(m.group(1), []).append((int(m.group(2)), m.group(3), weight))
 for name, items in changes.items():

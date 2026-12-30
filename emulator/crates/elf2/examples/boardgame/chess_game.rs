@@ -119,6 +119,7 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
             ("cpu", "../../boardlib/build/bl_cpu.lst", "BL_CPU"),
             ("moves", "chess-moves.lst", "CHESS_MOVES"),
             ("board", "chess-board.lst", "CHESS_BOARD"),
+            ("opening", "chess-opening.lst", "CHESS_OPENING"),
         ],
     );
     let mut h = H::new(emu, &build, "chess.hex", RAM, syms, keyboard);
@@ -306,7 +307,11 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
             continue;
         }
         if pc == bp_level {
-            let lv = 1 + rng.below(3) as u8;
+            let mut lv = 1 + rng.below(3) as u8;
+            // CHESS_LEVEL=n: every game at that level (for timing and depth)
+            if let Some(v) = std::env::var("CHESS_LEVEL").ok().and_then(|v| v.parse::<u8>().ok()).filter(|v| (1..=3).contains(v)) {
+                lv = v;
+            }
             level = lv;
             get_key(&mut h, b'0' + lv, Some(lv));
             continue;
@@ -434,9 +439,6 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
             continue;
         }
         if pc == bp_cpu {
-            if profile_turn_no == Some(n_cpu + 1) {
-                profile_turn(&mut h, bp_cpu_board);
-            }
             // test hooks of the CPU's search (chess-ai.asm), set before each CPU turn:
             // CHESS_TT=0 no transposition table; CHESS_FIXED=n search to depth n
             // with no clock; CHESS_TTFORCE=1 every table entry matches every
@@ -471,6 +473,11 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
             } else {
                 pos
             };
+            // (after the hooks and a scenario's position: a scenario with the
+            // start position and White to move profiles a book move)
+            if profile_turn_no == Some(n_cpu + 1) {
+                profile_turn(&mut h, bp_cpu_board);
+            }
             if line.last() != Some(&pos) {
                 line.push(pos.clone());
             }
@@ -538,7 +545,7 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
                         }
                     }
                     if verbose {
-                        let nd = h.m.peek(nodes_at, 3); let n = nd[0] as u32 | (nd[1] as u32) << 8 | (nd[2] as u32) << 16; if h.byte("ai.BOOKED") != 0 { n_book += 1; println!("  game {game} CPU {got} ({:.1} s, book)", (total - cpu_start) as f64 / CPS); } else { println!("  game {game} CPU {got} ({:.1} s, depth {}, {n} nodes)", (total - cpu_start) as f64 / CPS, h.m.peek(depth_at, 1)[0]); }
+                        let nd = h.m.peek(nodes_at, 3); let n = nd[0] as u32 | (nd[1] as u32) << 8 | (nd[2] as u32) << 16; if h.byte("ai.BOOKED") != 0 { n_book += 1; println!("  game {game} level {level} CPU {got} ({:.1} s, book)", (total - cpu_start) as f64 / CPS); } else { println!("  game {game} level {level} CPU {got} ({:.1} s, depth {}, {n} nodes)", (total - cpu_start) as f64 / CPS, h.m.peek(depth_at, 1)[0]); }
                     }
                 }
             }
@@ -652,7 +659,7 @@ fn profile_turn(h: &mut H, stop: u16) -> ! {
     // a comment line, ahead of its expansion)
     let build = crate::harness::emulator_dir().join("../sample-code/chess/build");
     let mut ticks: HashMap<u16, String> = HashMap::new();
-    for (key, lst, asm) in [("ai", "chess-ai.lst", "chess-ai.asm"), ("moves", "chess-moves.lst", "chess-moves.asm"), ("board", "chess-board.lst", "chess-board.asm")] {
+    for (key, lst, asm) in [("ai", "chess-ai.lst", "chess-ai.asm"), ("moves", "chess-moves.lst", "chess-moves.asm"), ("board", "chess-board.lst", "chess-board.asm"), ("opening", "chess-opening.lst", "chess-opening.asm")] {
         let text = std::fs::read_to_string(build.join(lst)).unwrap_or_default();
         let lines: Vec<&str> = text.lines().collect();
         for (n, a) in h.syms.labels(key) {

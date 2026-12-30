@@ -62,6 +62,7 @@ nodes. It also takes environment variables for single checks:
 | `CHESS_SCEN="FEN\|moves"` | at the first CPU turn put this position on the board and check the CPU's move against the accepted ones; `!move` entries must not be played. The CPU plays the side to move: with White to move the harness takes Black. Then exit. |
 | `CHESS_SCEN="FEN\|moves\|end"` | as above (the move checked too, if any are given), then play on: the game must end that way (`fifty moves`, `I win (mate)`, `material`, ...) |
 | `CHESS_BOOK=0`, `CHESS_TT=0`, `CHESS_FIXED=n`, `CHESS_TTFORCE=1` | the search's test hooks, set at each CPU turn: no opening book; no transposition table; exactly depth n with no clock (the think-time check is off); every table entry matches every position, with the table filled with random bytes (forced collisions) |
+| `CHESS_LEVEL=n` | every game at level n (1-3); `sample-code/chess/test/levels.bat` plays 4 games a level and summarizes think time and depth |
 | `CHESS_SHOTS=folder` | save a few frames |
 
 `sample-code/chess/test` has the batch files that use them: `scens.bat`

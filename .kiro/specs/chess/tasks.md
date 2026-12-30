@@ -358,7 +358,7 @@ task. Requirement numbers refer to `requirements.md`; sections to
   moves a game, think times within the limits, 0 errors other than bad
   strip frames (59 and 176, 0.1-0.23%; 3.7). Scenarios and `ttcheck` pass.
   - _Requirements: 7.5_
-- [ ] 3.7 Calibrate the TICK weights by profiling, and measure the
+- [x] 3.7 Calibrate the TICK weights by profiling, and measure the
   nodes / s and depth per level with the transposition table on. Tune the
   time levels.
   Tooling and a first pass are done with 3.2: `CHESS_PROFILE=n` profiles
@@ -366,11 +366,36 @@ task. Requirement numbers refer to `requirements.md`; sections to
   re-arm intervals and the stretches without a TICK);
   `sample-code/chess/applyticks.py` writes the measured weights into the
   sources (`test\calib.bat` runs a pass, `test\profturns.bat` checks other
-  turns). Re-arm intervals are 1650-3300 cycles (the window is 1400-3100);
-  a few in 10,000 land late. Left: calibrate again once the transposition
-  table changes the paths, and trim the late tail (the sites with the
-  most spread: the slider direction TICK in `GEN`, `PARTITION`, a node's
-  exit).
+  turns).
+  Done (with the table and the book on):
+  - New TICKs where one site's paths differed most: each empty square of
+    a slider's ray, a full node's exit after the table store and a
+    quiescence node's end apart, a new best move recorded, `EVAL_ROOT`'s
+    entry (it absorbed `CPU_MOVE`'s set-up). The book's TICKs were
+    calibrated from a book move (`CHESS_SCEN` with the start position now
+    works with `CHESS_PROFILE`; `applyticks.py LOG FILE` limits it to one
+    file). The profiler knows `chess-opening` now.
+  - Re-arm intervals in a profiled turn: 1630-3060 cycles, 0 of 1801
+    outside the window. Bad strip frames in 12 games: 11 of about 165,000
+    (0.007%, down from 0.11-0.15%), most a few frames into a turn.
+  - Levels: a turn has about 2.8 s besides the search (the strip drawn,
+    the move shown, the replay), so the search limits are now 130, 730 and
+    1630 frames (a third of that for a new iteration). Measured
+    (`test\levels.bat`, 4 games a level; turn times include the display):
+
+    | level | turn time, median / max | depth reached (turns) |
+    |---|---|---|
+    | 1 | 3.8 / 5.6 s | 1: 130, cut in depth 1: 19 |
+    | 2 | 14.9 / 15.7 s | 1: 61, 2: 21 |
+    | 3 | 21.1 / 30.6 s | 1: 21, 2: 44, 3: 4 |
+
+    About 15-20 nodes a second over a whole turn (20-35 during the search
+    itself). Level 1 now often stops inside depth 1 (the best root move
+    scored so far is played): the price of 5 s turns.
+  - `CHESS_LEVEL=n` plays every game at one level; `test\levels.py`
+    summarizes the `-v` lines (which now show the level).
+  Not reached: zero bad frames. The harness still reports any, so a full
+  run ends with ERRORS 1 for a handful of frames.
   - _Requirements: 7.3, 7.6_
 
 ## Phase 4: memory and tuning
