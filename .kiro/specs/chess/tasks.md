@@ -256,12 +256,25 @@ task. Requirement numbers refer to `requirements.md`; sections to
   0 errors other than the bad strip frames of 3.7 (33 and 38 of about 60,000
   frames).
   - _Requirements: 5.1-5.3, 6.3-6.7, 7.3, 7.6_
-- [ ] 3.4 Mate-in-one and hanging-piece test positions: the CPU finds the
+- [x] 3.4 Mate-in-one and hanging-piece test positions: the CPU finds the
   mate, and doesn't leave a piece where quiescence sees it lost.
-  Started with 3.2: `sample-code/chess/test/scens.bat` (the harness's
-  `CHESS_SCEN="FEN|moves"`) passes 6 scenarios. Still to do: more
-  positions (a mate in one for White, the CPU's king in check, castling
-  and en passant answers, a piece left hanging at the horizon).
+  As built: `sample-code/chess/test/scens.bat` runs 17 positions through
+  the harness (`CHESS_SCEN="FEN|moves[|end]"`; a FEN with White to move
+  makes the harness take Black, so the CPU plays White). All pass:
+  - mates in one: rook and queen for Black, Qh8# / Qb7# for White, and
+    mate by castling for each side (O-O, the rook checks along the back
+    rank), each also played on to the game's end ("I win (mate)");
+  - material: a free queen, a promotion, a poisoned pawn (Qxd4 refused),
+    an attacked queen moved to a safe square, en passant taking a free pawn;
+  - pieces left en prise: a bishop attacked by a pawn (it takes the pawn),
+    a rook attacked by a knight and defended by a pawn (it moves away);
+    king and pawn moves that would leave them are refused;
+  - the CPU's king in check (it takes the checking queen), no stalemate
+    of a won position;
+  - game ends the CPU reaches: its mate, the fifty-move draw, material.
+  A scenario with an end now also checks the CPU's first move. The
+  reported score is the last completed depth's (`BESTSC`), not the last
+  value returned by an aborted search.
   - _Requirements: 7.4_
 - [x] 3.5 Transposition table:
   - 512 � 8-byte entries; probe, cutoffs and the best move first;

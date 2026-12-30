@@ -187,6 +187,7 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
     let mut slowest = [0.0f64; 4];
     const LEVEL_SECS: [f64; 4] = [0.0, 5.0, 15.0, 30.0];
     let mut scenario_set = false;
+    let mut scen_checked = false; // the CPU's first move in the scenario checked
     let mut hook_rng = Rng(0x2545F491);
     let mut n_book = 0u32; // CPU moves from the book (counted with -v)
     let mut results: Vec<String> = vec![];
@@ -282,6 +283,13 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
         if pc == bp_side {
             // ---- a new game: White in odd games, Black in even ones
             player = if game % 2 == 1 { 0 } else { 8 };
+            // a scenario with White to move: the harness takes Black, so the
+            // CPU (White) moves first
+            if let Some((f, _)) = &scenario {
+                if f.split_whitespace().nth(1) == Some("w") {
+                    player = 8;
+                }
+            }
             let (kb, kp) = match (player, rng.below(3)) {
                 (0, 0) => (b'\r', None),
                 (0, 1) => (b'W', Some(1)),
@@ -505,7 +513,8 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
                     if secs > LEVEL_SECS[level as usize] + 6.0 && std::env::var("CHESS_FIXED").is_err() {
                         err.add(format!("game {game}: a CPU turn took {secs:.1} s at level {level} (limit {} s)", LEVEL_SECS[level as usize]));
                     }
-                    if let (Some((f, want)), None) = (&scenario, &scen_end) {
+                    if let (Some((f, want)), false) = (&scenario, scen_checked) {
+                        scen_checked = true;
                         let sqn = |s: u8| format!("{}{}", (b'a' + (s & 7)) as char, (b'1' + (s >> 4)) as char);
                         let promo = match m.2 & 7 {
                             2 => "n",
@@ -520,10 +529,13 @@ pub fn run(emu: &Path, keyboard: bool, seed: u32, games: u32, verbose: bool) -> 
                         // "move": accepted; "!move": must not be played
                         let accepted: Vec<&String> = want.iter().filter(|w| !w.starts_with('!')).collect();
                         let ok = !want.iter().any(|w| w.strip_prefix('!') == Some(name.as_str())) && (accepted.is_empty() || accepted.iter().any(|w| **w == name));
-                        let rv = h.m.peek(h.sym("ai.RETV"), 2);
+                        let rv = h.m.peek(h.sym("ai.BESTSC"), 2); // the last completed depth's
                         let score = i16::from_be_bytes([rv[0], rv[1]]);
                         println!("scenario {f}: the CPU played {name} (depth {}, {n} nodes, score {score}), accepted {want:?}: {}", h.m.peek(depth_at, 1)[0], if ok { "ok" } else { "FAIL" });
-                        std::process::exit(if ok { 0 } else { 1 });
+                        // with a game end to reach, play on (unless the move was wrong)
+                        if scen_end.is_none() || !ok {
+                            std::process::exit(if ok { 0 } else { 1 });
+                        }
                     }
                     if verbose {
                         let nd = h.m.peek(nodes_at, 3); let n = nd[0] as u32 | (nd[1] as u32) << 8 | (nd[2] as u32) << 16; if h.byte("ai.BOOKED") != 0 { n_book += 1; println!("  game {game} CPU {got} ({:.1} s, book)", (total - cpu_start) as f64 / CPS); } else { println!("  game {game} CPU {got} ({:.1} s, depth {}, {n} nodes)", (total - cpu_start) as f64 / CPS, h.m.peek(depth_at, 1)[0]); }

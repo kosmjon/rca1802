@@ -958,8 +958,12 @@ fn cond_line(text: &str) -> Option<CondLine<'_>> {
     let trimmed = text.trim_start();
     let mut parts = trimmed.splitn(2, [' ', '\t']);
     let word = parts.next().unwrap_or("");
-    // Like the other directives, each may be written with a leading dot.
-    let up = word.strip_prefix('.').unwrap_or(word).to_ascii_uppercase();
+    // Like the other directives, each may be written with a leading dot, or
+    // with a leading `#` (C preprocessor style: `#ifdef`, `#endif`, ...).
+    let up = word
+        .strip_prefix(['.', '#'])
+        .unwrap_or(word)
+        .to_ascii_uppercase();
     let rest = parts.next().unwrap_or("");
     let arg = rest
         .trim()

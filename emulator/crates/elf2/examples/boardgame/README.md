@@ -59,8 +59,8 @@ nodes. It also takes environment variables for single checks:
 | Variable | |
 |---|---|
 | `CHESS_PROFILE=n` | profile CPU turn n (the n-th overall): machine cycles by routine, each TICK site's source line, mean, spread and weight (the cycles since the previous TICK, in 10-cycle units), the longest stretches without a TICK, and the strip re-arm intervals (display off to on, window 1400-3100). Then exit. |
-| `CHESS_SCEN="FEN\|moves"` | at the first CPU turn put this position on the board (Black to move: the harness plays White in game 1) and check the CPU's move against the accepted ones; `!move` entries must not be played. Then exit. |
-| `CHESS_SCEN="FEN\|moves\|end"` | as above, then play on: the game must end that way (`fifty moves`, `I win (mate)`, `material`, ...) |
+| `CHESS_SCEN="FEN\|moves"` | at the first CPU turn put this position on the board and check the CPU's move against the accepted ones; `!move` entries must not be played. The CPU plays the side to move: with White to move the harness takes Black. Then exit. |
+| `CHESS_SCEN="FEN\|moves\|end"` | as above (the move checked too, if any are given), then play on: the game must end that way (`fifty moves`, `I win (mate)`, `material`, ...) |
 | `CHESS_BOOK=0`, `CHESS_TT=0`, `CHESS_FIXED=n`, `CHESS_TTFORCE=1` | the search's test hooks, set at each CPU turn: no opening book; no transposition table; exactly depth n with no clock (the think-time check is off); every table entry matches every position, with the table filled with random bytes (forced collisions) |
 | `CHESS_SHOTS=folder` | save a few frames |
 

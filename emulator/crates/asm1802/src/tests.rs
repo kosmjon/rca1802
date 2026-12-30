@@ -497,6 +497,12 @@ fn rca_fig_forth_syntax() {
 }
 
 #[test]
+fn conditional_directives_accept_a_leading_hash() {
+    let a = asm("#define FOO\n#ifdef FOO\n DB 1\n#else\n DB 2\n#endif\n#ifndef FOO\n DB 3\n#else\n DB 4\n#endif\n");
+    assert_eq!(a.to_bin().unwrap().1, [1, 4]);
+}
+
+#[test]
 fn conditional_assembly() {
     // IFDEF true branch, IFNDEF false branch skipped.
     let a = asm("    DEFINE FOO\n    IFDEF FOO\n    DB 1\n    ELSE\n    DB 2\n    ENDIF\n    IFNDEF FOO\n    DB 3\n    ELSE\n    DB 4\n    ENDIF\n");

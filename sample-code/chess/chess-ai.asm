@@ -261,6 +261,13 @@ CM_ITER:
         LOAD    ABORT
         LBNZ    CM_ABORT
         CALL    TAKE_ROOT               ; this depth's best move
+        PTR     R7, RETV                ; and score (for the harness)
+        PTR     R8, BESTSC
+        LDA     R7
+        STR     R8
+        INC     R8
+        LDN     R7
+        STR     R8
         LDI     1
         STORE   PVOK
         LOAD    ROOT_DEPTH
@@ -1434,6 +1441,7 @@ CH_MOVE:    DB  0, 0, 0                 ; the best move so far (from, to, flags)
 ROOTMSP:    DW  0                       ; the move stack at the root
 ROOTEVAL:   DW  0                       ; the root's static score
 RETV:       DW  0                       ; SEARCH's result
+BESTSC:     DW  0                       ; the last completed depth's score
 NODES:      DB  0, 0, 0                 ; nodes searched this move (low first),
 DONE_DEPTH: DB  0                       ;  and the last completed depth (the
                                         ;  harness reports both)
