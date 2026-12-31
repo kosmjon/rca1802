@@ -1,15 +1,22 @@
 ; MTSYS.M18: SCRT, the interrupt handler and the context switch. None of this is in
-; the core region (design 2.4): the handler runs as P = 1, the switch as P = 0, SCALL
+; the core region (design 2.4): the handler runs as P = 1, the switch as P = F, SCALL
 ; and SRET as P = 4 and 5, and the clock never switches a task out of any of them.
+;
+; RF is the switch's program counter, so R0 is free for DMA (the CDP1861 and the CF
+; card). Tasks never keep anything in RF: SCRT overwrites RF.1 on every call and
+; return, and a far call overwrites RF.0. Only core code (never switched out) and
+; SCALL/SRET use RF as scratch. Tasks that use DMA serialize on a resource byte.
 ;
 ; Stack convention (design 2.5): R2 points at the free byte. A push is STXD, a pop is
 ; IRX then LDX or LDXA.
 ;
 ; Frames on a parked task's stack, in push order (first push at the highest address):
 ;   kind 0 (voluntary, MTBREAK): R6 hi, R6 lo, gap, T = 23H, R3 hi, R3 lo, kind = 0
-;   kind 1 (preemptive, new task): gap, T, D, DF, R7 hi, R7 lo, R3, R6, R8, R9, RA-RF
+;   kind 1 (preemptive, new task): gap, T, D, DF, R7 hi, R7 lo, R3, R6, R8, R9, RA-RE
 ;                                  (high byte then low byte each), kind = 1
-; The saved SP in the TCB is the free byte below the kind byte.
+; R0 (DMA), R1 (interrupts), R4/R5 (SCRT, at their entry points at every switch) and
+; RF (the switch's own PC) are not saved. The saved SP in the TCB is the free byte below
+; the kind byte.
 ;
             INCLUDE "mtdefs.inc"
 ;
@@ -57,11 +64,11 @@ SRET:       SEX R2
 ; ---- The interrupt handler (design 2.8). Entered as P = 1, X = 2, IE = 0. R1 points
 ; at ISRJ between interrupts. Only the RTC interrupts in this build: its 1/64 s tick.
 ; Interrupts are off from here until the handler returns, or hands over to the switch
-; (P = 0) with interrupts on.
+; (P = F) with interrupts on.
 ;
 ; Entry:  T = (X,P) of the interrupted code
-; Exit:   RET to the interrupted code, or to SWPRE as P = 0
-; Uses:   D, DF, R7 (saved on the interrupted task's stack), R0 for a switch
+; Exit:   RET to the interrupted code, or to SWPRE as P = F
+; Uses:   D, DF, R7 (saved on the interrupted task's stack), RF for a switch
 ;
 ISR:        R2--                    ; skip M(R2): the code may use it as a temporary
             SAV                     ; T
@@ -107,7 +114,7 @@ ISRRL:      (++R7):D                ; TCB_SLICE
             R2.0+5:R7.0
             R2.1+DF:R7.1
             (R7)&#0F:D
-            D<>#03? //ISRSKIP       ; P was 0, 4 or 5
+            D<>#03? //ISRSKIP       ; P was F, 4 or 5
             R3.1-HIGH(CORE0):D
             DF=0? //ISRGO           ; below the core
             R3.1-HIGH(COREEND):D
@@ -116,10 +123,10 @@ ISRSKIP:    MTSKIP:R7
             (R7)+1:(R7)
             //ISREXIT
 ;
-ISRGO:      SWPRE:R0
+ISRGO:      SWPRE:RF
             SEX R1
-            RET                     ; X,P := the next byte (20H): P = 0, IE = 1
-            DB 0x20
+            RET                     ; X,P := the next byte (2FH): P = F, IE = 1
+            DB 0x2F
             //ISR                   ; the next interrupt starts here (R1)
 ;
 ISREXIT:    STK:R7
@@ -129,17 +136,17 @@ ISREXIT:    STK:R7
             RET
 ISRJ:       //ISR                   ; the next interrupt starts here (R1)
 ;
-; ---- The context switch (design 2.5). Runs as P = 0, X = 2, with interrupts on.
+; ---- The context switch (design 2.5). Runs as P = F, X = 2, with interrupts on.
 ;
 ; SWPRE: preemptive entry from the interrupt handler. R3 is the interrupted task's PC.
 ; SWVOL: voluntary entry from MTBREAK, with the kind 0 frame already pushed.
 ; SWREST: the restore half, entered from MTEXIT on the next task's stack.
 ; The outgoing task's bank goes into its TCB, the incoming task's bank to the port.
-; Entry:  P = 0, X = 2, R2 at the free byte below the frame
+; Entry:  P = F, X = 2, R2 at the free byte below the frame
 ; Exit:   into the next task through RET (kind 0 or 1), IE = 1
-; Uses:   R7-RA (dead or saved by the time they are used)
+; Uses:   R7-RA (dead or saved by the time they are used). Never R0
 ;
-SWPRE:      R3,R6,R8,R9,RA,RB,RC,RD,RE,RF:STK
+SWPRE:      R3,R6,R8,R9,RA,RB,RC,RD,RE:STK
             1:STK                   ; kind 1
 SWVOL:      MTSWCNT1:RA
             (RA)+1:(RA--)
@@ -162,13 +169,13 @@ SWVOL:      MTSWCNT1:RA
 ;
 ; R2 is loaded with interrupts off, so a nested interrupt never pushes onto a
 ; half-formed address (4 instructions plus the DIS and RET).
-            SEX R0
+            SEX RF
             DIS
-            DB 0x20                 ; X = 2, P = 0, IE = 0
+            DB 0x2F                 ; X = 2, P = F, IE = 0
             R8:R2
-            SEX R0
+            SEX RF
             RET
-            DB 0x20                 ; X = 2, P = 0, IE = 1
+            DB 0x2F                 ; X = 2, P = F, IE = 1
 ;
 ; The incoming task's bank: MTBANKNO first, then the port (design 3.8). R7 and R8 are
 ; free here: a kind 1 frame restores them, and MTBREAK keeps neither.
@@ -187,7 +194,7 @@ SWREST:     MTCUR:R7
             (RX++):R3.1             ; R3 = where MTBREAK resumes. R2 is on T
             RET                     ; X,P := T (23H), IE = 1
 ;
-SWKIND1:    STK:RF,RE,RD,RC,RB,RA,R9,R8,R6,R3,R7
+SWKIND1:    STK:RE,RD,RC,RB,RA,R9,R8,R6,R3,R7
             (++RX++):D              ; DF
             D>>1:D
             (RX++):D                ; D. R2 is now on T

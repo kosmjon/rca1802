@@ -12,7 +12,6 @@
 ;
             PUBLIC MTSTART
             PUBLIC MTSTARTF
-            PUBLIC MTBANK
             PUBLIC MTWAIT
             PUBLIC MTTRAP
             PROC MTSERV
@@ -20,7 +19,7 @@
 ; MTSTART: start a task. The stack top is the first byte above its stack area. The TCB
 ; takes the 11 bytes below it, and the initial frame (design 2.6) goes below the TCB:
 ;   dummy word (the caller's R6 that the final SRET pops), gap, T = 23H, D = 0, DF = 0,
-;   R7 = 0, R3 = entry, R6 = MTEXIT, R8 = parameter, R9 = entry, RA-RF = 0, kind = 1
+;   R7 = 0, R3 = entry, R6 = MTEXIT, R8 = parameter, R9 = entry, RA-RE = 0, kind = 1
 ; Entry:  D = time slice (at most SLICEMAX), R8 = parameter, delivered in R8,
 ;         R9 = entry address, RA = stack top or 0 (0 takes a page from the pool and
 ;         frees it when the task ends)
@@ -74,7 +73,7 @@ MSBUILD:    RA:R7
             RB.0:(R9--)             ; R8 = the parameter
             RC.1:(R9--)
             RC.0:(R9--)             ; R9 = the entry
-            0:(R9--)*12             ; RA-RF
+            0:(R9--)*10             ; RA-RE
             1:(R9--)                ; kind 1. R9 is the saved SP
             R7:R8
             R8+=2                   ; TCB_SP
@@ -124,25 +123,6 @@ MTSTARTF:   D:STK                   ; the slice
 MSFBAD:     TRAPSEG:R7
             R9.1:(R7)
             //MTTRAP                ; TRAPADR := the caller
-;
-; MTBANK: select the bank shown in the window, for code in common memory that reaches
-; data in a bank. MTBANKNO is written before the port, so a switch between the two
-; writes restores the new bank (design 3.8).
-; Entry:  D = the bank latch value (BANKON + bank)
-; Exit:   D = the previous value. R7-RE kept
-; Uses:   RF (RF.1 is free between SCALL and SRET: SRET reloads it from D)
-;
-MTBANK:     D:RF.0                  ; the new bank (a push would change D)
-            R7:STK
-            MTBANKNO:R7
-            (R7):RF.1               ; the old one
-            RF.0:(R7)               ; the variable first,
-            SEX R7
-            OUT P_BANK              ; then the port
-            SEX R2
-            STK:R7
-            RF.1:D
-            RETN
 ;
 ; MTWAIT: let the other tasks run until R8.1 seconds and R8.0 ticks have passed.
 ; Entry:  R8.1 = seconds, R8.0 = ticks (0 to 63; a tick is 1/64 s)

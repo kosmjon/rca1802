@@ -15,8 +15,8 @@ Each `.m18` file is one Link/02 module, except the segments. Link order is the m
 | `mtdefs.inc` | | equates: memory map, globals (0040-007F), TCB layout, jump-table slots, commands, ports, the bank card, SEGFT and FTAREA, the `FCALL` macro |
 | `mtvec.m18` | ORG | reset entry (0000), jump table (0010) |
 | `mtsys.m18` | PROC MTSYS, page-aligned | SCRT, interrupt handler, context switch (saves and restores each task's bank) |
-| `mtcore.m18` | PROC CORE0 and PROC COREEND, page-aligned | the core region: MTBREAK, MTYIELD, MTINIT, MTLINK, MTEXIT, MTRESOURCE, MTALLOC, MTPOOL, FARCALL, FRET |
-| `mtserv.m18` | PROC MTSERV | MTSTART, MTSTARTF, MTBANK, MTWAIT, MTTRAP |
+| `mtcore.m18` | PROC CORE0 and PROC COREEND, page-aligned | the core region: MTBREAK, MTYIELD, MTINIT, MTLINK, MTEXIT, MTRESOURCE, MTALLOC, MTPOOL, FARCALL, FRET, MTBANK |
+| `mtserv.m18` | PROC MTSERV | MTSTART, MTSTARTF, MTWAIT, MTTRAP |
 | `mtboot.m18` | PROC BOOT | start-up: SCRT, bank card on (bank 0), SEGFT cleared, pool, first task, 1854, RTC tick, interrupts on, then `APPMAIN` |
 | `mtstage.m18` | PROC STAGELOAD | stage-1 segment loader: staging slot to bank, function table to FTAREA, SEGFT |
 | `demo.m18` | PROC APPMAIN | the design's acceptance demo (writers sharing the console, a beeper on Q) |
@@ -62,6 +62,12 @@ Tests: `cargo test -p mol1802 --test mt1802` (in `emulator`; needs Link/02).
 
 ## Differences from the design
 
+- **R0 is free for DMA** (the CDP1861, the CF card). The switch runs as P = F with RF as
+  its program counter, instead of P = 0 with R0 (design 2.2 and 2.5). Tasks never keep
+  anything in RF: SCRT overwrites RF.1 on every call and return, a far call overwrites
+  RF.0, and the switch neither saves nor restores it (the kind 1 frame is RA-RE, not
+  RA-RF). Only core code and SCRT use RF as scratch, so MTBANK moved into the core.
+  Tasks that use DMA serialize on a resource byte with MTRESOURCE.
 - **MTYIELD** (slot `JT+24`): MTBREAK that keeps D and R7-RE. The services that wait use it.
 - **No PLLOCK.** The pool code is in the core region, so no task interleaves with it.
 - **TCB layout** is reordered (see `mtdefs.inc`); the fields are the design's.

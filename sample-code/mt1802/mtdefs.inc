@@ -18,9 +18,11 @@
 ;   4000-7FFF  page pool (task stacks)
 ;   8000-FFFF  the bank card's window (segments)
 ;
-; Register use (design 2.2): R0 switch PC, R1 interrupt PC, R2 stack (X = 2),
-; R3 task PC (P = 3), R4 SCALL, R5 SRET, R6 SCRT linkage, R7-RE scratch and task
-; registers, RF.1 SCRT's copy of D.
+; Register use (design 2.2, changed): R0 DMA (free for the CDP1861 and the CF card;
+; MT1802 never touches it), R1 interrupt PC, R2 stack (X = 2), R3 task PC (P = 3),
+; R4 SCALL, R5 SRET, R6 SCRT linkage, R7-RE scratch and task registers (kept across a
+; switch), RF the switch's PC (and RF.1 SCRT's copy of D): tasks never keep anything
+; in RF. Tasks that use DMA serialize on a resource byte (MTRESOURCE).
 ;
 ; API register mapping (design 2.7): A = D, HL = R8, DE = R9, BC = RA.
 ;

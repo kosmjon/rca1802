@@ -20,6 +20,7 @@
             EXTRN MTTRAP
 ;
             PUBLIC FARCALL
+            PUBLIC MTBANK
             PUBLIC MTBREAK
             PUBLIC MTYIELD
             PUBLIC MTINIT
@@ -36,7 +37,7 @@
 ; Entry:  as for any SCALL
 ; Exit:   resumes here when this task is next switched in. D, DF, R7-RE are whatever
 ;         the other tasks left: MTBREAK keeps no registers (use MTYIELD to keep them)
-; Uses:   R0, R6 (saved in the frame)
+; Uses:   RF (the switch's PC), R6 (saved in the frame)
 ;
 MTBREAK:    R6:STK                  ; the return address (SCALL left it in R6)
             R2--                    ; the gap byte
@@ -44,8 +45,8 @@ MTBREAK:    R6:STK                  ; the return address (SCALL left it in R6)
             HIGH(MTBRES):STK
             LOW(MTBRES):STK         ; R3 = where to resume
             0:STK                   ; kind 0
-            SWVOL:R0
-            R0:P                    ; to the switch, P = 0
+            SWVOL:RF
+            RF:P                    ; to the switch, P = F
 MTBRES:     STK:R6
             RETN
 ;
@@ -154,8 +155,8 @@ MTEXIT:     MTCUR:R8
                 ALC_FREE:D
                 @MTALLOC
             }
-            SWREST:R0
-            R0:P
+            SWREST:RF
+            RF:P
 ;
 ; MTRESOURCE: a binary semaphore in one byte (0 = free). The test and set cannot be
 ; interrupted by a task switch: this is core code.
@@ -401,6 +402,24 @@ FRET:       D:RF.1                  ; keep the callee's D
             STK:R6                  ; R6 = the caller's return (SCRT pop)
             RF.1:D                  ; D = the callee's result
             R5:P                    ; SRET: R3 := the caller's return, R6 := its R6
+;
+; MTBANK: select the bank shown in the window, for code in common memory that reaches
+; data in a bank. Core code, because it keeps values in RF (the switch's PC). The
+; variable is written before the port all the same (design 3.8).
+; Entry:  D = the bank latch value (BANKON + bank)
+; Exit:   D = the previous value. R7-RE kept
+; Uses:   RF (RF.1 is free between SCALL and SRET: SRET reloads it from D)
+MTBANK:     D:RF.0                  ; the new bank (a push would change D)
+            R7:STK
+            MTBANKNO:R7
+            (R7):RF.1               ; the old one
+            RF.0:(R7)               ; the variable first,
+            SEX R7
+            OUT P_BANK              ; then the port
+            SEX R2
+            STK:R7
+            RF.1:D
+            RETN
             ENDP
 ;
 ; The end of the core region: the first page after it.

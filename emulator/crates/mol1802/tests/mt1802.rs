@@ -278,6 +278,8 @@ fn stress_tasks_are_preempted_without_losing_registers() {
     // Neither task yields, so both progressing means the clock switched them.
     assert!(p1 > 500 && p2 > 500, "passes {p1} and {p2}");
     assert!(word(&m, MTSWCNT) > 50, "switches {}", word(&m, MTSWCNT));
+    // R0 belongs to DMA: hundreds of switches, voluntary and preemptive, never touch it.
+    assert_eq!(m.cpu().r[0], 0xD0A0, "R0 (stress.m18's R0MARK)");
 }
 
 #[test]
@@ -351,13 +353,13 @@ fn core_region_is_whole_pages_after_relaxation() {
         "MTALLOC",
         "MTPOOL",
         "FARCALL",
+        "MTBANK",
     ] {
         let a = symbol(&img, name);
         assert!((core0..coreend).contains(&a), "{name} at {a:04X}");
     }
     for name in [
-        "SCALL", "SRET", "ISRJ", "SWVOL", "SWREST", "MTSTART", "MTSTARTF", "MTBANK", "MTWAIT",
-        "MTTRAP",
+        "SCALL", "SRET", "ISRJ", "SWVOL", "SWREST", "MTSTART", "MTSTARTF", "MTWAIT", "MTTRAP",
     ] {
         let a = symbol(&img, name);
         assert!(!(core0..coreend).contains(&a), "{name} at {a:04X}");

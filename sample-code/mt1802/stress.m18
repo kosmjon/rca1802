@@ -14,6 +14,7 @@
 ;
 REC1        EQU APPDATA
 REC2        EQU APPDATA+4
+R0MARK      EQU 0xD0A0              ; R0 when the test ends (checked by the Rust test)
 ;
 ; CHK: compare one register half with seed + OFF.
 ; Entry:  RE -> the record, X = 2
@@ -31,7 +32,9 @@ CHK         MACRO OP, REG, OFF
 ;
             PROC APPMAIN
 ;
-; APPMAIN: start the two stress tasks with slice 0, then idle.
+; APPMAIN: start the two stress tasks with slice 0, then idle. R0 gets a marker that
+; nothing may change: R0 belongs to DMA, and MT1802 never touches it.
+            R0MARK:R0
             REC2:R7
             #80:(R7)                ; the second task's seed starts elsewhere
             STRESST:R9
@@ -48,7 +51,7 @@ CHK         MACRO OP, REG, OFF
 ;
 ; STRESST: the stress task. Never returns.
 ; Entry:  R8 -> its record
-; Uses:   everything but R0-R6
+; Uses:   R7-RE (R0-R6 and RF belong to the system)
 ;
 STRESST:    R8:RE
             while //{
@@ -69,15 +72,14 @@ STRESST:    R8:RE
                 (RE):D>>1:D         ; DF = bit 0 of the seed
                 (RE):D              ; D = the seed
                 @NULLS*8
-                D:RF.0              ; D, kept (SCRT uses only RF.1)
+                D:(R2)              ; D, kept in the free byte (a switch leaves it)
                 DF=1? //STDF1
                 (RE):D&#01:D
                 D<>0? //STBAD       ; DF was 0, the seed says 1
                 //STDFOK
 STDF1:          (RE):D&#01:D
                 D=0? //STBAD        ; DF was 1, the seed says 0
-STDFOK:         (RE):(R2)
-                RF.0^(RX):D
+STDFOK:         (RE)^(RX):D         ; the seed XOR the kept D
                 D<>0? //STBAD
                 CHK GHI, R7, 0
                 CHK GLO, R7, 1
