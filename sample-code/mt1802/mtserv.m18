@@ -1,136 +1,96 @@
-; MTSERV.M18: services outside the core region (task code level; they can be switched
-; out at any point). MTSTART builds a new task's TCB and stack on a page nobody else
-; sees yet, and only MTLINK (core) makes it visible.
+; MTSERV.M18: services outside the core region (task level: they can be switched out
+; at any point). MTSTART builds a new task's TCB and stack on a page nobody else sees
+; yet, and only MTLINK (core) makes it visible.
+            INCLUDE "mtdefs.inc"
+            EXTRN MTALLOC
+            EXTRN MTLINK
+            EXTRN MTEXIT
+            EXTRN MTYIELD
+            EXTRN MTBREAK
+            PUBLIC MTSTART
+            PUBLIC MTWAIT
+            PUBLIC MTTRAP
+            PROC MTSERV
 ;
-; The stack top of a new task is the first byte above its stack area. The TCB takes the
-; 11 bytes below it; the initial frame (design 2.6) goes below the TCB:
+; MTSTART: start a task. The stack top is the first byte above its stack area. The TCB
+; takes the 11 bytes below it, and the initial frame (design 2.6) goes below the TCB:
 ;   dummy word (the caller's R6 that the final SRET pops), gap, T = 23H, D = 0, DF = 0,
 ;   R7 = 0, R3 = entry, R6 = MTEXIT, R8 = parameter, R9 = entry, RA-RF = 0, kind = 1
-;
-; MTSTART: start a task.
 ; Entry:  D = time slice (at most SLICEMAX), R8 = parameter, delivered in R8,
 ;         R9 = entry address, RA = stack top or 0 (0 takes a page from the pool and
 ;         frees it when the task ends)
-; Exit:   all registers kept. The new task runs at the caller's next switch. The entry
+; Exit:   all registers kept. The new task runs at the caller's next switch. Its entry
 ;         code ends with a normal SRET, which lands in MTEXIT
 ; Uses:   nothing visible (R7-RD saved on the stack)
-            ORG 0x0800
-MTSTART:    STXD                    ; the slice
+MTSTART:    D:STK                   ; the slice
             R7,R8,R9,RA,RB,RC,RD:STK
             R8:RB                   ; RB = the parameter
             R9:RC                   ; RC = the entry
             R2:R7
             R7+=15                  ; R7 -> the slice
-            LDN R7
-            PLO RD
-            SMI SLICEMAX+1
-            LBNF MSOK
-            LDI SLICEMAX
-            PLO RD
-MSOK:       GLO RA
-            LBNZ MSGIVEN
-            GHI RA
-            LBNZ MSGIVEN
-            LDI 0
-            PHI RD                  ; keep-page flag 0: the page is freed at the end
-            LDI ALC_WAIT
-            CALL MTALLOC
-            GHI R8
-            ADI 1
-            PHI RA
-            LDI 0
-            PLO RA                  ; RA = the top of the page
-            LBR MSBUILD
-MSGIVEN:    LDI 1
-            PHI RD                  ; keep-page flag 1
+            (R7):RD.0               ; RD.0 = the slice
+            D>=SLICEMAX+1? //{      ; (the compare changes D, not RD.0)
+                SLICEMAX:RD.0
+            }
+            RA.0<>0? //MSGIVEN
+            RA.1<>0? //MSGIVEN
+            0:RD.1                  ; keep-page flag 0: the page is freed at the end
+            ALC_WAIT:D
+            @MTALLOC
+            R8.1+1:RA.1
+            0:RA.0                  ; RA = the top of the page
+            //MSBUILD
+MSGIVEN:    1:RD.1                  ; keep-page flag 1
 MSBUILD:    RA:R7
             R7-=11                  ; R7 = the TCB
             R7:R8
-            GLO RD
-            D:(R8++)                ; ticks left
-            D:(R8++)                ; slice
-            LDI 0
-            D:(R8++)
-            D:(R8++)                ; saved SP, below
-            D:(R8++)
-            D:(R8++)                ; previous, set by MTLINK
-            D:(R8++)
-            D:(R8++)                ; next, set by MTLINK
-            D:(R8++)                ; bank
-            GHI RD
-            D:(R8++)                ; keep-page flag
-            LDI TCBLEN
-            D:(R8)
+            RD.0:(R8++)             ; ticks left
+            RD.0:(R8++)             ; slice
+            0:(R8++)*7              ; saved SP (below), previous, next, bank
+            RD.1:(R8++)             ; keep-page flag
+            TCBLEN:(R8)
 ;
-; The initial frame, from the address just below the TCB downward.
+; The initial frame, from the byte just below the TCB downward.
             R7:R9
-            DEC R9
-            LDI 0
-            D:(R9--)
-            D:(R9--)                ; the dummy word
-            D:(R9--)                ; the gap byte
-            LDI 0x23
-            D:(R9--)                ; T
-            LDI 0
-            D:(R9--)                ; D
-            D:(R9--)                ; DF
-            D:(R9--)
-            D:(R9--)                ; R7
-            GHI RC
-            D:(R9--)
-            GLO RC
-            D:(R9--)                ; R3 = the entry
-            LDI HIGH(MTEXIT)
-            D:(R9--)
-            LDI LOW(MTEXIT)
-            D:(R9--)                ; R6 = MTEXIT
-            GHI RB
-            D:(R9--)
-            GLO RB
-            D:(R9--)                ; R8 = the parameter
-            GHI RC
-            D:(R9--)
-            GLO RC
-            D:(R9--)                ; R9 = the entry
-            LDI 0
-            D:(R9--)*12             ; RA-RF
-            LDI 1
-            D:(R9--)                ; kind 1. R9 is the saved SP
+            R9--
+            0:(R9--)*3              ; the dummy word and the gap byte
+            #23:(R9--)              ; T
+            0:(R9--)*4              ; D, DF, R7
+            RC.1:(R9--)
+            RC.0:(R9--)             ; R3 = the entry
+            HIGH(MTEXIT):(R9--)
+            LOW(MTEXIT):(R9--)      ; R6 = MTEXIT
+            RB.1:(R9--)
+            RB.0:(R9--)             ; R8 = the parameter
+            RC.1:(R9--)
+            RC.0:(R9--)             ; R9 = the entry
+            0:(R9--)*12             ; RA-RF
+            1:(R9--)                ; kind 1. R9 is the saved SP
             R7:R8
-            R8++
-            R8++
-            GHI R9
-            D:(R8++)
-            GLO R9
-            D:(R8)                  ; TCB_SP
+            R8+=2                   ; TCB_SP
+            R9:(R8++)
             R7:R8
-            CALL MTLINK             ; visible from here on
+            @MTLINK                 ; visible from here on
             STK:RD,RC,RB,RA,R9,R8,R7
-            IRX
-            LDX                     ; D
+            STK:D
             RETN
 ;
-; MTWAIT: let the other tasks run until H seconds and L ticks have passed.
+; MTWAIT: let the other tasks run until R8.1 seconds and R8.0 ticks have passed.
 ; Entry:  R8.1 = seconds, R8.0 = ticks (0 to 63; a tick is 1/64 s)
 ; Exit:   all registers kept
 ; Uses:   nothing visible. Each leg is counted against the low byte of MTCLOCK, so a
 ;         wrap-around is harmless
 MTWAIT:     R8,R9,RA,RB:STK
             MTCLOCK3:RB
-            LDN RB
-            PLO RA                  ; RA.0 = the reference tick
-            GLO R8
-            PLO R9
-            CALL WAITN              ; the ticks
-MWSEC:      GHI R8
-            LBZ MWDONE
-            SMI 1
-            PHI R8
-            LDI TICKS_PER_SEC
-            PLO R9
-            CALL WAITN              ; a second
-            LBR MWSEC
-MWDONE:     STK:RB,RA,R9,R8
+            (RB):RA.0               ; RA.0 = the reference tick
+            R8.0:R9.0
+            @WAITN                  ; the ticks
+            while R8.1<>0? //{
+                R8.1-1:R8.1
+                TICKS_PER_SEC:R9.0
+                @WAITN              ; a second
+            }
+            STK:RB,RA,R9,R8
             RETN
 ;
 ; WAITN: wait R9.0 ticks after the reference tick RA.0, then advance the reference.
@@ -138,21 +98,14 @@ MWDONE:     STK:RB,RA,R9,R8
 ; Exit:   RA.0 = RA.0 + R9.0
 ; Uses:   RB
 WAITN:      MTCLOCK3:RB
-WNCHK:      GLO RA
-            STR R2
-            LDN RB                  ; now
-            SM                      ; now - reference
-            STR R2
-            GLO R9
-            SD                      ; elapsed - ticks. DF = 1 when it is enough
-            LBDF WNOK
-            CALL MTYIELD
-            LBR WNCHK
-WNOK:       GLO RA
-            STR R2
-            GLO R9
-            ADD
-            PLO RA
+WNCHK:      RA.0:(R2)
+            (RB)-(RX):(R2)          ; elapsed = now - reference
+            (RX)-R9.0:D             ; elapsed - ticks
+            DF=1? //WNOK            ; enough
+            @MTYIELD
+            //WNCHK
+WNOK:       RA.0:(R2)
+            R9.0+(RX):RA.0
             RETN
 ;
 ; MTTRAP: stop the calling task. Records the caller's address. The other tasks go on:
@@ -160,9 +113,8 @@ WNOK:       GLO RA
 ; Entry:  as for any SCALL (R6 = the caller)
 ; Exit:   none
 MTTRAP:     TRAPADR:R7
-            GHI R6
-            D:(R7++)
-            GLO R6
-            D:(R7)
-MTTRAPL:    CALL MTBREAK
-            LBR MTTRAPL
+            R6:(R7++)
+            while //{
+                @MTBREAK
+            }
+            ENDP

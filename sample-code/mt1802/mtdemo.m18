@@ -1,9 +1,0 @@
-; MTDEMO.M18: the MT1802 Monitor and its demo. Build:
-;   mol1802 mtdemo.m18 --assemble -l
-; then load mtdemo.hex with the Mini preset (emulator/config/mini.json).
-            INCLUDE "mtdefs.inc"
-            INCLUDE "mtsys.m18"
-            INCLUDE "mtcore.m18"
-            INCLUDE "mtserv.m18"
-            INCLUDE "mtboot.m18"
-            INCLUDE "demo.m18"

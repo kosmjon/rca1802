@@ -3,36 +3,42 @@
 ; PC, moves to P = 3, clears the globals, builds the page pool, makes itself the first
 ; task, starts the 1854 and the RTC tick, turns interrupts on and goes to APPMAIN.
 ;
-; The application defines APPMAIN and may define APPDATA globals (cleared here).
+; The application provides APPMAIN, and may keep globals at APPDATA (cleared here).
+            INCLUDE "mtdefs.inc"
+            EXTRN SCALL
+            EXTRN SRET
+            EXTRN ISRJ
+            EXTRN MTPOOL
+            EXTRN MTINIT
+            EXTRN APPMAIN
+            PUBLIC BOOT
 STACKTOP    EQU 0x1FFF              ; the first task's stack (its free byte)
 POOLBASE    EQU 0x4000              ; page pool: 4000-7FFF
 POOLLEN     EQU 0x4000
 FIRSTSLICE  EQU 1                   ; the first task's time slice
 ;
-            ORG 0x0A00
+            PROC BOOT
+;
 ; BOOT: reached from RESET with X = P = 0 and interrupts off.
-BOOT:       STACKTOP:R2
+            STACKTOP:R2
             SEX R2
             SCALL:R4
             SRET:R5
             ISRJ:R1
             BOOT3:R3
-            SEP R3                  ; on as P = 3: R0 now belongs to the switch
+            R3:P                    ; on as P = 3: R0 now belongs to the switch
 ;
 BOOT3:      MTDATA:R7
-            LDI MTDATAEND-MTDATA
-            PLO RB
-BTCLR:      LDI 0
-            D:(R7++)
-            GLO RB
-            SMI 1
-            PLO RB
-            LBNZ BTCLR
+            MTDATAEND-MTDATA:RB.0
+            do //{
+                0:(R7++)
+                RB.0-1:RB.0
+            } while //D<>0?
             POOLBASE:R8
             POOLLEN:RA
-            CALL MTPOOL
-            LDI FIRSTSLICE
-            CALL MTINIT             ; this task is the first task
+            @MTPOOL
+            FIRSTSLICE:D
+            @MTINIT                 ; this task is the first task
 ;
 ; The 1854: 8 data bits, 1 stop bit, no parity, no interrupt. Baud from the jumpers.
             SEX R3
@@ -60,6 +66,7 @@ BTCLR:      LDI 0
             DB 0x41
             OUT P_GROUP
             DB 0x00
-            RET                     ; interrupts on (X = R3: the byte after is X,P)
+            RET                     ; interrupts on (X = R3: the next byte is X,P)
             DB 0x23
-            LBR APPMAIN
+            //APPMAIN
+            ENDP

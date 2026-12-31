@@ -1,5 +1,7 @@
-# Build outputs: mol1802 writes a sibling .asm for every .m18.
+# Build outputs (nmake): .asm, .lst, .obj, .hex and .sym go to build\.
+build/
+# Link/02 writes a .lkb next to its output; stray outputs from building by hand:
+*.lkb
 *.asm
 *.hex
 *.lst
-*.bin

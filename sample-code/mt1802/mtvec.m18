@@ -1,0 +1,31 @@
+; MTVEC.M18: the fixed-address part of MT1802 (ORG mode, never relocated): the reset
+; entry and the jump table. Link it first: the PROCs follow it.
+            INCLUDE "mtdefs.inc"
+            EXTRN BOOT
+            EXTRN MTINIT
+            EXTRN MTSTART
+            EXTRN MTBREAK
+            EXTRN MTRESOURCE
+            EXTRN MTALLOC
+            EXTRN MTWAIT
+            EXTRN MTPOOL
+            EXTRN MTTRAP
+            EXTRN MTYIELD
+;
+; ---- Reset entry. IE is 1 and X = P = 0 at reset: DIS loads X,P from the next byte.
+            ORG 0x0000
+RESET:      DIS
+            DB 0x00                 ; X = 0, P = 0, IE = 0
+            LBR BOOT
+;
+; ---- Jump table (design 2.7). Slot order is fixed: programs are built against it.
+            ORG JT
+            LBR MTINIT
+            LBR MTSTART
+            LBR MTBREAK
+            LBR MTRESOURCE
+            LBR MTALLOC
+            LBR MTWAIT
+            LBR MTPOOL
+            LBR MTTRAP
+            LBR MTYIELD

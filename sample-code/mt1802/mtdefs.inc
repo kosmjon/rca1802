@@ -5,12 +5,13 @@
 ; emulator/config/mini.json), loaded into RAM by the boot PROM.
 ;
 ; Memory map (everything below 8000H is RAM):
-;   0000-0002  reset entry (DIS, LBR BOOT)
-;   0020-003A  jump table (3-byte LBR slots)
-;   0100-011F  Monitor globals
-;   0200-03FF  SCRT, interrupt handler, context switch (never in the core region)
-;   0400-07FF  core region: code the clock handler never switches out of
-;   0800-       MTSTART, MTWAIT, MTTRAP, boot, demo
+;   0000-0004  reset entry (mtvec: DIS, LBR BOOT)
+;   0010-003F  jump table (mtvec: 3-byte LBR slots)
+;   0040-005F  Monitor globals (cleared at boot)
+;   0060-007F  application globals (cleared at boot)
+;   0100-      the linked PROCs, in link order: MTSYS (SCRT, interrupt handler, switch),
+;              CORE0 (the core region, page-aligned), COREEND (page-aligned marker),
+;              MTSERV, BOOT, APPMAIN
 ;   1F00-1FFF  the first task's stack
 ;   4000-7FFF  page pool (task stacks)
 ;
@@ -26,7 +27,8 @@ TCBLEN      EQU 11                  ; task control block length
 PLRSRV      EQU 6                   ; MTALLOC 1 allocates only if this many are free
 ;
 ; Task control block, at the top of the task's stack page. MTCUR points at its first
-; byte. All word fields are big-endian.
+; byte. Word fields are big-endian. MOL1802's Rn+=k needs a literal k, so code that
+; steps a pointer to a field writes the number with the field's name in a comment.
 TCB_TICKS   EQU 0                   ; ticks left in the slice
 TCB_SLICE   EQU 1                   ; time slice
 TCB_SP      EQU 2                   ; saved stack pointer (2 bytes)
@@ -36,13 +38,26 @@ TCB_BANK    EQU 8                   ; bank (unused until banks are added)
 TCB_KEEP    EQU 9                   ; 1 = do not free the stack page when the task ends
 TCB_LEN     EQU 10                  ; length (11)
 ;
-; Fixed addresses.
-JT          EQU 0x0020              ; jump table
-MTDATA      EQU 0x0100              ; Monitor globals
-MTDATAEND   EQU 0x0140              ; boot clears MTDATA to here
-APPDATA     EQU 0x0120              ; the application's globals (also cleared at boot)
+; Monitor globals. Fixed addresses, so modules use them without EXTRN.
+MTDATA      EQU 0x0040
+MTCLOCK     EQU MTDATA+0            ; 4 bytes: tick count, most significant first
+MTCLOCK3    EQU MTCLOCK+3           ; its low byte
+MTCUR       EQU MTDATA+4            ; 2 bytes: the running task's TCB
+MTSKIP      EQU MTDATA+6            ; switches the clock handler skipped (debug)
+MTSWCNT     EQU MTDATA+7            ; 2 bytes: context switches (debug)
+MTSWCNT1    EQU MTSWCNT+1
+PLCOUNT     EQU MTDATA+9            ; page pool: free pages. PLCOUNT to PLMAPL stay in
+PLHEAD      EQU MTDATA+10           ; this order: first free page
+PLFIRST     EQU MTDATA+11           ; first page of the pool
+PLLAST      EQU MTDATA+12           ; last page of the pool
+PLMAPH      EQU MTDATA+13           ; map address minus first page, high byte
+PLMAPL      EQU MTDATA+14           ; and low byte
+TRAPADR     EQU MTDATA+15           ; 2 bytes: R6 of the last MTTRAP caller
+APPDATA     EQU 0x0060              ; application globals
+MTDATAEND   EQU 0x0080              ; boot clears MTDATA to here
 ;
-; Jump table slots (design 2.7). Programs call the Monitor through these.
+; Jump table (design 2.7). Programs call the Monitor through these slots.
+JT          EQU 0x0010
 V_MTINIT    EQU JT+0                ; D = slice. Becomes the first task
 V_MTSTART   EQU JT+3                ; D = slice, R8 = parameter, R9 = entry, RA = stack top or 0
 V_MTBREAK   EQU JT+6                ; run the next task (keeps no registers)
@@ -62,7 +77,7 @@ RES_FREE    EQU 2
 ALC_WAIT    EQU 0                   ; allocate, waiting if none is free
 ALC_TRY     EQU 1                   ; allocate if PLRSRV or more are free
 ALC_FREE    EQU 2                   ; release the page in R8.1
-ALC_COUNT   EQU 3                   ; D = free pages
+ALC_COUNT   EQU 3                   ; R8 = free pages
 ;
 ; Hardware: 1802/Mini, docs/mini-hardware.md.
 P_GROUP     EQU 5                   ; group register

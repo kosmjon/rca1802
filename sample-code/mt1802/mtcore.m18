@@ -1,15 +1,32 @@
 ; MTCORE.M18: the core region (design 2.4). The clock handler never switches a task out
-; while its R3 is on a page from HIGH(CORE0) to HIGH(COREEND-1), so everything here runs
+; while its R3 is on a page from HIGH(CORE0) to HIGH(COREEND)-1, so everything here runs
 ; without another task touching the ring, the pool or a resource byte in between.
 ; Code here runs with interrupts on and must not wait except by calling MTBREAK or
 ; MTYIELD, which switch voluntarily.
+;
+; CORE0 and COREEND are both page-aligned PROCs, so the core is whole pages. COREEND
+; is a one-byte marker; nothing calls into it. (They are two PROCs in one file because
+; neither refers to the other; asm1802 treats a reference to a label in another PROC of
+; the same file as local to the current one.)
 ;
 ; Deviation from design 1.4: PLLOCK is not used. The pool code is in the core region, so
 ; no other task can interleave with it, and MTALLOC 0 holds nothing while it waits.
 ;
 ; Services are entered with SCALL: P = 3, X = 2, R6 = return address, D = caller's D.
-            ORG 0x0400
-CORE0:
+            INCLUDE "mtdefs.inc"
+            EXTRN SWVOL
+            EXTRN SWREST
+            EXTRN MTTRAP
+            PUBLIC MTBREAK
+            PUBLIC MTYIELD
+            PUBLIC MTINIT
+            PUBLIC MTLINK
+            PUBLIC MTEXIT
+            PUBLIC MTRESOURCE
+            PUBLIC MTALLOC
+            PUBLIC MTPOOL
+            PROCALIGN page
+            PROC CORE0
 ;
 ; MTBREAK: give up the processor.
 ; Entry:  as for any SCALL
@@ -17,93 +34,54 @@ CORE0:
 ;         the other tasks left: MTBREAK keeps no registers (use MTYIELD to keep them)
 ; Uses:   R0, R6 (saved in the frame)
 MTBREAK:    R6:STK                  ; the return address (SCALL left it in R6)
-            DEC R2                  ; the gap byte
-            LDI 0x23
-            STXD                    ; T: X = 2, P = 3
-            LDI HIGH(MTBRES)
-            STXD
-            LDI LOW(MTBRES)
-            STXD                    ; R3 = where to resume
-            LDI 0
-            STXD                    ; kind 0
+            R2--                    ; the gap byte
+            #23:STK                 ; T: X = 2, P = 3
+            HIGH(MTBRES):STK
+            LOW(MTBRES):STK         ; R3 = where to resume
+            0:STK                   ; kind 0
             SWVOL:R0
-            SEP R0                  ; to the switch, P = 0
-MTBRES:     IRX
-            LDXA
-            PLO R6
-            LDX
-            PHI R6                  ; R6 = the return address
+            R0:P                    ; to the switch, P = 0
+MTBRES:     STK:R6
             RETN
 ;
 ; MTYIELD: MTBREAK that keeps D and R7-RE.
 ; Entry:  as for any SCALL
 ; Exit:   D, R7-RE as on entry
 ; Uses:   nothing else
-MTYIELD:    STXD                    ; D
+MTYIELD:    D:STK
             R7,R8,R9,RA,RB,RC,RD,RE:STK
-            CALL MTBREAK
+            @MTBREAK
             STK:RE,RD,RC,RB,RA,R9,R8,R7
-            IRX
-            LDX                     ; D
+            STK:D
             RETN
 ;
 ; MTINIT: make the caller the first task. Call once, with interrupts off. The TCB is
-; carved from the caller's stack, 11 bytes below its free byte, and the caller carries
-; on below it. The first task must never end: the ring would be empty.
+; carved from the caller's stack: its free byte and the 10 bytes below. The caller
+; carries on below it. The first task must never end: the ring would be empty.
 ; Entry:  D = time slice
 ; Exit:   R2 is lower (the TCB is above it). MTCUR = the TCB
 ; Uses:   R7-R9 (not saved: this runs once at start-up), D
-MTINIT:     PLO R9                  ; the slice
-            IRX
-            LDXA
-            PLO R8
-            LDX
-            PHI R8                  ; R8 = the caller's R6. R2 is on the free byte
+MTINIT:     D:R9.0                  ; the slice
+            STK:R8                  ; the caller's R6. R2 is on the free byte
             R2:R7
-            R7-=10                  ; R7 = the TCB: the free byte and 10 below it
-            R2--
-            R2--
-            R2--
-            R2--
-            R2--
-            R2--
-            R2--
-            R2--
-            R2--
-            R2--
-            R2--                    ; R2 = just below the TCB
+            R7-=10                  ; R7 = the TCB
+            R2--*11                 ; R2 = just below it
             R8:STK                  ; the caller's R6 again, for SRET
-            GLO R9
-            SMI SLICEMAX+1
-            LBNF MIOK
-            LDI SLICEMAX
-            PLO R9
-MIOK:       R7:R8
-            GLO R9
-            D:(R8++)                ; ticks left
-            D:(R8++)                ; slice
-            LDI 0
-            D:(R8++)
-            D:(R8++)                ; saved SP (set at the first switch)
-            GHI R7
-            D:(R8++)
-            GLO R7
-            D:(R8++)                ; previous = itself
-            GHI R7
-            D:(R8++)
-            GLO R7
-            D:(R8++)                ; next = itself
-            LDI 0
-            D:(R8++)                ; bank
-            LDI 1
-            D:(R8++)                ; keep the page
-            LDI TCBLEN
-            D:(R8)
+            R9.0:D
+            D>=SLICEMAX+1? //{
+                SLICEMAX:R9.0
+            }
+            R7:R8
+            R9.0:(R8++)             ; ticks left
+            R9.0:(R8++)             ; slice
+            0:(R8++)*2              ; saved SP (set at the first switch)
+            R7:(R8++)               ; previous = itself
+            R7:(R8++)               ; next = itself
+            0:(R8++)                ; bank
+            1:(R8++)                ; keep the page
+            TCBLEN:(R8)
             MTCUR:R8
-            GHI R7
-            D:(R8++)
-            GLO R7
-            D:(R8)
+            R7:(R8++)
             RETN
 ;
 ; MTLINK: insert a new TCB after the running task. A task started here runs at the
@@ -112,48 +90,19 @@ MIOK:       R7:R8
 ; Exit:   linked
 ; Uses:   R9, RA, RB
 MTLINK:     MTCUR:RA
-            LDA RA
-            PHI R9
-            LDN RA
-            PLO R9                  ; R9 = the running TCB
+            (RA++):R9               ; R9 = the running TCB
             R9:RB
-            RB++
-            RB++
-            RB++
-            RB++
-            RB++
-            RB++                    ; its TCB_NEXT
-            LDA RB
-            PHI RA
-            LDN RB
-            PLO RA                  ; RA = the task that follows it
-            DEC RB
-            GHI R8
-            D:(RB++)
-            GLO R8
-            D:(RB)                  ; running.next := new
+            RB+=6                   ; its TCB_NEXT
+            (RB++):RA               ; RA = the task that follows it
+            RB-=2
+            R8:(RB++)               ; running.next := new
             R8:RB
-            RB++
-            RB++
-            RB++
-            RB++                    ; new.prev
-            GHI R9
-            D:(RB++)
-            GLO R9
-            D:(RB++)                ; new.prev := running
-            GHI RA
-            D:(RB++)
-            GLO RA
-            D:(RB)                  ; new.next := the follower
+            RB+=4                   ; new TCB_PREV
+            R9:(RB++)               ; new.prev := running
+            RA:(RB++)               ; new.next := the follower
             RA:RB
-            RB++
-            RB++
-            RB++
-            RB++                    ; follower.prev
-            GHI R8
-            D:(RB++)
-            GLO R8
-            D:(RB)                  ; follower.prev := new
+            RB+=4                   ; follower TCB_PREV
+            R8:(RB++)               ; follower.prev := new
             RETN
 ;
 ; MTEXIT: a task has finished. Reached by the task's final SRET (R6 = MTEXIT).
@@ -163,319 +112,194 @@ MTLINK:     MTCUR:RA
 ; Exit:   into the next task through SWREST
 ; Uses:   everything (the next task's registers are restored by SWREST)
 MTEXIT:     MTCUR:R8
-            LDA R8
-            PHI R7
-            LDN R8
-            PLO R7                  ; R7 = the dying TCB
-            DEC R8                  ; R8 -> MTCUR
+            (R8++):R7               ; R7 = the dying TCB
+            R8-=2                   ; R8 -> MTCUR
             R7:RB
-            RB++
-            RB++
-            RB++
-            RB++                    ; TCB_PREV
-            LDA RB
-            PHI R9
-            LDA RB
-            PLO R9                  ; R9 = previous
-            LDA RB
-            PHI RA
-            LDA RB
-            PLO RA                  ; RA = next
-            LDA RB                  ; bank
-            LDN RB                  ; keep-page flag
-            PLO RC
+            RB+=4                   ; TCB_PREV
+            (RB++):R9               ; R9 = previous
+            (RB++):RA               ; RA = next
+            RB++                    ; TCB_KEEP
+            (RB):RC.0               ; the keep-page flag
             R9:RB
-            RB++
-            RB++
-            RB++
-            RB++
-            RB++
-            RB++                    ; previous.next
-            GHI RA
-            D:(RB++)
-            GLO RA
-            D:(RB)                  ; previous.next := next
+            RB+=6                   ; previous TCB_NEXT
+            RA:(RB++)               ; previous.next := next
             RA:RB
-            RB++
-            RB++
-            RB++
-            RB++                    ; next.prev
-            GHI R9
-            D:(RB++)
-            GLO R9
-            D:(RB)                  ; next.prev := previous
-            GHI RA
-            D:(R8++)
-            GLO RA
-            D:(R8)                  ; MTCUR := next
+            RB+=4                   ; next TCB_PREV
+            R9:(RB++)               ; next.prev := previous
+            RA:(R8++)               ; MTCUR := next
             RA:RB
-            RB++
-            RB++                    ; next's TCB_SP
-            LDA RB
-            PHI R9
-            LDN RB
-            PLO R9                  ; R9 = its saved stack
+            RB+=2                   ; next TCB_SP
+            (RB++):R9               ; its saved stack
             SEX R3
             DIS
             DB 0x23                 ; X = 2, P = 3, IE = 0
-            GHI R9
-            PHI R2
-            GLO R9
-            PLO R2
+            R9:R2
             SEX R3
             RET
             DB 0x23                 ; X = 2, P = 3, IE = 1
-            GLO RC
-            LBNZ MEKEEP
-            GHI R7
-            PHI R8
-            LDI 0
-            PLO R8                  ; R8 = the dead task's stack page
-            LDI ALC_FREE
-            CALL MTALLOC
-MEKEEP:     SWREST:R0
-            SEP R0
+            RC.0:D
+            D=0? //{                ; free the dead task's page
+                R7.1:R8.1
+                0:R8.0
+                ALC_FREE:D
+                @MTALLOC
+            }
+            SWREST:R0
+            R0:P
 ;
 ; MTRESOURCE: a binary semaphore in one byte (0 = free). The test and set cannot be
 ; interrupted by a task switch: this is core code.
 ; Entry:  D = command (0 take, waiting; 1 try; 2 free), R8 = address of the byte
 ; Exit:   D = 0 if taken (commands 0 and 1), D = 1 if command 1 found it held
 ; Uses:   D only (it may wait, through MTYIELD, which keeps R7-RE)
-MTRESOURCE: LBZ MRTAKE
-            SMI 1
-            LBZ MRTRY
-            LDI 0
-            STR R8                  ; free: no owner check
+MTRESOURCE: D? { 0://MRTAKE 1://MRTRY }
+            0:(R8)                  ; free: no owner check
             RETN
-MRTRY:      LDN R8
-            LBNZ MRBUSY
-            LDI 1
-            STR R8
-            LDI 0
+MRTRY:      (R8)<>0? //MRBUSY
+            1:(R8)
+            0:D
             RETN
-MRBUSY:     LDI 1
+MRBUSY:     1:D
             RETN
-MRTAKE:     LDN R8
-            LBZ MRGOT
-            CALL MTYIELD
-            LBR MRTAKE
-MRGOT:      LDI 1
-            STR R8
-            LDI 0
+MRTAKE:     while (R8)<>0? //{
+                @MTYIELD
+            }
+            1:(R8)
+            0:D
             RETN
 ;
 ; MTALLOC: the page pool. One map byte per page: 0 = in use, otherwise the number of the
 ; next free page, 1 ends the list.
 ; Entry:  D = command: 0 allocate (waits if none free), 1 allocate if PLRSRV or more are
 ;         free, 2 release page R8.1, 3 count the free pages
-; Exit:   0, 1: R8 = the page number in the high byte, low byte 0. Command 1 with
-;         too few free gives R8 = 0100H (page 1 is never a pool page)
+; Exit:   0, 1: R8 = the page number in the high byte, low byte 0, D = 0. Command 1
+;         with too few free gives R8 = 0100H and D = 1 (page 1 is never a pool page)
 ;         2: D = 1 (even when the page was ignored)
-;         3: R8 = the free count
+;         3: R8 = the free count, D = 0
 ; Uses:   R8 as above. R7 and R9 are saved. May wait, through MTYIELD
-MTALLOC:    LBZ ALLOC0
-            SMI 1
-            LBZ ALLOC1
-            SMI 1
-            LBZ ALLOC2
-            SMI 1
-            LBZ ALLOC3
-            LDI 1                   ; unknown command
+MTALLOC:    D? { 0://ALLOC0 1://ALLOC1 2://ALLOC2 3://ALLOC3 }
+            1:D                     ; unknown command
             RETN
 ;
 ALLOC1:     R7,R9:STK
             PLCOUNT:R7
-            LDN R7
-            SMI PLRSRV
-            LBNF ALCFAIL
-            LBR ALCTAKE
+            (R7):D
+            D<PLRSRV? //ALCFAIL     ; too few free
+            //ALCTAKE
 ;
 ALLOC0:     R7,R9:STK
             PLCOUNT:R7
-ALCWT:      LDN R7
-            LBNZ ALCTAKE
-            CALL MTYIELD            ; none free: let the others run, then look again
-            LBR ALCWT
+            while (R7)=0? //{       ; none free: let the others run, then look again
+                @MTYIELD
+            }
 ;
-ALCTAKE:    LDN R7
-            SMI 1
-            STR R7                  ; PLCOUNT--
-            INC R7                  ; PLHEAD
-            LDN R7
-            PHI R8
-            LDI 0
-            PLO R8                  ; R8 = the page
-            INC R7
-            INC R7
-            INC R7                  ; PLMAPH
-            LDA R7
-            PHI R9
-            LDN R7
-            STR R2
-            GHI R8
-            ADD
-            PLO R9
-            GHI R9
-            ADCI 0
-            PHI R9                  ; R9 -> map[page]
-            LDN R9                  ; the next free page
-            DEC R7
-            DEC R7
-            DEC R7
-            DEC R7                  ; PLHEAD
-            STR R7                  ; PLHEAD := next
-            LDI 0
-            STR R9                  ; map[page] := 0, in use
+; Take PLHEAD. R7 -> PLCOUNT.
+ALCTAKE:    (R7)-1:(R7++)           ; PLCOUNT--. R7 -> PLHEAD
+            (R7):R8.1
+            0:R8.0                  ; R8 = the page
+            R7+=3                   ; PLMAPH
+            (R7++):R9.1
+            (R7):(R2)               ; M(R2) = PLMAPL
+            R8.1+(RX):R9.0
+            R9.1+DF:R9.1            ; R9 -> map[page]
+            R7-=4                   ; PLHEAD
+            (R9):(R7)               ; PLHEAD := the next free page
+            0:(R9)                  ; map[page] := 0, in use
             STK:R9,R7
-            LDI 0
+            0:D
             RETN
 ;
-ALCFAIL:    LDI 1
-            PHI R8
-            LDI 0
-            PLO R8
+ALCFAIL:    1:R8.1
+            0:R8.0
             STK:R9,R7
-            LDI 1
+            1:D
             RETN
 ;
 ALLOC2:     R7,R9:STK
             PLFIRST:R7
-            LDA R7
-            STR R2
-            GHI R8
-            SM                      ; page - first
-            LBNF ALCIGN             ; below the pool
-            LDN R7                  ; PLLAST
-            STR R2
-            GHI R8
-            SD                      ; last - page
-            LBNF ALCIGN             ; above the pool
-            INC R7
-            LDA R7
-            PHI R9
-            LDN R7
-            STR R2
-            GHI R8
-            ADD
-            PLO R9
-            GHI R9
-            ADCI 0
-            PHI R9                  ; R9 -> map[page]
-            LDN R9
-            LBNZ ALCIGN             ; already free
-            DEC R7
-            DEC R7
-            DEC R7
-            DEC R7                  ; PLHEAD
-            LDN R7
-            STR R9                  ; map[page] := PLHEAD
-            GHI R8
-            STR R7                  ; PLHEAD := page
-            DEC R7                  ; PLCOUNT
-            LDN R7
-            ADI 1
-            STR R7
+            (R7++):(R2)
+            R8.1-(RX):D             ; page - first
+            DF=0? //ALCIGN          ; below the pool
+            (R7++):(R2)             ; R7 -> PLMAPH
+            (RX)-R8.1:D             ; last - page
+            DF=0? //ALCIGN          ; above the pool
+            (R7++):R9.1
+            (R7):(R2)
+            R8.1+(RX):R9.0
+            R9.1+DF:R9.1            ; R9 -> map[page]
+            (R9)<>0? //ALCIGN       ; already free
+            R7-=4                   ; PLHEAD
+            (R7):(R9)               ; map[page] := PLHEAD
+            R8.1:(R7--)             ; PLHEAD := page. R7 -> PLCOUNT
+            (R7)+1:(R7)
 ALCIGN:     STK:R9,R7
-            LDI 1
+            1:D
             RETN
 ;
-ALLOC3:     R7:STK
-            PLCOUNT:R7
-            LDN R7
-            PLO R8
-            LDI 0
-            PHI R8
-            STK:R7
-            LDI 0
+ALLOC3:     PLCOUNT:R8
+            (R8):R8.0
+            0:R8.1
+            0:D
             RETN
 ;
 ; MTPOOL: set up the page pool over a free memory range. The map (one byte per page, in
 ; page-number order) goes at the start of the range, then the pages from the next page
 ; boundary after it. If fewer than 5 pages result, the system stops.
 ; Entry:  R8 = first byte, RA = length. Call once, with interrupts off
-; Exit:   PLCOUNT.. set
+; Exit:   PLCOUNT to PLMAPL set
 ; Uses:   R7-RD, D (not saved: this runs once at start-up)
-MTPOOL:     GLO R8
-            STR R2
-            GLO RA
-            ADD
-            GHI R8
-            STR R2
-            GHI RA
-            ADC                     ; the high byte of the end address
-            SMI 1
-            PHI RB                  ; RB.1 = the last whole page
-            GLO R8
-            LBZ MPA
-            GHI R8
-            ADI 1
-            LBR MPB
-MPA:        GHI R8
-MPB:        STR R2                  ; the first page if the map took no room
-            GHI RB
-            SM
-            LBNF MPFAIL
-            ADI 1
-            PLO RD                  ; RD.0 = the most map bytes needed
-            GLO RD
-            STR R2
-            GLO R8
-            ADD
-            PLO RC
-            GHI R8
-            ADCI 0
-            PHI RC                  ; RC = the end of the map
-            GLO RC
-            LBZ MPC
-            GHI RC
-            ADI 1
-            LBR MPD
-MPC:        GHI RC
-MPD:        PLO RB                  ; RB.0 = the first pool page
-            STR R2
-            GHI RB
-            SM
-            LBNF MPFAIL
-            ADI 1
-            PLO RC                  ; RC.0 = the number of pages
-            SMI 5
-            LBNF MPFAIL
-            GLO RB
-            STR R2
-            GLO R8
-            SM
-            PLO R9
-            GHI R8
-            SMBI 0
-            PHI R9                  ; R9 = map address minus the first page
+MTPOOL:     R8.0:(R2)
+            RA.0+(RX):D
+            R8.1:(R2)
+            RA.1+(RX)+DF:D          ; the high byte of the end address
+            D-1:RB.1                ; RB.1 = the last whole page
+            R8.1:RD.1
+            R8.0:D
+            D<>0? //{
+                RD.1+1:RD.1         ; RD.1 = the first page if the map took no room
+            }
+            RD.1:(R2)
+            RB.1-(RX):D
+            DF=0? //MPFAIL
+            D+1:RD.0                ; RD.0 = the most map bytes needed
+            RD.0:(R2)
+            R8.0+(RX):RC.0
+            R8.1+DF:RC.1            ; RC = the end of the map
+            RC.1:RB.0
+            RC.0:D
+            D<>0? //{
+                RB.0+1:RB.0         ; RB.0 = the first pool page
+            }
+            RB.0:(R2)
+            RB.1-(RX):D
+            DF=0? //MPFAIL
+            D+1:RC.0                ; RC.0 = the number of pages
+            D-5:D
+            DF=0? //MPFAIL
+            RB.0:(R2)
+            R8.0-(RX):R9.0
+            R8.1~DF:R9.1            ; R9 = map address minus the first page
             PLCOUNT:R7
-            GLO RC
-            D:(R7++)                ; PLCOUNT
-            GLO RB
-            D:(R7++)                ; PLHEAD
-            D:(R7++)                ; PLFIRST
-            GHI RB
-            D:(R7++)                ; PLLAST
-            GHI R9
-            D:(R7++)                ; PLMAPH
-            GLO R9
-            D:(R7)                  ; PLMAPL
-            GLO RB
-            PLO RD                  ; RD.0 = the page whose map byte is next
-            GLO RC
-            SMI 1
-            PLO RC                  ; the last page has no successor
-MPL:        GLO RD
-            ADI 1
-            PLO RD
-            D:(R8++)                ; map[page] := page + 1. R8 started at map[first]
-            GLO RC
-            SMI 1
-            PLO RC
-            LBNZ MPL
-            LDI 1
-            D:(R8)                  ; the last one: end of the list
+            RC.0:(R7++)             ; PLCOUNT
+            RB.0:(R7++)             ; PLHEAD
+            RB.0:(R7++)             ; PLFIRST
+            RB.1:(R7++)             ; PLLAST
+            R9.1:(R7++)             ; PLMAPH
+            R9.0:(R7)               ; PLMAPL
+            RB.0:RD.0               ; RD.0 = the page whose map byte is next
+            RC.0-1:RC.0             ; the last page has no successor
+            do //{
+                RD.0+1:RD.0:(R8++)  ; map[page] := page + 1. R8 starts at map[first]
+                RC.0-1:RC.0
+            } while //D<>0?
+            1:(R8)                  ; the last one: end of the list
             RETN
-MPFAIL:     LBR MTTRAP
+MPFAIL:     //MTTRAP
+            ENDP
 ;
-COREEND:
+; The end of the core region: the first page after it.
+            PUBLIC COREEND
+            PROCALIGN page
+            PROC COREEND
+            DB 0x00
+            ENDP

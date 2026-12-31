@@ -4,149 +4,135 @@
 ; (MTEXIT frees its stack page). When all three have ended the main task prints a last
 ; line and sets ALLDONE to A5H.
 ;
-; Console: the CDP1854 on ports 6 and 7, polled. Q sounds the beeper.
+; Console: the CDP1854 on ports 6 and 7, polled. Q sounds the beeper. The Monitor is
+; called through the jump table only.
+            INCLUDE "mtdefs.inc"
+            PUBLIC APPMAIN
 NTASK       EQU 3
 ;
-; Application globals (cleared at boot with the Monitor's).
-            ORG APPDATA
-DONE:       DS 3                    ; one end flag per task (no shared counter, so no race)
+; Application globals (cleared at boot).
+DONE        EQU APPDATA             ; 3 bytes: one end flag per task (no shared counter)
 DONE3       EQU DONE+2
-CONLOCK:    DS 1                    ; the console's resource byte
-ALLDONE:    DS 1                    ; A5H when the demo has finished
+CONLOCK     EQU APPDATA+3           ; the console's resource byte
+ALLDONE     EQU APPDATA+4           ; A5H when the demo has finished
 ;
-            ORG 0x0B00
-APPMAIN:
-; Start the three tasks.
-            LDI 0
-            PHI R8
-            PLO R8
-            PHI RA
-            PLO RA
+            PROC APPMAIN
+;
+; APPMAIN: the first task, reached from BOOT. Starts the three tasks, waits for them to
+; end, prints the last line and idles.
+            0:R8
+            0:RA                    ; no parameter; take a stack page
             BEEPER:R9
-            LDI 2
-            CALL V_MTSTART
+            2:D
+            @V_MTSTART
             TEXT1:R8
-            LDI 0
-            PHI RA
-            PLO RA
             WRITER:R9
-            LDI 2
-            CALL V_MTSTART
+            2:D
+            @V_MTSTART
             TEXT2:R8
-            LDI 0
-            PHI RA
-            PLO RA
             WRITER:R9
-            LDI 2
-            CALL V_MTSTART
+            2:D
+            @V_MTSTART
 ;
-MAINW:      CALL V_MTYIELD          ; wait for all three to end
+MAINW:      @V_MTYIELD              ; wait for all three to end
             DONE:R7
-            LDA R7
-            STR R2
-            LDA R7
-            ADD
-            STR R2
-            LDN R7
-            ADD
-            XRI NTASK
-            LBNZ MAINW
+            (R7++):(R2)
+            (R7++):D+(RX):(R2)
+            (R7):D+(RX):D
+            D<>NTASK? //MAINW
             CONLOCK:R8
-            LDI RES_TAKE
-            CALL V_MTRESOURCE
+            RES_TAKE:D
+            @V_MTRESOURCE
             MSG3:RB
-            CALL PUTS
+            @PUTS
             CONLOCK:R8
-            LDI RES_FREE
-            CALL V_MTRESOURCE
+            RES_FREE:D
+            @V_MTRESOURCE
             ALLDONE:R7
-            LDI 0xA5
-            STR R7
-MAINH:      CALL V_MTYIELD          ; idle
-            LBR MAINH
+            #A5:(R7)
+            while //{               ; idle
+                @V_MTYIELD
+            }
 ;
 ; BEEPER: sound a tone on Q three times, a second apart. The tone is a busy loop, so
 ; the clock switches this task out in the middle of it.
 ; Entry:  as started by MTSTART (nothing in R8)
-BEEPER:     LDI 3
-            PLO RC
-BPNEXT:     LDI 100
-            PLO RD
-BPTONE:     SEQ
-            LDI 30
-BPD1:       SMI 1
-            LBNZ BPD1
-            REQ
-            LDI 30
-BPD2:       SMI 1
-            LBNZ BPD2
-            GLO RD
-            SMI 1
-            PLO RD
-            LBNZ BPTONE
-            LDI 1
-            PHI R8
-            LDI 0
-            PLO R8
-            CALL V_MTWAIT           ; 1 second: the others run
-            GLO RC
-            SMI 1
-            PLO RC
-            LBNZ BPNEXT
+; Exit:   DONE+2 set, to MTEXIT
+; Uses:   RC, RD, R8
+BEEPER:     3:RC.0
+            do //{
+                100:RD.0
+                do //{
+                    1:Q
+                    30:D
+                    do //{
+                        D-1:D
+                    } while //D<>0?
+                    0:Q
+                    30:D
+                    do //{
+                        D-1:D
+                    } while //D<>0?
+                    RD.0-1:RD.0
+                } while //D<>0?
+                1:R8.1
+                0:R8.0
+                @V_MTWAIT           ; 1 second: the others run
+                RC.0-1:RC.0
+            } while //D<>0?
             DONE3:R7
-            LDI 1
-            STR R7
+            1:(R7)
             RETN
 ;
 ; WRITER: print a block of text a line at a time. Lines end with 0AH, 0 ends the text.
 ; Entry:  R8 -> a block: DW the address of this task's end flag, then the text
-WRITER:     LDA R8
-            PHI RD
-            LDA R8
-            PLO RD                  ; RD -> the end flag
+; Exit:   its end flag set, to MTEXIT
+; Uses:   R8, RB, RC, RD
+WRITER:     (R8++):RD               ; RD -> the end flag
             R8:RB                   ; RB -> the text
-WRLINE:     LDN RB
-            LBZ WRDONE
-            CONLOCK:R8
-            LDI RES_TAKE
-            CALL V_MTRESOURCE       ; the console is ours for one line
-WRCH:       LDA RB
-            PLO RC
-            CALL PUTC
-            GLO RC
-            XRI 0x0A
-            LBNZ WRCH
-            CONLOCK:R8
-            LDI RES_FREE
-            CALL V_MTRESOURCE
-            CALL V_MTYIELD          ; so the other writer gets the next line
-            LBR WRLINE
-WRDONE:     LDI 1
-            STR RD
+            while (RB)<>0? //{
+                CONLOCK:R8
+                RES_TAKE:D
+                @V_MTRESOURCE       ; the console is ours for one line
+                do //{
+                    (RB++):RC.0
+                    @PUTC
+                    RC.0:D
+                } while //D<>#0A?
+                CONLOCK:R8
+                RES_FREE:D
+                @V_MTRESOURCE
+                @V_MTYIELD          ; so the other writer gets the next line
+            }
+            1:(RD)
             RETN
 ;
 ; PUTS: print the text at RB up to a 0 byte.
 ; Entry:  RB -> the text
 ; Exit:   RB -> past the 0
-PUTS:       LDA RB
-            LBZ PSDONE
-            CALL PUTC
-            LBR PUTS
-PSDONE:     RETN
+; Uses:   D
+PUTS:       while //{
+                (RB++):D
+                D=0? //break
+                @PUTC
+            }
+            RETN
 ;
 ; PUTC: send D to the console, waiting (and letting the others run) until the 1854's
 ; transmitter is ready.
 ; Entry:  D = the character
 ; Exit:   registers kept
-PUTC:       STXD
-PCWAIT:     INP P_UARTC             ; the status lands in the free byte too
-            ANI 0x80                ; THRE
-            LBNZ PCSEND
-            CALL V_MTYIELD
-            LBR PCWAIT
-PCSEND:     IRX
+; Uses:   D
+PUTC:       D:STK
+            while //{
+                INP P_UARTC         ; the status lands in the free byte too
+                D&#80:D             ; THRE
+                D<>0? //break
+                @V_MTYIELD
+            }
+            STK++
             OUT P_UARTD             ; sends M(R2). R2 moves up one
-            DEC R2
+            R2--
             RETN
 ;
 TEXT1:      DW DONE
@@ -158,3 +144,4 @@ TEXT2:      DW DONE+1
             DB 'task 2, line 2', 0x0D, 0x0A
             DB 'task 2, line 3', 0x0D, 0x0A, 0
 MSG3:       DB 'ALL TASKS ENDED.', 0x0D, 0x0A, 0
+            ENDP

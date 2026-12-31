@@ -7,9 +7,10 @@
 ; Each task's record (pointer in RE, which is checked implicitly: a wrong RE would
 ; update the wrong record):
 ;   +0 seed   +1,+2 passes (high, low)   +3 errors
-            ORG APPDATA
-REC1:       DS 4
-REC2:       DS 4
+            INCLUDE "mtdefs.inc"
+            PUBLIC APPMAIN
+REC1        EQU APPDATA
+REC2        EQU APPDATA+4
 ;
 ; CHK: compare one register half with seed + OFF.
 ; Entry:  RE -> the record, X = 2
@@ -24,116 +25,79 @@ CHK         MACRO OP, REG, OFF
             LBNZ STBAD
             ENDM
 ;
-            ORG 0x0B00
-APPMAIN:    REC2:R7
-            LDI 0x80
-            STR R7                  ; the second task's seed starts elsewhere
-            REC1:R8
+            PROC APPMAIN
+;
+; APPMAIN: start the two stress tasks with slice 0, then idle.
+            REC2:R7
+            #80:(R7)                ; the second task's seed starts elsewhere
             STRESST:R9
-            LDI 0
-            PHI RA
-            PLO RA
-            CALL V_MTSTART          ; slice 0: a switch on every tick
+            0:RA                    ; take a stack page
+            REC1:R8
+            0:D                     ; slice 0: a switch on every tick
+            @V_MTSTART
             REC2:R8
-            LDI 0                   ; slice 0 (REC2:R8 went through D)
-            CALL V_MTSTART
-MAINL:      CALL V_MTYIELD          ; the main task idles
-            LBR MAINL
+            0:D                     ; (REC2:R8 went through D)
+            @V_MTSTART
+            while //{               ; the main task idles
+                @V_MTYIELD
+            }
 ;
 ; STRESST: the stress task. Never returns.
 ; Entry:  R8 -> its record
+; Uses:   everything but R0-R6
 STRESST:    R8:RE
-STLOOP:     LDN RE
-            PHI R7
-            ADI 1
-            PLO R7
-            ADI 1
-            PHI R8
-            ADI 1
-            PLO R8
-            ADI 1
-            PHI R9
-            ADI 1
-            PLO R9
-            ADI 1
-            PHI RA
-            ADI 1
-            PLO RA
-            ADI 1
-            PHI RB
-            ADI 1
-            PLO RB
-            ADI 1
-            PHI RC
-            ADI 1
-            PLO RC
-            ADI 1
-            PHI RD
-            ADI 1
-            PLO RD
-            LDN RE
-            SHR                     ; DF = bit 0 of the seed
-            LDN RE                  ; D = the seed
-            CALL NULLS
-            CALL NULLS
-            CALL NULLS
-            CALL NULLS
-            CALL NULLS
-            CALL NULLS
-            CALL NULLS
-            CALL NULLS
-            PLO RF                  ; D, kept (SCRT uses only RF.1)
-            LBDF STDF1
-            LDN RE
-            ANI 1
-            LBNZ STBAD              ; DF was 0, the seed says 1
-            LBR STDFOK
-STDF1:      LDN RE
-            ANI 1
-            LBZ STBAD               ; DF was 1, the seed says 0
-STDFOK:     LDN RE
-            STR R2
-            GLO RF
-            XOR
-            LBNZ STBAD
-            CHK GHI, R7, 0
-            CHK GLO, R7, 1
-            CHK GHI, R8, 2
-            CHK GLO, R8, 3
-            CHK GHI, R9, 4
-            CHK GLO, R9, 5
-            CHK GHI, RA, 6
-            CHK GLO, RA, 7
-            CHK GHI, RB, 8
-            CHK GLO, RB, 9
-            CHK GHI, RC, 10
-            CHK GLO, RC, 11
-            CHK GHI, RD, 12
-            CHK GLO, RD, 13
-            LBR STNEXT
-STBAD:      GLO RE
-            ADI 3
-            PLO R7
-            GHI RE
-            ADCI 0
-            PHI R7                  ; R7 -> errors
-            LDN R7
-            ADI 1
-            STR R7
-STNEXT:     LDN RE
-            ADI 3
-            STR RE                  ; the next seed
-            INC RE
-            INC RE
-            LDN RE
-            ADI 1
-            STR RE
-            DEC RE
-            LDN RE
-            ADCI 0
-            STR RE                  ; one more pass
-            DEC RE
-            LBR STLOOP
+            while //{
+                (RE):R7.1
+                D+1:R7.0
+                D+1:R8.1
+                D+1:R8.0
+                D+1:R9.1
+                D+1:R9.0
+                D+1:RA.1
+                D+1:RA.0
+                D+1:RB.1
+                D+1:RB.0
+                D+1:RC.1
+                D+1:RC.0
+                D+1:RD.1
+                D+1:RD.0
+                (RE):D>>1:D         ; DF = bit 0 of the seed
+                (RE):D              ; D = the seed
+                @NULLS*8
+                D:RF.0              ; D, kept (SCRT uses only RF.1)
+                DF=1? //STDF1
+                (RE):D&#01:D
+                D<>0? //STBAD       ; DF was 0, the seed says 1
+                //STDFOK
+STDF1:          (RE):D&#01:D
+                D=0? //STBAD        ; DF was 1, the seed says 0
+STDFOK:         (RE):(R2)
+                RF.0^(RX):D
+                D<>0? //STBAD
+                CHK GHI, R7, 0
+                CHK GLO, R7, 1
+                CHK GHI, R8, 2
+                CHK GLO, R8, 3
+                CHK GHI, R9, 4
+                CHK GLO, R9, 5
+                CHK GHI, RA, 6
+                CHK GLO, RA, 7
+                CHK GHI, RB, 8
+                CHK GLO, RB, 9
+                CHK GHI, RC, 10
+                CHK GLO, RC, 11
+                CHK GHI, RD, 12
+                CHK GLO, RD, 13
+                //STNEXT
+STBAD:          RE.0+3:R7.0
+                RE.1+DF:R7.1        ; R7 -> errors
+                (R7)+1:(R7)
+STNEXT:         (RE)+3:(RE)         ; the next seed
+                RE+=2
+                (RE)+1:(RE--)
+                (RE)+DF:(RE--)      ; one more pass
+            }
 ;
 ; NULLS: an empty subroutine.
 NULLS:      RETN
+            ENDP
