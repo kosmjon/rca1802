@@ -58,48 +58,6 @@ MAINW:      @V_MTYIELD              ; wait for all three to end
                 @V_MTYIELD
             }
 ;
-; BEEPER: play a short tune on Q (a speaker on Q: config "speaker"). Each note is a
-; square wave made by a busy loop, so the clock switches this task out in the middle
-; of it now and then; between notes it rests with MTWAIT and the others run.
-; Entry:  as started by MTSTART (nothing in R8)
-; Exit:   DONE+2 set, to MTEXIT
-; Uses:   RC, RD, RF, R8
-;
-BEEPER:     NOTES:RC
-BPNOTE:     (RC++):D                ; the half-period count; 0 ends the tune
-            D=0? //BPEND
-            D:RD.0
-            (RC++):RF               ; how many cycles: the note's length
-BPCYC:      1:Q
-            RD.0:D
-BPHI:       D-1:D
-            D<>0? //BPHI
-            0:Q
-            RD.0:D
-BPLO:       D-1:D
-            D<>0? //BPLO
-            RF--<>0? //BPCYC
-            0:R8.1
-            4:R8.0
-            @V_MTWAIT               ; a 1/16 s rest: the others run
-            //BPNOTE
-BPEND:      DONE3:R7
-            1:(R7)
-            RETN
-;
-; The tune: DB half-period count, DW cycles. A delay-loop pass is 4 machine cycles
-; (8 us at 4 MHz), about 500000 / (2 * (4n + 6)) Hz for a count n. The counts are 4%
-; under that formula: the clock interrupt stretches each period. The test
-; (crates/mol1802/tests/mt1802.rs) measures the notes.
-NOTES:      DB 113                  ; C5, 523 Hz
-            DW 131                  ; 0.25 s
-            DB 89                   ; E5, 659 Hz
-            DW 165
-            DB 75                   ; G5, 784 Hz
-            DW 196
-            DB 56                   ; C6, 1047 Hz
-            DW 419                  ; 0.4 s
-            DB 0
 ;
 ; WRITER: print a block of text a line at a time. Lines end with 0AH, 0 ends the text.
 ; Entry:  R8 -> a block: DW the address of this task's end flag, then the text
@@ -164,4 +122,53 @@ TEXT2:      DW DONE+1
             DB 'task 2, line 2', 0x0D, 0x0A
             DB 'task 2, line 3', 0x0D, 0x0A, 0
 MSG3:       DB 'ALL TASKS ENDED.', 0x0D, 0x0A, 0
+            ENDP
+;
+; BEEPER is a PROC of its own, page-aligned, so its timed loops never cross a page:
+; Link/02 then always shortens their branches, and the notes keep their pitch
+; wherever the PROC lands.
+            PROCALIGN page
+            PROC BEEPER
+; BEEPER: play a short tune on Q (a speaker on Q: config "speaker"). Each note is a
+; square wave made by a busy loop, so the clock switches this task out in the middle
+; of it now and then; between notes it rests with MTWAIT and the others run.
+; Entry:  as started by MTSTART (nothing in R8)
+; Exit:   DONE+2 set, to MTEXIT
+; Uses:   RC, RD, RF, R8
+;
+            NOTES:RC
+BPNOTE:     (RC++):D                ; the half-period count; 0 ends the tune
+            D=0? //BPEND
+            D:RD.0
+            (RC++):RF               ; how many cycles: the note's length
+BPCYC:      1:Q
+            RD.0:D
+BPHI:       D-1:D
+            D<>0? //BPHI
+            0:Q
+            RD.0:D
+BPLO:       D-1:D
+            D<>0? //BPLO
+            RF--<>0? //BPCYC
+            0:R8.1
+            4:R8.0
+            @V_MTWAIT               ; a 1/16 s rest: the others run
+            //BPNOTE
+BPEND:      DONE3:R7
+            1:(R7)
+            RETN
+;
+; The tune: DB half-period count, DW cycles. A delay-loop pass is 4 machine cycles
+; (8 us at 4 MHz), so a count n gives 500000 / (2 * (4n + 6)) Hz. That holds because
+; this PROC is page-aligned and Link/02 shortens every branch in it; the test
+; (crates/mol1802/tests/mt1802.rs) measures the notes.
+NOTES:      DB 118                  ; C5, 523 Hz
+            DW 131                  ; 0.25 s
+            DB 93                   ; E5, 659 Hz
+            DW 165
+            DB 78                   ; G5, 784 Hz
+            DW 196
+            DB 58                   ; C6, 1047 Hz
+            DW 419                  ; 0.4 s
+            DB 0
             ENDP

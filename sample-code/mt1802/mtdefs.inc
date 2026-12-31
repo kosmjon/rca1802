@@ -4,18 +4,28 @@
 ; Part 2). Flat RAM, no bank card. Target: the 1802/Mini at 4 MHz (emulator preset
 ; emulator/config/mini.json), loaded into RAM by the boot PROM.
 ;
-; Memory map (everything below 8000H is RAM):
-;   0000-0004  reset entry (mtvec: DIS, LBR BOOT)
-;   0010-003F  jump table (mtvec: 3-byte LBR slots)
-;   0040-005F  Monitor globals (cleared at boot)
-;   0060-007F  application globals (cleared at boot)
+; Memory map (everything below 8000H is RAM; .kiro/specs/mt1802-enhancements/design.md,
+; stage 1). Every address below is defined here; no module hardcodes one.
+;   0000-0004  reset entry (mtvec: DIS, LBR BOOT). Only for direct load: the boot ROM
+;              never runs it, and the program disk leaves it out
+;   0030-004A  mbios variables, kept from the boot ROM's probe (MT1802 never writes them)
+;   0080-00FF  the boot ROM's scratch and stack (boot only)
+;   0100-02FF  the boot sector (boot only)
+;   0300-04FF  reserved: the kernel's Elf/OS call table and variables (a later spec)
+;   0500-053F  jump table (mtvec: 3-byte LBR slots)
+;   0540-057F  Monitor globals (cleared at boot)
+;   0580-05FF  application globals (cleared at boot)
+;   0600-      the linked PROCs, in link order: MTSYS (SCRT, interrupt handler, switch),
+;              CORE0 (the core region, page-aligned), COREEND (page-aligned marker),
+;              MTSERV, BOOT, the application's modules
+;   1B00-1B7F  LDMAP: the loader's page map, 16 bytes per bank
+;   1B80-1BFF  the loader's state
 ;   1C00-1CFF  segment table SEGFT (cleared at boot)
 ;   1D00-1EFF  function tables FTAREA
-;   0100-      the linked PROCs, in link order: MTSYS (SCRT, interrupt handler, switch),
-;              CORE0 (the core region, page-aligned), COREEND (page-aligned marker),
-;              MTSERV, BOOT, APPMAIN
 ;   1F00-1FFF  the first task's stack
-;   4000-7FFF  page pool (task stacks)
+;   2000-21FF  SECBUF: the loader's sector buffer
+;   2200-77FF  page pool (task stacks)
+;   7800-7FFF  reserved: the RAM copy of mbios (a later spec)
 ;   8000-FFFF  the bank card's window (segments)
 ;
 ; Register use (design 2.2, changed to the Elf/OS conventions): R0 DMA (free for the
@@ -47,7 +57,7 @@ TCB_KEEP    EQU 9                   ; 1 = do not free the stack page when the ta
 TCB_LEN     EQU 10                  ; length (11)
 ;
 ; Monitor globals. Fixed addresses, so modules use them without EXTRN.
-MTDATA      EQU 0x0040
+MTDATA      EQU 0x0540
 MTCLOCK     EQU MTDATA+0            ; 4 bytes: tick count, most significant first
 MTCLOCK3    EQU MTCLOCK+3           ; its low byte
 MTCUR       EQU MTDATA+4            ; 2 bytes: the running task's TCB
@@ -64,11 +74,20 @@ TRAPADR     EQU MTDATA+15           ; 2 bytes: R6 of the last MTTRAP caller
 MTBANKNO    EQU MTDATA+17           ; the running task's bank: the bank latch value
 FTNEXT      EQU MTDATA+18           ; 2 bytes: next free byte of FTAREA
 TRAPSEG     EQU MTDATA+20           ; segment of the last bad far call or MTSTARTF
-APPDATA     EQU 0x0060              ; application globals
-MTDATAEND   EQU 0x0080              ; boot clears MTDATA to here
+APPDATA     EQU 0x0580              ; application globals
+MTDATAEND   EQU 0x0600              ; boot clears MTDATA to here
 ;
-; Jump table (design 2.7). Programs call the Monitor through these slots.
-JT          EQU 0x0010
+; Memory areas (see the map above).
+LDMAP       EQU 0x1B00              ; the loader's page map
+LDSTATE     EQU 0x1B80              ; the loader's state
+STACKTOP    EQU 0x1FFF              ; the first task's stack (its free byte)
+SECBUF      EQU 0x2000              ; the loader's sector buffer (512 bytes)
+POOLBASE    EQU 0x2200              ; page pool: 2200-77FF
+POOLLEN     EQU 0x5600
+;
+; Jump table (design 2.7). Programs call the Monitor through these slots. Slot numbers
+; never change: new slots are added at the end (21 fit before MTDATA).
+JT          EQU 0x0500
 V_MTINIT    EQU JT+0                ; D = slice. Becomes the first task
 V_MTSTART   EQU JT+3                ; D = slice, R8 = parameter, R9 = entry, RA = stack top or 0
 V_MTBREAK   EQU JT+6                ; run the next task (keeps no registers)

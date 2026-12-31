@@ -53,7 +53,7 @@ $(B)\segmain.hex: $(MTOBJS) $(B)\mtstage.obj $(B)\segdemo.obj
 	$(LNK) $(LDFLAGS) -o $@ $(MTOBJS) $(B)\mtstage.obj $(B)\segdemo.obj
 
 $(B)\mtsegs.hex: $(B)\segmain.hex $(B)\seg1.hex $(B)\seg2.hex hexstage.ps1
-	powershell -NoProfile -ExecutionPolicy Bypass -File hexstage.ps1 -Out $@ -Main $(B)\segmain.hex -Seg $(B)\seg1.hex,$(B)\seg2.hex -At 2000,3000
+	powershell -NoProfile -ExecutionPolicy Bypass -File hexstage.ps1 -Out $@ -Main $(B)\segmain.hex -Seg $(B)\seg1.hex,$(B)\seg2.hex -At 6000,6800
 
 clean:
 	@if exist "$(B)" rmdir /s /q "$(B)"

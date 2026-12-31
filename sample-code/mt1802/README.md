@@ -12,8 +12,8 @@ Each `.m18` file is one Link/02 module, except the segments. Link order is the m
 
 | File | Module | Contents |
 |---|---|---|
-| `mtdefs.inc` | | equates: memory map, globals (0040-007F), TCB layout, jump-table slots, commands, ports, the bank card, SEGFT and FTAREA, the `FCALL` macro |
-| `mtvec.m18` | ORG | reset entry (0000), jump table (0010) |
+| `mtdefs.inc` | | equates: the memory map (every fixed address), globals (0540-05FF), TCB layout, jump-table slots, commands, ports, the bank card, SEGFT and FTAREA, the `FCALL` macro |
+| `mtvec.m18` | ORG | reset entry (0000, direct load only), jump table (0500) |
 | `mtsys.m18` | PROC MTSYS, page-aligned | SCRT, interrupt handler, context switch (saves and restores each task's bank) |
 | `mtcore.m18` | PROC CORE0 and PROC COREEND, page-aligned | the core region: MTBREAK, MTYIELD, MTINIT, MTLINK, MTEXIT, MTRESOURCE, MTALLOC, MTPOOL, FARCALL, FRET, MTBANK |
 | `mtserv.m18` | PROC MTSERV | MTSTART, MTSTARTF, MTWAIT, MTTRAP |
@@ -74,7 +74,7 @@ Tests: `cargo test -p mol1802 --test mt1802` (in `emulator`; needs Link/02).
 - **No PLLOCK.** The pool code is in the core region, so no task interleaves with it.
 - **TCB layout** is reordered (see `mtdefs.inc`); the fields are the design's.
 - **MTWAIT** takes R8.1 seconds and R8.0 ticks of 1/64 s (design 2.8).
-- **Jump table** at 0010, with the far-call slot at `JT+27` (not the CPT's 0046H).
+- **Jump table** at 0500, with the far-call slot at `JT+27` (not the CPT's 0046H). Low memory is left to the boot ROM (mbios's variables at 0030-004A, its boot sector at 0100) and to a later kernel (0300-04FF).
 - **Interrupts**: only the RTC tick. The UART is polled.
 
 ## Notes on the tools

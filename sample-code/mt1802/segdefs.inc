@@ -20,10 +20,11 @@ SIG1        EQU 0xB1
 SIG2        EQU 0xB2
 ;
 ; Staging slots: where the build puts each image in common RAM (hexstage.ps1 in the
-; makefile, and the Rust test, use the same addresses). 4K each.
-STAGE1      EQU 0x2000
-STAGE2      EQU 0x3000
-STAGEPAGES  EQU 16
+; makefile, and the Rust test, use the same addresses). 2K each, high in the pool:
+; tasks take pages from the bottom, and the demo's few never reach them.
+STAGE1      EQU 0x6000
+STAGE2      EQU 0x6800
+STAGEPAGES  EQU 8
 ;
 ; Results, at APPDATA (checked by crates/mol1802/tests/mt1802.rs).
 R_ADD       EQU APPDATA+0           ; S1_ADD of 41H: 42H

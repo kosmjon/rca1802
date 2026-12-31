@@ -20,12 +20,15 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Globals, from mtdefs.inc.
-const MTCLOCK: u16 = 0x0040;
-const MTSWCNT: u16 = 0x0047;
-const PLCOUNT: u16 = 0x0049;
-const TRAPADR: u16 = 0x004F;
-const TRAPSEG: u16 = 0x0054;
-const APPDATA: u16 = 0x0060;
+const MTCLOCK: u16 = 0x0540;
+const MTSWCNT: u16 = 0x0547;
+const PLCOUNT: u16 = 0x0549;
+const TRAPADR: u16 = 0x054F;
+const TRAPSEG: u16 = 0x0554;
+const APPDATA: u16 = 0x0580;
+/// Pages in the pool (POOLBASE 2200, POOLLEN 5600 in mtdefs.inc): the map takes
+/// 2200-2255, so the pages are 23-77.
+const POOL_PAGES: u8 = 0x77 - 0x23 + 1;
 /// Machine cycles per second at 4 MHz.
 const CPS: u64 = 500_000;
 /// The Monitor's modules, in link order (as in the makefile).
@@ -191,6 +194,21 @@ fn run_with_audio(m: &mut Machine, cycles: u64) -> (String, Vec<f32>) {
     (String::from_utf8_lossy(&console).into_owned(), audio)
 }
 
+/// The pitch of each single period of `samples` at `rate`: `rate` over the samples
+/// between one rising zero crossing and the next.
+fn period_pitches(samples: &[f32], rate: u32) -> Vec<f64> {
+    let rising: Vec<usize> = samples
+        .windows(2)
+        .enumerate()
+        .filter(|(_, p)| p[0] < 0.0 && p[1] >= 0.0)
+        .map(|(i, _)| i)
+        .collect();
+    rising
+        .windows(2)
+        .map(|w| f64::from(rate) / (w[1] - w[0]) as f64)
+        .collect()
+}
+
 /// The pitch of each 50 ms window of `samples` at `rate`, from its rising zero crossings.
 fn window_pitches(samples: &[f32], rate: u32) -> Vec<f64> {
     let w = rate as usize / 20;
@@ -214,18 +232,21 @@ fn demo_tasks_share_the_console_and_end() {
     let mut m = machine(&img);
     let seconds = 6;
     let (console, audio) = run_with_audio(&mut m, seconds * CPS);
-    // The beeper's tune on Q, through the speaker the mini.json preset fits: each note
-    // holds its pitch (within 4%) for several 50 ms windows.
+    // The beeper's tune on Q, through the speaker the mini.json preset fits: each note's
+    // pitch (within 4%) in at least 20 single periods. Each note lasts 131 periods or
+    // more, so the periods the other tasks interrupt cannot hide one, and a whole
+    // window average (which those gaps pull down) is not needed.
     let rate = m.speaker_rate().expect("mini.json fits a speaker");
-    let pitches = window_pitches(&audio, rate);
+    let periods = period_pitches(&audio, rate);
     for (name, hz) in [("C5", 523.0), ("E5", 659.0), ("G5", 784.0), ("C6", 1047.0)] {
-        let near = pitches
+        let near = periods
             .iter()
             .filter(|&&p| (p - hz).abs() <= hz * 0.04)
             .count();
         assert!(
-            near >= 3,
-            "{name} ({hz} Hz): {near} windows near it in {pitches:?}"
+            near >= 20,
+            "{name} ({hz} Hz): {near} periods near it; windows {:?}",
+            window_pitches(&audio, rate)
         );
     }
     assert_eq!(
@@ -251,7 +272,7 @@ fn demo_tasks_share_the_console_and_end() {
     assert_eq!(app[4], 0xA5, "the main task finished");
     assert_eq!(
         m.peek(PLCOUNT, 1)[0],
-        63,
+        POOL_PAGES,
         "MTEXIT gave all three stack pages back"
     );
     // The 64 Hz tick: MTCLOCK's low word against the emulated time.
@@ -286,7 +307,7 @@ fn stress_tasks_are_preempted_without_losing_registers() {
 fn far_calls_and_tasks_reach_segments_in_their_banks() {
     let Some(img) = build_mods(
         &["mtstage", "segdemo"],
-        &[("seg1", 0x2000), ("seg2", 0x3000)],
+        &[("seg1", 0x6000), ("seg2", 0x6800)],
         "segs",
     ) else {
         return;
@@ -328,7 +349,7 @@ fn far_calls_and_tasks_reach_segments_in_their_banks() {
         "TRAPADR points at the inline word"
     );
     // Each task's stack page went back to the pool (the trapped one keeps its page).
-    assert_eq!(m.peek(PLCOUNT, 1)[0], 62, "free pages");
+    assert_eq!(m.peek(PLCOUNT, 1)[0], POOL_PAGES - 1, "free pages");
     // Segments 1 and 2 sit at the same addresses, in their own banks.
     assert_eq!(m.peek_bank(1, 0x8008, 1)[0], 0xB1);
     assert_eq!(m.peek_bank(2, 0x8008, 1)[0], 0xB2);

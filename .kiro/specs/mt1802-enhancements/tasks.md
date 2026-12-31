@@ -26,12 +26,17 @@ message.
     513-byte guard for real cards. (S)
     - _Requirements: 7.1_
 
-- [ ] 1. Memory map (stage 1)
-  - [ ] 1.1 Move the jump table to 0500, the globals to 0540 and 0580, the system image to
+- [x] 1. Memory map (stage 1)
+  - [x] 1.1 Move the jump table to 0500, the globals to 0540 and 0580, the system image to
     0600, SEGFT/FTAREA/LDMAP/SECBUF and the pool as in the table; all addresses from
     `mtdefs.inc`. Update the Rust tests' mirrored addresses. Demo, stress and bank tests
     unchanged in behaviour. (M)
     - _Requirements: 1.1, 1.2, 1.3, 1.4_
+    - Done. The pool is 2200-77FF (85 pages); the bank demo's staging slots moved to
+      6000/6800 (2K each) until task 8.2 retires them. Found on the way: the beeper's
+      timed loops depended on where Link/02 placed them (a branch shortened only when it
+      stays in its page), so BEEPER is now a page-aligned PROC of its own and its note
+      counts are the formula's; the demo test measures each note over single periods.
 
 - [ ] 2. `mtdisk` definition file and generated includes (stage 3)
   - [ ] 2.1 Crate skeleton (library and binary); SYSTEM.DEF parser with the rules and

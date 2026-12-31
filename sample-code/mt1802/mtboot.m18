@@ -15,9 +15,6 @@
             EXTRN APPMAIN
 ;
             PUBLIC BOOT
-STACKTOP    EQU 0x1FFF              ; the first task's stack (its free byte)
-POOLBASE    EQU 0x4000              ; page pool: 4000-7FFF
-POOLLEN     EQU 0x4000
 FIRSTSLICE  EQU 1                   ; the first task's time slice
 ;
             PROC BOOT
