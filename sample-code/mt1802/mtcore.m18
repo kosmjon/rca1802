@@ -35,9 +35,9 @@
 ;
 ; MTBREAK: give up the processor.
 ; Entry:  as for any SCALL
-; Exit:   resumes here when this task is next switched in. D, DF, R7-RE are whatever
+; Exit:   resumes here when this task is next switched in. D, DF, R7-RD and RF are whatever
 ;         the other tasks left: MTBREAK keeps no registers (use MTYIELD to keep them)
-; Uses:   RF (the switch's PC), R6 (saved in the frame)
+; Uses:   RE (the switch's PC), R6 (saved in the frame)
 ;
 MTBREAK:    R6:STK                  ; the return address (SCALL left it in R6)
             R2--                    ; the gap byte
@@ -45,20 +45,20 @@ MTBREAK:    R6:STK                  ; the return address (SCALL left it in R6)
             HIGH(MTBRES):STK
             LOW(MTBRES):STK         ; R3 = where to resume
             0:STK                   ; kind 0
-            SWVOL:RF
-            RF:P                    ; to the switch, P = F
+            SWVOL:RE
+            RE:P                    ; to the switch, P = E
 MTBRES:     STK:R6
             RETN
 ;
-; MTYIELD: MTBREAK that keeps D and R7-RE.
+; MTYIELD: MTBREAK that keeps D, R7-RD and RF.
 ; Entry:  as for any SCALL
-; Exit:   D, R7-RE as on entry
+; Exit:   D, R7-RD and RF as on entry
 ; Uses:   nothing else
 ;
 MTYIELD:    D:STK
-            R7,R8,R9,RA,RB,RC,RD,RE:STK
+            R7,R8,R9,RA,RB,RC,RD,RF:STK
             @MTBREAK
-            STK:RE,RD,RC,RB,RA,R9,R8,R7
+            STK:RF,RD,RC,RB,RA,R9,R8,R7
             STK:D
             RETN
 ;
@@ -155,14 +155,14 @@ MTEXIT:     MTCUR:R8
                 ALC_FREE:D
                 @MTALLOC
             }
-            SWREST:RF
-            RF:P
+            SWREST:RE
+            RE:P
 ;
 ; MTRESOURCE: a binary semaphore in one byte (0 = free). The test and set cannot be
 ; interrupted by a task switch: this is core code.
 ; Entry:  D = command (0 take, waiting; 1 try; 2 free), R8 = address of the byte
 ; Exit:   D = 0 if taken (commands 0 and 1), D = 1 if command 1 found it held
-; Uses:   D only (it may wait, through MTYIELD, which keeps R7-RE)
+; Uses:   D only (it may wait, through MTYIELD, which keeps R7-RD and RF)
 ;
 MTRESOURCE: D? { 0://MRTAKE 1://MRTRY }
             0:(R8)                  ; free: no owner check
@@ -320,25 +320,25 @@ MPFAIL:     //MTTRAP
 ; the last two into R6 and lands in FRET, which restores the caller's bank and returns.
 ;
 ; Entry:  P = 3, R6 -> the inline word (segment, function), D = the caller's D
-; Exit:   at the callee as if FRET had called it, D and R7-RE as the caller left them,
+; Exit:   at the callee as if FRET had called it, D, R7-RD and RF as the caller left them,
 ;         the callee's bank selected. An absent segment returns at once (NOP); a
 ;         segment of 128 or more, a function past the table or an empty slot traps
 ;         (TRAPSEG = the segment, TRAPADR = the inline word of the call)
-; Uses:   RF, DF
+; Uses:   RE, DF
 ;
-FARCALL:    D:RF.1                  ; keep D (SCRT convention)
-            (R6++):RF.0             ; RF.0 = the segment. R6 -> the function byte
-            RF.0&#80:D
+FARCALL:    D:RE.0                  ; keep D (SCRT convention)
+            (R6++):RE.1             ; RE.1 = the segment. R6 -> the function byte
+            RE.1&#80:D
             D<>0? //FBAD            ; segment 128 or above
-            RF.0:R5.0
+            RE.1:R5.0
             HIGH(SEGFT):R5.1
             (R5):D
             D=0? //FABSENT          ; high byte 0: absent
             D:(R2)                  ; the high byte, in the free byte
-            RF.0|#80:R5.0
+            RE.1|#80:R5.0
             (R5):R5.0
             (R2):R5.1               ; R5 -> the function table
-            (R5++):RF.0             ; RF.0 = the callee's bank
+            (R5++):RE.1             ; RE.1 = the callee's bank
             (R5++):(R2)             ; M(R2) = n, the number of functions
             (R6):D
             (RX)-D:D                ; n - function
@@ -357,7 +357,7 @@ FBUILD:     R6:STK                  ; the caller's return
             (R6):STK                ; the caller's bank
             HIGH(FRET):STK
             LOW(FRET):STK           ; popped into R6 by the SEP R5 below
-            RF.0:D
+            RE.1:D
             D<>0? //{               ; bank 0: common memory, leave the window alone
                 D:(R6)              ; MTBANKNO first,
                 SEX R6
@@ -367,11 +367,11 @@ FBUILD:     R6:STK                  ; the caller's return
             (R5++):R6.1
             (R5):R6.0               ; R6 = the entry
             SRET:R5                 ; give R5 back
-            RF.1:D                  ; restore D
+            RE.0:D                  ; restore D
             R5:P                    ; SRET: R3 := the entry, R6 := FRET
 ;
 FABSENT:    R6++                    ; R6 = the caller's return
-            0:RF.0                  ; no bank change
+            0:RE.1                  ; no bank change
             FNONEW:R5               ; R5 -> a word holding FNONE's address
             //FBUILD
 ;
@@ -390,35 +390,35 @@ FBAD:       TRAPSEG:R5
 ; caller with a plain SRET.
 ; Entry:  P = 3, D = the callee's result
 ; Exit:   to the caller, D and DF as the callee left them
-; Uses:   RF
+; Uses:   RE
 ;
-FRET:       D:RF.1                  ; keep the callee's D
-            R6.0:RF.0               ; RF.0 = the caller's bank
+FRET:       D:RE.0                  ; keep the callee's D
+            R6.0:RE.1               ; RE.1 = the caller's bank
             LOW(MTBANKNO):R6.0      ; R6 -> MTBANKNO (R6.1 came from the stack)
-            RF.0:(R6)               ; the variable first,
+            RE.1:(R6)               ; the variable first,
             SEX R6
             OUT P_BANK              ; then the port
             SEX R2
             STK:R6                  ; R6 = the caller's return (SCRT pop)
-            RF.1:D                  ; D = the callee's result
+            RE.0:D                  ; D = the callee's result
             R5:P                    ; SRET: R3 := the caller's return, R6 := its R6
 ;
 ; MTBANK: select the bank shown in the window, for code in common memory that reaches
-; data in a bank. Core code, because it keeps values in RF (the switch's PC). The
+; data in a bank. Core code, because it keeps values in RE (the switch's PC). The
 ; variable is written before the port all the same (design 3.8).
 ; Entry:  D = the bank latch value (BANKON + bank)
-; Exit:   D = the previous value. R7-RE kept
-; Uses:   RF (RF.1 is free between SCALL and SRET: SRET reloads it from D)
-MTBANK:     D:RF.0                  ; the new bank (a push would change D)
+; Exit:   D = the previous value. R7-RD and RF kept
+; Uses:   RE (RE.0 is free between SCALL and SRET: SRET reloads it from D)
+MTBANK:     D:RE.1                  ; the new bank (a push would change D)
             R7:STK
             MTBANKNO:R7
-            (R7):RF.1               ; the old one
-            RF.0:(R7)               ; the variable first,
+            (R7):RE.0               ; the old one
+            RE.1:(R7)               ; the variable first,
             SEX R7
             OUT P_BANK              ; then the port
             SEX R2
             STK:R7
-            RF.1:D
+            RE.0:D
             RETN
             ENDP
 ;

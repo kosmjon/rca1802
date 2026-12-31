@@ -19,19 +19,19 @@
 ; MTSTART: start a task. The stack top is the first byte above its stack area. The TCB
 ; takes the 11 bytes below it, and the initial frame (design 2.6) goes below the TCB:
 ;   dummy word (the caller's R6 that the final SRET pops), gap, T = 23H, D = 0, DF = 0,
-;   R7 = 0, R3 = entry, R6 = MTEXIT, R8 = parameter, R9 = entry, RA-RE = 0, kind = 1
+;   R7 = 0, R3 = entry, R6 = MTEXIT, R8 = parameter, R9 = entry, RA-RD = 0, RF = 0, kind = 1
 ; Entry:  D = time slice (at most SLICEMAX), R8 = parameter, delivered in R8,
 ;         R9 = entry address, RA = stack top or 0 (0 takes a page from the pool and
 ;         frees it when the task ends)
 ; Exit:   all registers kept. The new task runs at the caller's next switch. Its entry
 ;         code ends with a normal SRET, which lands in MTEXIT. The task starts in the
 ;         caller's bank
-; Uses:   nothing visible (R7-RE saved on the stack)
+; Uses:   nothing visible (R7-RF saved on the stack)
 ;
 MTSTART:    D:STK                   ; the slice
-            R7,R8,R9,RA,RB,RC,RD,RE:STK
+            R7,R8,R9,RA,RB,RC,RD,RF:STK
             MTBANKNO:R7
-            (R7):RE.0               ; RE.0 = the bank: the caller's
+            (R7):RF.0               ; RF.0 = the bank: the caller's
 MSCOMMON:   R8:RB                   ; RB = the parameter
             R9:RC                   ; RC = the entry
             R2:R7
@@ -55,7 +55,7 @@ MSBUILD:    RA:R7
             RD.0:(R8++)             ; ticks left
             RD.0:(R8++)             ; slice
             0:(R8++)*6              ; saved SP (below), previous, next
-            RE.0:(R8++)             ; bank
+            RF.0:(R8++)             ; bank
             RD.1:(R8++)             ; keep-page flag
             TCBLEN:(R8)
 ;
@@ -73,14 +73,14 @@ MSBUILD:    RA:R7
             RB.0:(R9--)             ; R8 = the parameter
             RC.1:(R9--)
             RC.0:(R9--)             ; R9 = the entry
-            0:(R9--)*10             ; RA-RE
+            0:(R9--)*10             ; RA-RD, RF
             1:(R9--)                ; kind 1. R9 is the saved SP
             R7:R8
             R8+=2                   ; TCB_SP
             R9:(R8++)
             R7:R8
             @MTLINK                 ; visible from here on
-            STK:RE,RD,RC,RB,RA,R9,R8,R7
+            STK:RF,RD,RC,RB,RA,R9,R8,R7
             STK:D
             RETN
 ;
@@ -92,7 +92,7 @@ MSBUILD:    RA:R7
 ; Uses:   nothing visible
 ;
 MTSTARTF:   D:STK                   ; the slice
-            R7,R8,R9,RA,RB,RC,RD,RE:STK
+            R7,R8,R9,RA,RB,RC,RD,RF:STK
             R9.1&#80:D
             D<>0? //MSFBAD          ; segment 128 or above
             R9.1:R7.0
@@ -102,7 +102,7 @@ MTSTARTF:   D:STK                   ; the slice
             D=0? //MSFBAD           ; absent
             R9.1|#80:R7.0
             (R7):RB.0               ; RB -> the function table
-            (RB++):RE.0             ; RE.0 = the segment's bank
+            (RB++):RF.0             ; RF.0 = the segment's bank
             (RB++):(R2)             ; M(R2) = n
             (RX)-R9.0:D             ; n - function
             DF=0? //MSFBAD
@@ -115,10 +115,10 @@ MTSTARTF:   D:STK                   ; the slice
             (RB):R9.0               ; R9 = the entry
             R9.1:D
             D=0? //MSFBAD           ; an empty slot
-            RE.0:D
+            RF.0:D
             D<>0? //MSCOMMON
             MTBANKNO:R7             ; common memory: the caller's bank
-            (R7):RE.0
+            (R7):RF.0
             //MSCOMMON
 MSFBAD:     TRAPSEG:R7
             R9.1:(R7)

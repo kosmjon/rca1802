@@ -43,33 +43,33 @@ S1CHAINF:   FCALL S2_XOR
 ; between and inside passes, to and from tasks in other banks.
 ; Entry:  R8 -> its record: errors, passes (high, low), done
 ; Exit:   done := 1, to MTEXIT
-; Uses:   R7, RD, RE
+; Uses:   R7, RD, RF
 ;
-S1TASKF:    R8:RE
+S1TASKF:    R8:RF
             TASKPASSES:RD
 S1LOOP:     SEGSIG:R7
             (R7):D
             D<>SIG1? //{
-                (RE)+1:(RE)         ; the wrong bank
+                (RF)+1:(RF)         ; the wrong bank
             }
             #10:D
             FCALL S2_XOR
             D<>#4A? //{
-                (RE)+1:(RE)         ; a wrong result
+                (RF)+1:(RF)         ; a wrong result
             }
             SEGSIG:R7
             (R7):D
             D<>SIG1? //{
-                (RE)+1:(RE)         ; bank 1 not restored
+                (RF)+1:(RF)         ; bank 1 not restored
             }
             100:D
             do //{                  ; some busy time, for the clock to land in
                 D-1:D
             } while //D<>0?
-            RE+=2
-            (RE)+1:(RE--)
-            (RE)+DF:(RE--)          ; one more pass
+            RF+=2
+            (RF)+1:(RF--)
+            (RF)+DF:(RF--)          ; one more pass
             RD--<>0? //S1LOOP
-            RE+=3
-            1:(RE)                  ; done
+            RF+=3
+            1:(RF)                  ; done
             RETN

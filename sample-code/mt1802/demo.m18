@@ -63,13 +63,13 @@ MAINW:      @V_MTYIELD              ; wait for all three to end
 ; of it now and then; between notes it rests with MTWAIT and the others run.
 ; Entry:  as started by MTSTART (nothing in R8)
 ; Exit:   DONE+2 set, to MTEXIT
-; Uses:   RC, RD, RE, R8
+; Uses:   RC, RD, RF, R8
 ;
 BEEPER:     NOTES:RC
 BPNOTE:     (RC++):D                ; the half-period count; 0 ends the tune
             D=0? //BPEND
             D:RD.0
-            (RC++):RE               ; how many cycles: the note's length
+            (RC++):RF               ; how many cycles: the note's length
 BPCYC:      1:Q
             RD.0:D
 BPHI:       D-1:D
@@ -78,7 +78,7 @@ BPHI:       D-1:D
             RD.0:D
 BPLO:       D-1:D
             D<>0? //BPLO
-            RE--<>0? //BPCYC
+            RF--<>0? //BPCYC
             0:R8.1
             4:R8.0
             @V_MTWAIT               ; a 1/16 s rest: the others run

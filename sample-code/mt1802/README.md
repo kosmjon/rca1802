@@ -62,12 +62,14 @@ Tests: `cargo test -p mol1802 --test mt1802` (in `emulator`; needs Link/02).
 
 ## Differences from the design
 
-- **R0 is free for DMA** (the CDP1861, the CF card). The switch runs as P = F with RF as
-  its program counter, instead of P = 0 with R0 (design 2.2 and 2.5). Tasks never keep
-  anything in RF: SCRT overwrites RF.1 on every call and return, a far call overwrites
-  RF.0, and the switch neither saves nor restores it (the kind 1 frame is RA-RE, not
-  RA-RF). Only core code and SCRT use RF as scratch, so MTBANK moved into the core.
-  Tasks that use DMA serialize on a resource byte with MTRESOURCE.
+- **Elf/OS register conventions, and R0 free for DMA** (the CDP1861, the CF card). SCRT
+  keeps D in RE.0, as Elf/OS, mbios and the Mini/DOS commands expect, and the switch
+  runs as P = E with RE as its program counter, instead of P = 0 with R0 (design 2.2 and
+  2.5). Tasks own R7-RD and RF; nothing in RE survives a call or a switch (the kind 1
+  frame is RA-RD and RF). RE.1, the Elf/OS console setting, is the kernel's to set before
+  it calls mbios. Only core code and SCRT use RE as scratch, so MTBANK moved into the
+  core. The clock also never switches a task out inside mbios (pages 78-7F), whose
+  routines keep values in RE.0 and RF. Tasks that use DMA serialize on a resource byte.
 - **MTYIELD** (slot `JT+24`): MTBREAK that keeps D and R7-RE. The services that wait use it.
 - **No PLLOCK.** The pool code is in the core region, so no task interleaves with it.
 - **TCB layout** is reordered (see `mtdefs.inc`); the fields are the design's.

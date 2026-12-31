@@ -25,35 +25,35 @@ S2XORF:     D^#5A:(R2)
 ; S2TASKF (S2_TASK): as S1_TASK, checking bank 2 and far-calling S1_ADD.
 ; Entry:  R8 -> its record: errors, passes (high, low), done
 ; Exit:   done := 1, to MTEXIT
-; Uses:   R7, R8, RD, RE
+; Uses:   R7, R8, RD, RF
 ;
-S2TASKF:    R8:RE
+S2TASKF:    R8:RF
             TASKPASSES:RD
 S2LOOP:     SEGSIG:R7
             (R7):D
             D<>SIG2? //{
-                (RE)+1:(RE)         ; the wrong bank
+                (RF)+1:(RF)         ; the wrong bank
             }
             #41:D
             FCALL S1_ADD
             D<>#42? //{
-                (RE)+1:(RE)         ; a wrong result
+                (RF)+1:(RF)         ; a wrong result
             }
             SEGSIG:R7
             (R7):D
             D<>SIG2? //{
-                (RE)+1:(RE)         ; bank 2 not restored
+                (RF)+1:(RF)         ; bank 2 not restored
             }
             100:D
             do //{                  ; some busy time, for the clock to land in
                 D-1:D
             } while //D<>0?
-            RE+=2
-            (RE)+1:(RE--)
-            (RE)+DF:(RE--)          ; one more pass
+            RF+=2
+            (RF)+1:(RF--)
+            (RF)+DF:(RF--)          ; one more pass
             RD--<>0? //S2LOOP
-            RE+=3
-            1:(RE)                  ; done
+            RF+=3
+            1:(RF)                  ; done
             RETN
 ;
 ; S2NOPF (S2_NOP): returns at once.

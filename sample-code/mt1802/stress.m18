@@ -4,7 +4,7 @@
 ; routine (so ticks land in SCALL and SRET too), then checks every register. A switch
 ; that loses or mixes up a register is counted as an error.
 ;
-; Each task's record (pointer in RE, which is checked implicitly: a wrong RE would
+; Each task's record (pointer in RF, which is checked implicitly: a wrong RF would
 ; update the wrong record):
 ;   +0 seed   +1,+2 passes (high, low)   +3 errors
 ;
@@ -17,12 +17,12 @@ REC2        EQU APPDATA+4
 R0MARK      EQU 0xD0A0              ; R0 when the test ends (checked by the Rust test)
 ;
 ; CHK: compare one register half with seed + OFF.
-; Entry:  RE -> the record, X = 2
+; Entry:  RF -> the record, X = 2
 ; Exit:   to STBAD on a mismatch
 ; Uses:   D, M(R2)
 ;
 CHK         MACRO OP, REG, OFF
-            LDN RE
+            LDN RF
             ADI OFF
             STR R2
             OP REG
@@ -51,11 +51,11 @@ CHK         MACRO OP, REG, OFF
 ;
 ; STRESST: the stress task. Never returns.
 ; Entry:  R8 -> its record
-; Uses:   R7-RE (R0-R6 and RF belong to the system)
+; Uses:   R7-RD, RF (R0-R6 and RE belong to the system)
 ;
-STRESST:    R8:RE
+STRESST:    R8:RF
             while //{
-                (RE):R7.1
+                (RF):R7.1
                 D+1:R7.0
                 D+1:R8.1
                 D+1:R8.0
@@ -69,17 +69,17 @@ STRESST:    R8:RE
                 D+1:RC.0
                 D+1:RD.1
                 D+1:RD.0
-                (RE):D>>1:D         ; DF = bit 0 of the seed
-                (RE):D              ; D = the seed
+                (RF):D>>1:D         ; DF = bit 0 of the seed
+                (RF):D              ; D = the seed
                 @NULLS*8
                 D:(R2)              ; D, kept in the free byte (a switch leaves it)
                 DF=1? //STDF1
-                (RE):D&#01:D
+                (RF):D&#01:D
                 D<>0? //STBAD       ; DF was 0, the seed says 1
                 //STDFOK
-STDF1:          (RE):D&#01:D
+STDF1:          (RF):D&#01:D
                 D=0? //STBAD        ; DF was 1, the seed says 0
-STDFOK:         (RE)^(RX):D         ; the seed XOR the kept D
+STDFOK:         (RF)^(RX):D         ; the seed XOR the kept D
                 D<>0? //STBAD
                 CHK GHI, R7, 0
                 CHK GLO, R7, 1
@@ -96,13 +96,13 @@ STDFOK:         (RE)^(RX):D         ; the seed XOR the kept D
                 CHK GHI, RD, 12
                 CHK GLO, RD, 13
                 //STNEXT
-STBAD:          RE.0+3:R7.0
-                RE.1+DF:R7.1        ; R7 -> errors
+STBAD:          RF.0+3:R7.0
+                RF.1+DF:R7.1        ; R7 -> errors
                 (R7)+1:(R7)
-STNEXT:         (RE)+3:(RE)         ; the next seed
-                RE+=2
-                (RE)+1:(RE--)
-                (RE)+DF:(RE--)      ; one more pass
+STNEXT:         (RF)+3:(RF)         ; the next seed
+                RF+=2
+                (RF)+1:(RF--)
+                (RF)+DF:(RF--)      ; one more pass
             }
 ;
 ; NULLS: an empty subroutine.

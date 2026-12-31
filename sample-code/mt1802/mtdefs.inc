@@ -18,11 +18,14 @@
 ;   4000-7FFF  page pool (task stacks)
 ;   8000-FFFF  the bank card's window (segments)
 ;
-; Register use (design 2.2, changed): R0 DMA (free for the CDP1861 and the CF card;
-; MT1802 never touches it), R1 interrupt PC, R2 stack (X = 2), R3 task PC (P = 3),
-; R4 SCALL, R5 SRET, R6 SCRT linkage, R7-RE scratch and task registers (kept across a
-; switch), RF the switch's PC (and RF.1 SCRT's copy of D): tasks never keep anything
-; in RF. Tasks that use DMA serialize on a resource byte (MTRESOURCE).
+; Register use (design 2.2, changed to the Elf/OS conventions): R0 DMA (free for the
+; CDP1861 and the CF card; MT1802 never touches it), R1 interrupt PC, R2 stack (X = 2),
+; R3 task PC (P = 3), R4 SCALL, R5 SRET, R6 SCRT linkage, R7-RD and RF scratch and task
+; registers (kept across a switch), RE the switch's PC and SCRT's (RE.0 holds D through
+; a call; RE.1 is the Elf/OS console setting, set by the kernel when it calls mbios):
+; tasks never keep anything in RE. Tasks that use DMA serialize on a resource byte
+; (MTRESOURCE). The clock never switches a task out inside mbios (pages BIOSPG to
+; BIOSEND-1), which uses RE.0 and RF as scratch.
 ;
 ; API register mapping (design 2.7): A = D, HL = R8, DE = R9, BC = RA.
 ;
@@ -74,7 +77,7 @@ V_MTALLOC   EQU JT+12               ; D = command
 V_MTWAIT    EQU JT+15               ; R8.1 seconds, R8.0 ticks
 V_MTPOOL    EQU JT+18               ; R8 = first byte, RA = length
 V_MTTRAP    EQU JT+21               ; stop this task
-V_MTYIELD   EQU JT+24               ; MTBREAK that keeps D and R7-RE
+V_MTYIELD   EQU JT+24               ; MTBREAK that keeps D, R7-RD and RF
 V_FARCALL   EQU JT+27               ; far call: SEP R4, DW V_FARCALL, DW seg.func (FCALL)
 V_MTSTARTF  EQU JT+30               ; MTSTART with R9 = seg.func
 V_MTBANK    EQU JT+33               ; D = bank latch value; returns the old one
@@ -97,7 +100,7 @@ FTAREA      EQU 0x1D00
 FTAREAEND   EQU 0x1F00
 ;
 ; FCALL fn: a far call to function fn (high byte segment, low byte function number).
-; Preserves D, R7-RE; changes DF and RF.
+; Preserves D, R7-RD and RF; changes DF and RE.
 FCALL       MACRO FN
             SEP R4
             DW V_FARCALL
@@ -114,6 +117,11 @@ ALC_WAIT    EQU 0                   ; allocate, waiting if none is free
 ALC_TRY     EQU 1                   ; allocate if PLRSRV or more are free
 ALC_FREE    EQU 2                   ; release the page in R8.1
 ALC_COUNT   EQU 3                   ; R8 = free pages
+;
+; mbios, rebuilt for common memory (7800-7FFF). Its routines keep values in RE.0 and
+; RF, so the clock never switches a task out while R3 is on these pages.
+BIOSPG      EQU 0x78                ; its first page
+BIOSEND     EQU 0x80                ; the first page after it
 ;
 ; Hardware: 1802/Mini, docs/mini-hardware.md.
 P_GROUP     EQU 5                   ; group register
