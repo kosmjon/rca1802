@@ -17,7 +17,7 @@
 
  #ifdef MCHIP
  #define ANYROM
- #define    CODE    02000h
+CODE:       equ     02000h
 xopenw:    equ     07006h
 xopenr:    equ     07009h
 xread:     equ     0700ch
@@ -40,7 +40,7 @@ exitaddr:  equ     07003h
 
 #ifdef PICOROM
 #define ANYROM
-#define    CODE    0a000h
+CODE:       equ     0a000h
 xopenw:    equ     08006h
 xopenr:    equ     08009h
 xread:     equ     0800ch
@@ -63,12 +63,12 @@ exitaddr:  equ     08003h
 
 ; [GDJ] build: asm02 -i -L -DSTGROM forth.asm
 #ifdef STGROM
-#define    ANYROM 1
+#define    ANYROM
 ;#define    CODE    0A600H  ; [GDJ] no longer fits in current ROM arrangement
-#define    CODE    02000H
-#define    XMODEM  0F000H
-#define    UART_SELECT   6             ; UART register select I/O port
-#define    UART_DATA     7             ; UART data I/O port
+CODE:       equ     02000H
+XMODEM:     equ     0F000H
+UART_SELECT: equ    6             ; UART register select I/O port
+UART_DATA:  equ     7             ; UART data I/O port
 
 
 ;[RLA] XMODEM entry vectors for the STG EPROM ...
@@ -93,16 +93,16 @@ exitaddr:  equ     08003h
 #endif
 
 #ifdef ELFOS
-#define    CODE    02000h
+CODE:       equ     02000h
 stack:     equ     00ffh
 exitaddr:  equ     o_wrmboot
 #endif
 
-include    ops.inc
-include    bios.inc
+            include    ops.inc
+            include    bios.inc
 
 #ifdef ELFOS
-include    kernel.inc
+            include    kernel.inc
            org     8000h
            lbr     0ff00h
            db      'rcforth',0
@@ -185,8 +185,8 @@ T_ASCII:   equ     254
 
 #ifdef ELFOS
            br      start
-include    date.inc
-include    build.inc
+            include    date.inc
+            include    build.inc
            db      'Written by Michael H. Riley',0
 #endif
 
@@ -234,15 +234,15 @@ start:     ldi     high himem          ; get page of data segment
 #else
            sep     scall               ; ask BIOS for memory size
            dw      f_freemem
-           mov     rb,rf
+           movr     rb,rf
 #endif
 
            ldi     low freemem         ; free memory pointer
            plo     r9                  ; place into data pointer
-           ldi     storage.1
+           ldi     high(storage)
            str     r9
            inc     r9
-           ldi     storage.0
+           ldi     low(storage)
            str     r9
 
 ;memlp:     ldi     0                   ; get a zero
@@ -940,7 +940,7 @@ notoken:   ; get number BASE [GDJ]
            lbnz    hexnum
 
 decnum:    mov     rd, 0               ; temp flag for minus sign
-           mov     rc,rb               ; save pointer in case of bad number
+           movr     rc,rb               ; save pointer in case of bad number
            ldi     0                   ; clear negative flag
            plo     re
            ldn     rb                  ; get byte
@@ -1050,7 +1050,7 @@ numberdn1: ldi     T_NUM               ; code to signify a number
 hexnum:    ldi     0h                  ; clear return value
            plo     r7
            phi     r7
-           mov     rc,rb               ; save pointer in case of bad number
+           movr     rc,rb               ; save pointer in case of bad number
 
            ; for first pass we reject non hex chars
            ; in next pass this check has already been done but we
@@ -1104,7 +1104,7 @@ tohexal:   glo     r7
                                        ; we dont have a hex char
 
            ; we got here since this was not a valid hex number
-nothexnum: mov     rb,rc               ; retrieve pointer
+nothexnum: movr     rb,rc               ; retrieve pointer
 
 
 ; *************************************************************
@@ -2523,7 +2523,7 @@ ckey:      sep     scall               ; go and get a key
            dw      push
            lbr     good                ; then return to caller
 
-[GDJ]
+; [GDJ]
 ckeyq:     mov     r7, 0
            sep     scall               ; check for key pressed
            dw      inkey
@@ -2899,15 +2899,15 @@ cspat:     mov     rb,fstack           ; get stack address pointer
 ccmove:    sep     scall               ; get top of stack
            dw      pop
            lbdf    error               ; jump if error
-           mov     rc,rb               ; rc is count of bytes
+           movr     rc,rb               ; rc is count of bytes
            sep     scall               ; get top of stack
            dw      pop
            lbdf    error               ; jump if error
-           mov     r8,rb               ; r8 is destination address
+           movr     r8,rb               ; r8 is destination address
            sep     scall               ; get top of stack
            dw      pop
            lbdf    error               ; jump if error
-           mov     r7,rb               ; r7 is source address
+           movr     r7,rb               ; r7 is source address
 
            ; transfer data
            ; begin check for zero byte count else tragedy could result
@@ -2969,11 +2969,11 @@ crand:     sep     scall
 cgotoxy:   sep     scall               ; get top of stack
            dw      pop
            lbdf    error               ; jump if error
-           mov     rd,rb               ; rd is Y coord (row)
+           movr     rd,rb               ; rd is Y coord (row)
            sep     scall               ; get top of stack
            dw      pop
            lbdf    error               ; jump if error
-           mov     r8,rb               ; r8 is X coord (col)
+           movr     r8,rb               ; r8 is X coord (col)
 
            ; send CSI sequence
            sep    scall
@@ -2997,7 +2997,7 @@ cgotoxy:   sep     scall               ; get top of stack
 
            ; X
            mov     rf, buffer
-           mov     rd,r8
+           movr     rd,r8
            sep     scall
            dw      f_uintout
            ldi     0                   ; write terminator
@@ -3026,7 +3026,7 @@ clshift:   sep     scall               ; get value from stack
            sep     scall               ; get next number
            dw      pop
            lbdf    error               ; jump if stack was empty
-           mov     r8,rb               ; value to shift left
+           movr     r8,rb               ; value to shift left
 
            glo     r7                  ; zero shift is identity
            lbnz    lshiftlp
@@ -3042,7 +3042,7 @@ lshiftlp:  glo     r8
            glo     r7
            lbnz    lshiftlp
 
-lshiftret: mov     rb,r8
+lshiftret: movr     rb,r8
            sep     scall               ; put answer back on stack
            dw      push
            lbr     good
@@ -3057,7 +3057,7 @@ crshift:   sep     scall               ; get value from stack
            sep     scall               ; get next number
            dw      pop
            lbdf    error               ; jump if stack was empty
-           mov     r8,rb
+           movr     r8,rb
 
            glo     r7                  ; zero shift is identity
            lbnz    rshiftlp
@@ -3073,7 +3073,7 @@ rshiftlp:  ghi     r8
            glo     r7
            lbnz    rshiftlp
 
-rshiftret: mov     rb,r8
+rshiftret: movr     rb,r8
            sep     scall               ; put answer back on stack
            dw      push
            lbr     good
@@ -3397,7 +3397,7 @@ typenum:   ; get BASE
            smi     10
            lbnz    typehex
 
-           mov     rd,rb
+           movr     rd,rb
            mov     rf, buffer
            glo     re
            lbz     typenumU
@@ -3408,7 +3408,7 @@ typenumU:  sep     scall
            dw      f_uintout
            lbr     typeout
 
-typehex:   mov     rd,rb
+typehex:   movr     rd,rb
            mov     rf, buffer
            ghi     rd
            lbz     hexbyte
@@ -3727,178 +3727,178 @@ cmdvecs:   dw      cwhile              ; 81h
 ; important to zero next word else 'words' may interpret
 ; startup random data as valid (rarely) which will type garbage
 #ifdef MCHIP
-basev:  db 083h, 018h,
-        db 07ch, 0ffh, 0c0h, 029h, 040h, 083h, 018h, 086h, ; next word address + VARIABLE
+basev:  db 083h, 018h
+        db 07ch, 0ffh, 0c0h, 029h, 040h, 083h, 018h, 086h ; next word address + VARIABLE
         db 0feh, 042h, 041h, 053h, 045h, 000h, 000h, 00ah  ; T_NUM 'BASE' VALUE
         db 000h, 000h, 000h, 000h, 000h, 000h, 000h, 000h  ; zero next word
 #else
-basev:  db 003h, 018h,
-        db 07ch, 0ffh, 0c0h, 029h, 040h, 003h, 018h, 086h, ; next word address + VARIABLE
-        db 0feh, 042h, 041h, 053h, 045h, 000h, 000h, 00ah, ; T_NUM 'BASE' VALUE
+basev:  db 003h, 018h
+        db 07ch, 0ffh, 0c0h, 029h, 040h, 003h, 018h, 086h ; next word address + VARIABLE
+        db 0feh, 042h, 041h, 053h, 045h, 000h, 000h, 00ah ; T_NUM 'BASE' VALUE
         db 000h, 000h, 000h, 000h, 000h, 000h, 000h, 000h  ; zero next word
 #endif
 
 #ifdef STGROM
 extblock:
-            db  07eh, 0ffh, 07dh, 0ffh, 07ch, 0ffh, 007h, 0c8h,
-            db  07ch, 0ffh, 0c0h, 02fh, 01bh, 003h, 018h, 086h,
-            db  0feh, 042h, 041h, 053h, 045h, 000h, 000h, 00ah,
-            db  003h, 024h, 087h, 0feh, 04eh, 049h, 050h, 000h,
-            db  08bh, 08ah, 088h, 000h, 003h, 031h, 087h, 0feh,
-            db  054h, 055h, 043h, 04bh, 000h, 08bh, 0aah, 088h,
-            db  000h, 003h, 047h, 087h, 0feh, 050h, 049h, 043h,
-            db  04bh, 000h, 0ffh, 000h, 002h, 08eh, 0ffh, 000h,
-            db  002h, 08ch, 0beh, 08ch, 0abh, 088h, 000h, 003h,
-            db  054h, 087h, 0feh, 032h, 044h, 055h, 050h, 000h,
-            db  0aah, 0aah, 088h, 000h, 003h, 062h, 087h, 0feh,
-            db  032h, 044h, 052h, 04fh, 050h, 000h, 08ah, 08ah,
-            db  088h, 000h, 003h, 080h, 087h, 0feh, 032h, 04fh,
-            db  056h, 045h, 052h, 000h, 0ffh, 000h, 003h, 0feh,
-            db  050h, 049h, 043h, 04bh, 000h, 0ffh, 000h, 003h,
-            db  0feh, 050h, 049h, 043h, 04bh, 000h, 088h, 000h,
-            db  003h, 090h, 087h, 0feh, 032h, 053h, 057h, 041h,
-            db  050h, 000h, 0a2h, 0a9h, 0a1h, 0a9h, 088h, 000h,
-            db  003h, 09eh, 087h, 0feh, 054h, 052h, 055h, 045h,
-            db  000h, 0ffh, 000h, 001h, 088h, 000h, 003h, 0adh,
-            db  087h, 0feh, 046h, 041h, 04ch, 053h, 045h, 000h,
-            db  0ffh, 000h, 000h, 088h, 000h, 003h, 0b6h, 087h,
-            db  0feh, 04ah, 000h, 0a3h, 088h, 000h, 003h, 0c3h,
-            db  087h, 0feh, 031h, 02bh, 000h, 0ffh, 000h, 001h,
-            db  08ch, 088h, 000h, 003h, 0d0h, 087h, 0feh, 031h,
-            db  02dh, 000h, 0ffh, 000h, 001h, 08dh, 088h, 000h,
-            db  003h, 0ddh, 087h, 0feh, 032h, 02bh, 000h, 0ffh,
-            db  000h, 002h, 08ch, 088h, 000h, 003h, 0eah, 087h,
-            db  0feh, 032h, 02dh, 000h, 0ffh, 000h, 002h, 08dh,
-            db  088h, 000h, 003h, 0f7h, 087h, 0feh, 030h, 03dh,
-            db  000h, 0ffh, 000h, 000h, 09bh, 088h, 000h, 004h,
-            db  005h, 087h, 0feh, 04eh, 04fh, 054h, 000h, 0feh,
-            db  030h, 03dh, 000h, 088h, 000h, 004h, 010h, 087h,
-            db  0feh, 055h, 03eh, 000h, 08bh, 09eh, 088h, 000h,
-            db  004h, 028h, 087h, 0feh, 055h, 03eh, 03dh, 000h,
-            db  0feh, 032h, 044h, 055h, 050h, 000h, 0feh, 055h,
-            db  03eh, 000h, 0a2h, 09bh, 0a1h, 094h, 088h, 000h,
-            db  004h, 03ch, 087h, 0feh, 055h, 03ch, 03dh, 000h,
-            db  0feh, 055h, 03eh, 03dh, 000h, 0feh, 04eh, 04fh,
-            db  054h, 000h, 088h, 000h, 004h, 046h, 087h, 0feh,
-            db  03eh, 000h, 08bh, 09dh, 088h, 000h, 004h, 057h,
-            db  087h, 0feh, 03ch, 03dh, 000h, 0feh, 03eh, 000h,
-            db  0feh, 04eh, 04fh, 054h, 000h, 088h, 000h, 004h,
-            db  066h, 087h, 0feh, 03eh, 03dh, 000h, 09dh, 0feh,
-            db  04eh, 04fh, 054h, 000h, 088h, 000h, 004h, 075h,
-            db  087h, 0feh, 030h, 03eh, 000h, 0ffh, 000h, 000h,
-            db  0feh, 03eh, 000h, 088h, 000h, 004h, 082h, 087h,
-            db  0feh, 030h, 03ch, 000h, 0ffh, 000h, 000h, 09dh,
-            db  088h, 000h, 004h, 090h, 087h, 0feh, 046h, 052h,
-            db  045h, 045h, 000h, 097h, 091h, 096h, 088h, 000h,
-            db  004h, 09fh, 087h, 0feh, 02bh, 021h, 000h, 08bh,
-            db  0aah, 0abh, 08ch, 08bh, 0ach, 088h, 000h, 004h,
-            db  0afh, 087h, 0feh, 02dh, 021h, 000h, 08bh, 0aah,
-            db  0abh, 08bh, 08dh, 08bh, 0ach, 088h, 000h, 004h,
-            db  0beh, 087h, 0feh, 02ah, 021h, 000h, 08bh, 0aah,
-            db  0abh, 08eh, 08bh, 0ach, 088h, 000h, 004h, 0ceh,
-            db  087h, 0feh, 02fh, 021h, 000h, 08bh, 0aah, 0abh,
-            db  08bh, 08fh, 08bh, 0ach, 088h, 000h, 004h, 0deh,
-            db  087h, 0feh, 043h, 02bh, 021h, 000h, 089h, 0a2h,
-            db  0adh, 08ch, 0a1h, 0aeh, 088h, 000h, 004h, 0efh,
-            db  087h, 0feh, 043h, 02dh, 021h, 000h, 089h, 0a2h,
-            db  0adh, 08bh, 08dh, 0a1h, 0aeh, 088h, 000h, 005h,
-            db  000h, 087h, 0feh, 040h, 02bh, 000h, 089h, 0abh,
-            db  08bh, 0ffh, 000h, 002h, 08ch, 08bh, 088h, 000h,
-            db  005h, 00ah, 087h, 0feh, 03fh, 000h, 0abh, 091h,
-            db  088h, 000h, 005h, 019h, 087h, 0feh, 04eh, 045h,
-            db  047h, 000h, 0ffh, 000h, 000h, 08bh, 08dh, 088h,
-            db  000h, 005h, 030h, 087h, 0feh, 04dh, 049h, 04eh,
-            db  000h, 0feh, 032h, 044h, 055h, 050h, 000h, 0feh,
-            db  03eh, 000h, 083h, 08bh, 085h, 08ah, 088h, 000h,
-            db  005h, 045h, 087h, 0feh, 04dh, 041h, 058h, 000h,
-            db  0feh, 032h, 044h, 055h, 050h, 000h, 09dh, 083h,
-            db  08bh, 085h, 08ah, 088h, 000h, 005h, 05eh, 087h,
-            db  0feh, 055h, 04dh, 049h, 04eh, 000h, 0feh, 032h,
-            db  044h, 055h, 050h, 000h, 0feh, 055h, 03eh, 000h,
-            db  083h, 08bh, 085h, 08ah, 088h, 000h, 005h, 074h,
-            db  087h, 0feh, 055h, 04dh, 041h, 058h, 000h, 0feh,
-            db  032h, 044h, 055h, 050h, 000h, 09eh, 083h, 08bh,
-            db  085h, 08ah, 088h, 000h, 005h, 083h, 087h, 0feh,
-            db  03fh, 044h, 055h, 050h, 000h, 089h, 083h, 089h,
-            db  085h, 088h, 000h, 005h, 099h, 087h, 0feh, 041h,
-            db  042h, 053h, 000h, 089h, 0feh, 030h, 03ch, 000h,
-            db  083h, 0ffh, 000h, 000h, 08bh, 08dh, 085h, 088h,
-            db  000h, 005h, 0a5h, 087h, 0feh, 042h, 04ch, 000h,
-            db  0ffh, 000h, 020h, 088h, 000h, 005h, 0b5h, 087h,
-            db  0feh, 053h, 050h, 041h, 043h, 045h, 000h, 0ffh,
-            db  000h, 020h, 0a5h, 088h, 000h, 005h, 0cbh, 087h,
-            db  0feh, 053h, 050h, 041h, 043h, 045h, 053h, 000h,
-            db  0ffh, 000h, 000h, 098h, 0ffh, 000h, 020h, 0a5h,
-            db  099h, 088h, 000h, 005h, 0f1h, 087h, 0feh, 043h,
-            db  04ch, 053h, 000h, 0ffh, 000h, 01bh, 0a5h, 0ffh,
-            db  000h, 05bh, 0a5h, 0ffh, 000h, 032h, 0a5h, 0ffh,
-            db  000h, 04ah, 0a5h, 0ffh, 000h, 01bh, 0a5h, 0ffh,
-            db  000h, 05bh, 0a5h, 0ffh, 000h, 048h, 0a5h, 088h,
-            db  000h, 006h, 00dh, 087h, 0feh, 04ch, 053h, 048h,
-            db  049h, 046h, 054h, 000h, 089h, 081h, 08bh, 0ffh,
-            db  000h, 002h, 08eh, 08bh, 0ffh, 000h, 001h, 08dh,
-            db  089h, 082h, 08ah, 088h, 000h, 006h, 029h, 087h,
-            db  0feh, 052h, 053h, 048h, 049h, 046h, 054h, 000h,
-            db  089h, 081h, 08bh, 0ffh, 000h, 002h, 08fh, 08bh,
-            db  0ffh, 000h, 001h, 08dh, 089h, 082h, 08ah, 088h,
-            db  000h, 006h, 03ah, 087h, 0feh, 049h, 04eh, 056h,
-            db  045h, 052h, 054h, 000h, 0ffh, 0ffh, 0ffh, 095h,
-            db  088h, 000h, 006h, 054h, 087h, 0feh, 053h, 047h,
-            db  04eh, 000h, 089h, 083h, 0ffh, 080h, 000h, 093h,
-            db  083h, 0ffh, 0ffh, 0ffh, 084h, 0ffh, 000h, 001h,
-            db  085h, 085h, 088h, 000h, 006h, 066h, 087h, 0feh,
-            db  04dh, 04fh, 044h, 000h, 089h, 0a8h, 089h, 0a8h,
-            db  08fh, 0a8h, 08eh, 08dh, 088h, 000h, 006h, 07ah,
-            db  087h, 0feh, 02fh, 04dh, 04fh, 044h, 000h, 0aah,
-            db  0aah, 0feh, 04dh, 04fh, 044h, 000h, 0a9h, 08fh,
-            db  088h, 000h, 006h, 08ch, 087h, 0feh, 047h, 045h,
-            db  054h, 042h, 049h, 054h, 000h, 0c2h, 0ffh, 000h,
-            db  001h, 093h, 088h, 000h, 006h, 09fh, 087h, 0feh,
-            db  053h, 045h, 054h, 042h, 049h, 054h, 000h, 0ffh,
-            db  000h, 001h, 08bh, 0c1h, 094h, 088h, 000h, 006h,
-            db  0b6h, 087h, 0feh, 043h, 04ch, 052h, 042h, 049h,
-            db  054h, 000h, 0ffh, 000h, 001h, 08bh, 0c1h, 0ffh,
-            db  0ffh, 0ffh, 095h, 093h, 088h, 000h, 006h, 0c9h,
-            db  087h, 0feh, 054h, 047h, 04ch, 042h, 049h, 054h,
-            db  000h, 0ffh, 000h, 001h, 08bh, 0c1h, 095h, 088h,
-            db  000h, 006h, 0e7h, 087h, 0feh, 042h, 059h, 054h,
-            db  045h, 053h, 057h, 041h, 050h, 000h, 089h, 0ffh,
-            db  000h, 008h, 0c2h, 08bh, 0ffh, 000h, 0ffh, 093h,
-            db  0ffh, 000h, 008h, 0c1h, 094h, 088h, 000h, 007h,
-            db  001h, 087h, 0feh, 046h, 049h, 04ch, 04ch, 000h,
-            db  08bh, 0a2h, 0aah, 0aeh, 089h, 0feh, 031h, 02bh,
-            db  000h, 0a1h, 0feh, 031h, 02dh, 000h, 0afh, 088h,
-            db  000h, 007h, 016h, 087h, 0feh, 045h, 052h, 041h,
-            db  053h, 045h, 000h, 0ffh, 000h, 000h, 0feh, 046h,
-            db  049h, 04ch, 04ch, 000h, 088h, 000h, 007h, 027h,
-            db  087h, 0feh, 043h, 04ch, 045h, 041h, 052h, 000h,
-            db  0a7h, 081h, 08ah, 0a7h, 082h, 088h, 000h, 007h,
-            db  060h, 087h, 0feh, 02eh, 053h, 000h, 0b0h, 0feh,
-            db  03ch, 020h, 022h, 000h, 0a7h, 0ffh, 000h, 008h,
-            db  0a5h, 090h, 0ffh, 000h, 008h, 0a5h, 0b0h, 0feh,
-            db  03eh, 020h, 022h, 000h, 0a7h, 0feh, 03fh, 044h,
-            db  055h, 050h, 000h, 083h, 089h, 0ffh, 000h, 000h,
-            db  098h, 089h, 092h, 08dh, 0feh, 050h, 049h, 043h,
-            db  04bh, 000h, 090h, 099h, 08ah, 085h, 088h, 000h,
-            db  007h, 07dh, 087h, 0feh, 054h, 059h, 050h, 045h,
-            db  000h, 089h, 083h, 0ffh, 000h, 000h, 098h, 089h,
-            db  0adh, 0a6h, 0ffh, 000h, 001h, 08ch, 099h, 084h,
-            db  08ah, 085h, 08ah, 088h, 000h, 007h, 0c8h, 087h,
-            db  0feh, 044h, 055h, 04dh, 050h, 000h, 096h, 0ffh,
-            db  000h, 005h, 0feh, 053h, 050h, 041h, 043h, 045h,
-            db  053h, 000h, 0ffh, 000h, 010h, 0ffh, 000h, 000h,
-            db  098h, 092h, 090h, 099h, 0ffh, 000h, 000h, 098h,
-            db  096h, 089h, 090h, 0ffh, 000h, 010h, 0ffh, 000h,
-            db  000h, 098h, 089h, 0adh, 090h, 0feh, 031h, 02bh,
-            db  000h, 099h, 089h, 0ffh, 000h, 010h, 08dh, 0ffh,
-            db  000h, 010h, 0feh, 054h, 059h, 050h, 045h, 000h,
-            db  0ffh, 000h, 010h, 09ah, 08ah, 096h, 088h, 000h,
-            db  000h, 000h, 000h, 000h, 000h, 000h, 000h, 000h,
-            db  000h, 000h, 000h, 000h, 000h, 000h, 000h, 000h,
-            db  000h, 000h, 000h, 000h, 000h, 000h, 000h, 000h,
-            db  000h, 000h, 000h, 000h, 000h, 000h, 000h, 000h,
-            db  000h, 000h, 000h, 000h, 000h, 000h, 000h, 000h,
-            db  000h, 000h, 000h, 000h, 000h, 000h, 000h, 000h,
+            db  07eh, 0ffh, 07dh, 0ffh, 07ch, 0ffh, 007h, 0c8h
+            db  07ch, 0ffh, 0c0h, 02fh, 01bh, 003h, 018h, 086h
+            db  0feh, 042h, 041h, 053h, 045h, 000h, 000h, 00ah
+            db  003h, 024h, 087h, 0feh, 04eh, 049h, 050h, 000h
+            db  08bh, 08ah, 088h, 000h, 003h, 031h, 087h, 0feh
+            db  054h, 055h, 043h, 04bh, 000h, 08bh, 0aah, 088h
+            db  000h, 003h, 047h, 087h, 0feh, 050h, 049h, 043h
+            db  04bh, 000h, 0ffh, 000h, 002h, 08eh, 0ffh, 000h
+            db  002h, 08ch, 0beh, 08ch, 0abh, 088h, 000h, 003h
+            db  054h, 087h, 0feh, 032h, 044h, 055h, 050h, 000h
+            db  0aah, 0aah, 088h, 000h, 003h, 062h, 087h, 0feh
+            db  032h, 044h, 052h, 04fh, 050h, 000h, 08ah, 08ah
+            db  088h, 000h, 003h, 080h, 087h, 0feh, 032h, 04fh
+            db  056h, 045h, 052h, 000h, 0ffh, 000h, 003h, 0feh
+            db  050h, 049h, 043h, 04bh, 000h, 0ffh, 000h, 003h
+            db  0feh, 050h, 049h, 043h, 04bh, 000h, 088h, 000h
+            db  003h, 090h, 087h, 0feh, 032h, 053h, 057h, 041h
+            db  050h, 000h, 0a2h, 0a9h, 0a1h, 0a9h, 088h, 000h
+            db  003h, 09eh, 087h, 0feh, 054h, 052h, 055h, 045h
+            db  000h, 0ffh, 000h, 001h, 088h, 000h, 003h, 0adh
+            db  087h, 0feh, 046h, 041h, 04ch, 053h, 045h, 000h
+            db  0ffh, 000h, 000h, 088h, 000h, 003h, 0b6h, 087h
+            db  0feh, 04ah, 000h, 0a3h, 088h, 000h, 003h, 0c3h
+            db  087h, 0feh, 031h, 02bh, 000h, 0ffh, 000h, 001h
+            db  08ch, 088h, 000h, 003h, 0d0h, 087h, 0feh, 031h
+            db  02dh, 000h, 0ffh, 000h, 001h, 08dh, 088h, 000h
+            db  003h, 0ddh, 087h, 0feh, 032h, 02bh, 000h, 0ffh
+            db  000h, 002h, 08ch, 088h, 000h, 003h, 0eah, 087h
+            db  0feh, 032h, 02dh, 000h, 0ffh, 000h, 002h, 08dh
+            db  088h, 000h, 003h, 0f7h, 087h, 0feh, 030h, 03dh
+            db  000h, 0ffh, 000h, 000h, 09bh, 088h, 000h, 004h
+            db  005h, 087h, 0feh, 04eh, 04fh, 054h, 000h, 0feh
+            db  030h, 03dh, 000h, 088h, 000h, 004h, 010h, 087h
+            db  0feh, 055h, 03eh, 000h, 08bh, 09eh, 088h, 000h
+            db  004h, 028h, 087h, 0feh, 055h, 03eh, 03dh, 000h
+            db  0feh, 032h, 044h, 055h, 050h, 000h, 0feh, 055h
+            db  03eh, 000h, 0a2h, 09bh, 0a1h, 094h, 088h, 000h
+            db  004h, 03ch, 087h, 0feh, 055h, 03ch, 03dh, 000h
+            db  0feh, 055h, 03eh, 03dh, 000h, 0feh, 04eh, 04fh
+            db  054h, 000h, 088h, 000h, 004h, 046h, 087h, 0feh
+            db  03eh, 000h, 08bh, 09dh, 088h, 000h, 004h, 057h
+            db  087h, 0feh, 03ch, 03dh, 000h, 0feh, 03eh, 000h
+            db  0feh, 04eh, 04fh, 054h, 000h, 088h, 000h, 004h
+            db  066h, 087h, 0feh, 03eh, 03dh, 000h, 09dh, 0feh
+            db  04eh, 04fh, 054h, 000h, 088h, 000h, 004h, 075h
+            db  087h, 0feh, 030h, 03eh, 000h, 0ffh, 000h, 000h
+            db  0feh, 03eh, 000h, 088h, 000h, 004h, 082h, 087h
+            db  0feh, 030h, 03ch, 000h, 0ffh, 000h, 000h, 09dh
+            db  088h, 000h, 004h, 090h, 087h, 0feh, 046h, 052h
+            db  045h, 045h, 000h, 097h, 091h, 096h, 088h, 000h
+            db  004h, 09fh, 087h, 0feh, 02bh, 021h, 000h, 08bh
+            db  0aah, 0abh, 08ch, 08bh, 0ach, 088h, 000h, 004h
+            db  0afh, 087h, 0feh, 02dh, 021h, 000h, 08bh, 0aah
+            db  0abh, 08bh, 08dh, 08bh, 0ach, 088h, 000h, 004h
+            db  0beh, 087h, 0feh, 02ah, 021h, 000h, 08bh, 0aah
+            db  0abh, 08eh, 08bh, 0ach, 088h, 000h, 004h, 0ceh
+            db  087h, 0feh, 02fh, 021h, 000h, 08bh, 0aah, 0abh
+            db  08bh, 08fh, 08bh, 0ach, 088h, 000h, 004h, 0deh
+            db  087h, 0feh, 043h, 02bh, 021h, 000h, 089h, 0a2h
+            db  0adh, 08ch, 0a1h, 0aeh, 088h, 000h, 004h, 0efh
+            db  087h, 0feh, 043h, 02dh, 021h, 000h, 089h, 0a2h
+            db  0adh, 08bh, 08dh, 0a1h, 0aeh, 088h, 000h, 005h
+            db  000h, 087h, 0feh, 040h, 02bh, 000h, 089h, 0abh
+            db  08bh, 0ffh, 000h, 002h, 08ch, 08bh, 088h, 000h
+            db  005h, 00ah, 087h, 0feh, 03fh, 000h, 0abh, 091h
+            db  088h, 000h, 005h, 019h, 087h, 0feh, 04eh, 045h
+            db  047h, 000h, 0ffh, 000h, 000h, 08bh, 08dh, 088h
+            db  000h, 005h, 030h, 087h, 0feh, 04dh, 049h, 04eh
+            db  000h, 0feh, 032h, 044h, 055h, 050h, 000h, 0feh
+            db  03eh, 000h, 083h, 08bh, 085h, 08ah, 088h, 000h
+            db  005h, 045h, 087h, 0feh, 04dh, 041h, 058h, 000h
+            db  0feh, 032h, 044h, 055h, 050h, 000h, 09dh, 083h
+            db  08bh, 085h, 08ah, 088h, 000h, 005h, 05eh, 087h
+            db  0feh, 055h, 04dh, 049h, 04eh, 000h, 0feh, 032h
+            db  044h, 055h, 050h, 000h, 0feh, 055h, 03eh, 000h
+            db  083h, 08bh, 085h, 08ah, 088h, 000h, 005h, 074h
+            db  087h, 0feh, 055h, 04dh, 041h, 058h, 000h, 0feh
+            db  032h, 044h, 055h, 050h, 000h, 09eh, 083h, 08bh
+            db  085h, 08ah, 088h, 000h, 005h, 083h, 087h, 0feh
+            db  03fh, 044h, 055h, 050h, 000h, 089h, 083h, 089h
+            db  085h, 088h, 000h, 005h, 099h, 087h, 0feh, 041h
+            db  042h, 053h, 000h, 089h, 0feh, 030h, 03ch, 000h
+            db  083h, 0ffh, 000h, 000h, 08bh, 08dh, 085h, 088h
+            db  000h, 005h, 0a5h, 087h, 0feh, 042h, 04ch, 000h
+            db  0ffh, 000h, 020h, 088h, 000h, 005h, 0b5h, 087h
+            db  0feh, 053h, 050h, 041h, 043h, 045h, 000h, 0ffh
+            db  000h, 020h, 0a5h, 088h, 000h, 005h, 0cbh, 087h
+            db  0feh, 053h, 050h, 041h, 043h, 045h, 053h, 000h
+            db  0ffh, 000h, 000h, 098h, 0ffh, 000h, 020h, 0a5h
+            db  099h, 088h, 000h, 005h, 0f1h, 087h, 0feh, 043h
+            db  04ch, 053h, 000h, 0ffh, 000h, 01bh, 0a5h, 0ffh
+            db  000h, 05bh, 0a5h, 0ffh, 000h, 032h, 0a5h, 0ffh
+            db  000h, 04ah, 0a5h, 0ffh, 000h, 01bh, 0a5h, 0ffh
+            db  000h, 05bh, 0a5h, 0ffh, 000h, 048h, 0a5h, 088h
+            db  000h, 006h, 00dh, 087h, 0feh, 04ch, 053h, 048h
+            db  049h, 046h, 054h, 000h, 089h, 081h, 08bh, 0ffh
+            db  000h, 002h, 08eh, 08bh, 0ffh, 000h, 001h, 08dh
+            db  089h, 082h, 08ah, 088h, 000h, 006h, 029h, 087h
+            db  0feh, 052h, 053h, 048h, 049h, 046h, 054h, 000h
+            db  089h, 081h, 08bh, 0ffh, 000h, 002h, 08fh, 08bh
+            db  0ffh, 000h, 001h, 08dh, 089h, 082h, 08ah, 088h
+            db  000h, 006h, 03ah, 087h, 0feh, 049h, 04eh, 056h
+            db  045h, 052h, 054h, 000h, 0ffh, 0ffh, 0ffh, 095h
+            db  088h, 000h, 006h, 054h, 087h, 0feh, 053h, 047h
+            db  04eh, 000h, 089h, 083h, 0ffh, 080h, 000h, 093h
+            db  083h, 0ffh, 0ffh, 0ffh, 084h, 0ffh, 000h, 001h
+            db  085h, 085h, 088h, 000h, 006h, 066h, 087h, 0feh
+            db  04dh, 04fh, 044h, 000h, 089h, 0a8h, 089h, 0a8h
+            db  08fh, 0a8h, 08eh, 08dh, 088h, 000h, 006h, 07ah
+            db  087h, 0feh, 02fh, 04dh, 04fh, 044h, 000h, 0aah
+            db  0aah, 0feh, 04dh, 04fh, 044h, 000h, 0a9h, 08fh
+            db  088h, 000h, 006h, 08ch, 087h, 0feh, 047h, 045h
+            db  054h, 042h, 049h, 054h, 000h, 0c2h, 0ffh, 000h
+            db  001h, 093h, 088h, 000h, 006h, 09fh, 087h, 0feh
+            db  053h, 045h, 054h, 042h, 049h, 054h, 000h, 0ffh
+            db  000h, 001h, 08bh, 0c1h, 094h, 088h, 000h, 006h
+            db  0b6h, 087h, 0feh, 043h, 04ch, 052h, 042h, 049h
+            db  054h, 000h, 0ffh, 000h, 001h, 08bh, 0c1h, 0ffh
+            db  0ffh, 0ffh, 095h, 093h, 088h, 000h, 006h, 0c9h
+            db  087h, 0feh, 054h, 047h, 04ch, 042h, 049h, 054h
+            db  000h, 0ffh, 000h, 001h, 08bh, 0c1h, 095h, 088h
+            db  000h, 006h, 0e7h, 087h, 0feh, 042h, 059h, 054h
+            db  045h, 053h, 057h, 041h, 050h, 000h, 089h, 0ffh
+            db  000h, 008h, 0c2h, 08bh, 0ffh, 000h, 0ffh, 093h
+            db  0ffh, 000h, 008h, 0c1h, 094h, 088h, 000h, 007h
+            db  001h, 087h, 0feh, 046h, 049h, 04ch, 04ch, 000h
+            db  08bh, 0a2h, 0aah, 0aeh, 089h, 0feh, 031h, 02bh
+            db  000h, 0a1h, 0feh, 031h, 02dh, 000h, 0afh, 088h
+            db  000h, 007h, 016h, 087h, 0feh, 045h, 052h, 041h
+            db  053h, 045h, 000h, 0ffh, 000h, 000h, 0feh, 046h
+            db  049h, 04ch, 04ch, 000h, 088h, 000h, 007h, 027h
+            db  087h, 0feh, 043h, 04ch, 045h, 041h, 052h, 000h
+            db  0a7h, 081h, 08ah, 0a7h, 082h, 088h, 000h, 007h
+            db  060h, 087h, 0feh, 02eh, 053h, 000h, 0b0h, 0feh
+            db  03ch, 020h, 022h, 000h, 0a7h, 0ffh, 000h, 008h
+            db  0a5h, 090h, 0ffh, 000h, 008h, 0a5h, 0b0h, 0feh
+            db  03eh, 020h, 022h, 000h, 0a7h, 0feh, 03fh, 044h
+            db  055h, 050h, 000h, 083h, 089h, 0ffh, 000h, 000h
+            db  098h, 089h, 092h, 08dh, 0feh, 050h, 049h, 043h
+            db  04bh, 000h, 090h, 099h, 08ah, 085h, 088h, 000h
+            db  007h, 07dh, 087h, 0feh, 054h, 059h, 050h, 045h
+            db  000h, 089h, 083h, 0ffh, 000h, 000h, 098h, 089h
+            db  0adh, 0a6h, 0ffh, 000h, 001h, 08ch, 099h, 084h
+            db  08ah, 085h, 08ah, 088h, 000h, 007h, 0c8h, 087h
+            db  0feh, 044h, 055h, 04dh, 050h, 000h, 096h, 0ffh
+            db  000h, 005h, 0feh, 053h, 050h, 041h, 043h, 045h
+            db  053h, 000h, 0ffh, 000h, 010h, 0ffh, 000h, 000h
+            db  098h, 092h, 090h, 099h, 0ffh, 000h, 000h, 098h
+            db  096h, 089h, 090h, 0ffh, 000h, 010h, 0ffh, 000h
+            db  000h, 098h, 089h, 0adh, 090h, 0feh, 031h, 02bh
+            db  000h, 099h, 089h, 0ffh, 000h, 010h, 08dh, 0ffh
+            db  000h, 010h, 0feh, 054h, 059h, 050h, 045h, 000h
+            db  0ffh, 000h, 010h, 09ah, 08ah, 096h, 088h, 000h
+            db  000h, 000h, 000h, 000h, 000h, 000h, 000h, 000h
+            db  000h, 000h, 000h, 000h, 000h, 000h, 000h, 000h
+            db  000h, 000h, 000h, 000h, 000h, 000h, 000h, 000h
+            db  000h, 000h, 000h, 000h, 000h, 000h, 000h, 000h
+            db  000h, 000h, 000h, 000h, 000h, 000h, 000h, 000h
+            db  000h, 000h, 000h, 000h, 000h, 000h, 000h, 000h
             db  000h, 000h, 000h, 000h, 000h, 000h, 000h, 000h
 endextblock:
 #endif

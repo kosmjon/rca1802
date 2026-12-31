@@ -1,0 +1,65 @@
+; MTBOOT.M18: start-up (design 2.13 step 3, without the shadow ROM: the boot PROM has
+; already loaded the image into RAM and jumped to 0000). Sets up SCRT and the interrupt
+; PC, moves to P = 3, clears the globals, builds the page pool, makes itself the first
+; task, starts the 1854 and the RTC tick, turns interrupts on and goes to APPMAIN.
+;
+; The application defines APPMAIN and may define APPDATA globals (cleared here).
+STACKTOP    EQU 0x1FFF              ; the first task's stack (its free byte)
+POOLBASE    EQU 0x4000              ; page pool: 4000-7FFF
+POOLLEN     EQU 0x4000
+FIRSTSLICE  EQU 1                   ; the first task's time slice
+;
+            ORG 0x0A00
+; BOOT: reached from RESET with X = P = 0 and interrupts off.
+BOOT:       STACKTOP:R2
+            SEX R2
+            SCALL:R4
+            SRET:R5
+            ISRJ:R1
+            BOOT3:R3
+            SEP R3                  ; on as P = 3: R0 now belongs to the switch
+;
+BOOT3:      MTDATA:R7
+            LDI MTDATAEND-MTDATA
+            PLO RB
+BTCLR:      LDI 0
+            D:(R7++)
+            GLO RB
+            SMI 1
+            PLO RB
+            LBNZ BTCLR
+            POOLBASE:R8
+            POOLLEN:RA
+            CALL MTPOOL
+            LDI FIRSTSLICE
+            CALL MTINIT             ; this task is the first task
+;
+; The 1854: 8 data bits, 1 stop bit, no parity, no interrupt. Baud from the jumpers.
+            SEX R3
+            OUT P_UARTC
+            DB 0x19
+;
+; The RTC (group 1): 24-hour, running; 1/64 s in interrupt mode, not masked; IRQ FLAG
+; cleared; then the card's interrupt enable on. Back to group 0, which tasks and the
+; Monitor always run in.
+            OUT P_GROUP
+            DB 0x01
+            OUT P_RTC
+            DB 0x2F
+            OUT P_RTC
+            DB 0x14
+            OUT P_RTC
+            DB 0x2E
+            OUT P_RTC
+            DB 0x12
+            OUT P_RTC
+            DB 0x2D
+            OUT P_RTC
+            DB 0x10
+            OUT P_RTC
+            DB 0x41
+            OUT P_GROUP
+            DB 0x00
+            RET                     ; interrupts on (X = R3: the byte after is X,P)
+            DB 0x23
+            LBR APPMAIN

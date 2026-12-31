@@ -11,14 +11,10 @@
 #endif
 
 ; Define address for standard BIOS vectors
-#ifndef BIOS
-#define BIOS 0ff00h
-#endif
+BIOS:       equ     0ff00h
 
 ; Define address for extended BIOS vectors
-#ifndef EBIOS
-#define EBIOS 0f800h
-#endif
+EBIOS:      equ     0f800h
 
 #ifndef _TASM_
 scall:      equ  r4                    ; register for SCALL

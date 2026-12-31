@@ -1,0 +1,310 @@
+; MTSYS.M18: reset entry, jump table, globals, SCRT, interrupt handler and the
+; context switch. None of this is in the core region (design 2.4): the interrupt
+; handler runs as P = 1, the switch as P = 0, SCALL and SRET as P = 4 and 5, and the
+; clock never switches a task out of any of them.
+;
+; Stack convention (design 2.5): R2 points at the free byte. A push is STXD, a pop is
+; IRX then LDX or LDXA.
+;
+; Frames on a parked task's stack, in push order (first push at the highest address):
+;   kind 0 (voluntary, MTBREAK): R6 hi, R6 lo, gap, T = 23H, R3 hi, R3 lo, kind = 0
+;   kind 1 (preemptive, new task): gap, T, D, DF, R7 hi, R7 lo, R3, R6, R8, R9, RA-RF
+;                                  (high byte then low byte each), kind = 1
+; The saved SP in the TCB is the free byte below the kind byte.
+;
+; ---- Reset entry. IE is 1 and X = P = 0 at reset: DIS loads X,P from the next byte.
+            ORG 0x0000
+RESET:      DIS
+            DB 0x00
+            LBR BOOT
+;
+; ---- Jump table (design 2.7). Programs call the Monitor through these slots.
+            ORG JT
+            LBR MTINIT
+            LBR MTSTART
+            LBR MTBREAK
+            LBR MTRESOURCE
+            LBR MTALLOC
+            LBR MTWAIT
+            LBR MTPOOL
+            LBR MTTRAP
+            LBR MTYIELD
+;
+; ---- Monitor globals. DS reserves space only: the boot code clears them.
+            ORG MTDATA
+MTCLOCK:    DS 4                    ; tick count, most significant byte first
+MTCUR:      DS 2                    ; the running task's TCB
+MTSKIP:     DS 1                    ; switches the clock handler skipped (debug)
+MTSWCNT:    DS 2                    ; context switches (debug)
+PLCOUNT:    DS 1                    ; page pool: free pages
+PLHEAD:     DS 1                    ; first free page
+PLFIRST:    DS 1                    ; first and last page of the pool
+PLLAST:     DS 1
+PLMAPH:     DS 1                    ; map address minus first page, high byte
+PLMAPL:     DS 1                    ; and low byte (PLCOUNT to PLMAPL stay in this order)
+TRAPADR:    DS 2                    ; R6 of the last MTTRAP caller
+MTCLOCK3    EQU MTCLOCK+3           ; the low byte
+MTSWCNT1    EQU MTSWCNT+1
+;
+; ---- SCRT. R4 = SCALL, R5 = SRET (set at boot). Interrupts stay on throughout: the
+; handler steps R2 down before it uses the stack, so nothing here needs protecting.
+; The clock never switches a task out while P = 4 or 5.
+            ORG 0x0200
+SCALLE:     SEP R3                  ; to the subroutine, and back here
+SCALL:      SEX R2
+            PHI RF                  ; keep D
+            GHI R6
+            STXD
+            GLO R6
+            STXD                    ; push R6
+            GHI R3
+            PHI R6
+            GLO R3
+            PLO R6                  ; R6 = the return address
+            LDA R6
+            PHI R3
+            LDA R6
+            PLO R3                  ; R3 = the subroutine, R6 past the inline word
+            GHI RF                  ; D back
+            LBR SCALLE
+;
+SRETE:      SEP R3                  ; to the caller, and back here
+SRET:       SEX R2
+            PHI RF                  ; keep D
+            GHI R6
+            PHI R3
+            GLO R6
+            PLO R3                  ; R3 = the return address
+            IRX
+            LDXA
+            PLO R6
+            LDX
+            PHI R6                  ; pop R6
+            GHI RF                  ; D back
+            LBR SRETE
+;
+; ---- The interrupt handler (design 2.8). Entered as P = 1, X = 2, IE = 0. R1 always
+; points at ISRJ between interrupts. Only the RTC interrupts in this build: its 1/64 s
+; tick. Interrupts are off from here until the handler returns, or hands over to the
+; switch (P = 0) with interrupts on.
+;
+; Entry:  CPU interrupt, T = (X,P) of the interrupted code
+; Exit:   RET to the interrupted code, or SEP-style hand-over to SWPRE
+; Uses:   D, DF, R7 (all saved on the interrupted task's stack), R0 on a switch
+ISR:        DEC R2                  ; skip M(R2): the code may use it as a temporary
+            SAV                     ; T
+            DEC R2
+            STXD                    ; D
+            LDI 0
+            SHLC
+            STXD                    ; DF
+            GHI R7
+            STXD
+            GLO R7
+            STXD                    ; R7. The frame is now T, D, DF, R7
+;
+; Acknowledge the RTC: register D (IRQ FLAG) := 0 releases STD.P. Needs group 1.
+            SEX R1
+            OUT P_GROUP
+            DB 0x01
+            OUT P_RTC
+            DB 0x2D
+            OUT P_RTC
+            DB 0x10
+            OUT P_GROUP
+            DB 0x00
+            SEX R2
+;
+; MTCLOCK := MTCLOCK + 1, four bytes, the carry rippling toward the first byte.
+            MTCLOCK3:R7
+            LDN R7
+            ADI 1
+            STR R7
+            DEC R7
+            LDN R7
+            ADCI 0
+            STR R7
+            DEC R7
+            LDN R7
+            ADCI 0
+            STR R7
+            DEC R7
+            LDN R7
+            ADCI 0
+            STR R7
+;
+; R7 := MTCUR. R7 is loaded in two steps, so the high byte waits in the free byte.
+            MTCUR:R7
+            LDA R7
+            STR R2
+            LDN R7
+            PLO R7
+            LDN R2
+            PHI R7                  ; R7 -> the running TCB
+            LDN R7                  ; ticks left
+            LBZ ISRRL
+            SMI 1
+            STR R7
+            LBR ISREXIT             ; slice not over
+ISRRL:      INC R7
+            LDN R7                  ; the slice
+            DEC R7
+            STR R7                  ; ticks left := slice. A switch is wanted
+;
+; Switch only if the interrupted code was P = 3 (the saved T is at R2+5) and R3 is
+; outside the core region (design 2.4).
+            GLO R2
+            ADI 5
+            PLO R7
+            GHI R2
+            ADCI 0
+            PHI R7
+            LDN R7
+            ANI 0x0F
+            XRI 3
+            LBNZ ISRSKIP            ; P was 0, 4 or 5
+            GHI R3
+            SMI HIGH(CORE0)
+            LBNF ISRGO              ; below the core
+            SMI HIGH(COREEND-1)-HIGH(CORE0)+1
+            LBDF ISRGO              ; above the core
+ISRSKIP:    MTSKIP:R7
+            LDN R7
+            ADI 1
+            STR R7
+            LBR ISREXIT
+;
+ISRGO:      SWPRE:R0
+            SEX R1
+            RET                     ; X,P := the next byte (20H): P = 0, IE = 1
+            DB 0x20
+            LBR ISR                 ; the next interrupt starts here (R1)
+;
+ISREXIT:    IRX
+            LDXA
+            PLO R7
+            LDXA
+            PHI R7
+            LDXA
+            SHR                     ; DF
+            LDXA                    ; D. R2 is now on T
+            RET
+ISRJ:       LBR ISR                 ; the next interrupt starts here (R1)
+;
+; ---- The context switch (design 2.5). Runs as P = 0, X = 2, with interrupts on.
+;
+; SWPRE: preemptive entry from the interrupt handler. R3 is the interrupted task's PC.
+; SWVOL: voluntary entry from MTBREAK, with the kind 0 frame already pushed.
+; Exit:  into the next task through RET (kind 0 or 1), IE = 1
+; Uses:  R7-R9 and RA (all dead or saved by the time they are used)
+SWPRE:      R3,R6,R8,R9,RA,RB,RC,RD,RE,RF:STK
+            LDI 1
+            STXD                    ; kind 1
+SWVOL:      MTSWCNT1:RA
+            LDN RA
+            ADI 1
+            STR RA
+            DEC RA
+            LDN RA
+            ADCI 0
+            STR RA                  ; one more switch
+            MTCUR:R7
+            LDA R7
+            PHI R8
+            LDN R7
+            PLO R8                  ; R8 -> the outgoing TCB
+            DEC R7                  ; R7 -> MTCUR
+            INC R8
+            INC R8                  ; TCB_SP
+            GHI R2
+            STR R8
+            INC R8
+            GLO R2
+            STR R8                  ; its saved SP := R2
+            INC R8
+            INC R8
+            INC R8                  ; TCB_NEXT
+            LDA R8
+            PHI R9
+            STR R7
+            INC R7
+            LDN R8
+            PLO R9
+            STR R7                  ; MTCUR := next. R9 -> the incoming TCB
+            INC R9
+            INC R9                  ; TCB_SP
+            LDA R9
+            PHI R8
+            LDN R9
+            PLO R8                  ; R8 = the new stack
+;
+; R2 is loaded one byte at a time with interrupts off, so a nested interrupt never
+; pushes onto a half-formed address (4 instructions plus the DIS and RET).
+SWLOAD:     SEX R0
+            DIS
+            DB 0x20                 ; X = 2, P = 0, IE = 0
+            GHI R8
+            PHI R2
+            GLO R8
+            PLO R2
+            SEX R0
+            RET
+            DB 0x20                 ; X = 2, P = 0, IE = 1
+;
+SWREST:     IRX
+            LDXA                    ; the kind byte
+            LBNZ SWKIND1
+            LDXA
+            PLO R3
+            LDXA
+            PHI R3                  ; R3 = where MTBREAK resumes. R2 is on T
+            RET                     ; X,P := T (23H), IE = 1
+;
+SWKIND1:    LDXA
+            PLO RF
+            LDXA
+            PHI RF
+            LDXA
+            PLO RE
+            LDXA
+            PHI RE
+            LDXA
+            PLO RD
+            LDXA
+            PHI RD
+            LDXA
+            PLO RC
+            LDXA
+            PHI RC
+            LDXA
+            PLO RB
+            LDXA
+            PHI RB
+            LDXA
+            PLO RA
+            LDXA
+            PHI RA
+            LDXA
+            PLO R9
+            LDXA
+            PHI R9
+            LDXA
+            PLO R8
+            LDXA
+            PHI R8
+            LDXA
+            PLO R6
+            LDXA
+            PHI R6
+            LDXA
+            PLO R3
+            LDXA
+            PHI R3
+            LDXA
+            PLO R7
+            LDXA
+            PHI R7
+            LDXA
+            SHR                     ; DF
+            LDXA                    ; D. R2 is now on T
+            RET                     ; X,P := T (23H), IE = 1

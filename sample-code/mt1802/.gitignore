@@ -1,0 +1,5 @@
+# Build outputs: mol1802 writes a sibling .asm for every .m18.
+*.asm
+*.hex
+*.lst
+*.bin

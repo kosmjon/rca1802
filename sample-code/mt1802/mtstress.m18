@@ -1,0 +1,8 @@
+; MTSTRESS.M18: the MT1802 Monitor and the preemption stress test. Build:
+;   mol1802 mtstress.m18 --assemble -l
+            INCLUDE "mtdefs.inc"
+            INCLUDE "mtsys.m18"
+            INCLUDE "mtcore.m18"
+            INCLUDE "mtserv.m18"
+            INCLUDE "mtboot.m18"
+            INCLUDE "stress.m18"
