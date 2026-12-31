@@ -10,9 +10,12 @@
 ;   kind 1 (preemptive, new task): gap, T, D, DF, R7 hi, R7 lo, R3, R6, R8, R9, RA-RF
 ;                                  (high byte then low byte each), kind = 1
 ; The saved SP in the TCB is the free byte below the kind byte.
+;
             INCLUDE "mtdefs.inc"
+;
             EXTRN CORE0
             EXTRN COREEND
+;
             PUBLIC SCALL
             PUBLIC SRET
             PUBLIC ISRJ
@@ -28,6 +31,7 @@
 ; Entry:  P = 4, R3 -> the inline address
 ; Exit:   P = 3 at the subroutine, R6 = past the inline address, old R6 pushed
 ; Uses:   RF.1
+;
 SCALLE:     R3:P                    ; to the subroutine, and back here
 SCALL:      SEX R2
             D:RF.1                  ; keep D
@@ -41,6 +45,7 @@ SCALL:      SEX R2
 ; Entry:  P = 5, R6 = the return address, the caller's R6 on the stack
 ; Exit:   P = 3 at the return address, R6 popped
 ; Uses:   RF.1
+;
 SRETE:      R3:P                    ; to the caller, and back here
 SRET:       SEX R2
             D:RF.1                  ; keep D
@@ -57,6 +62,7 @@ SRET:       SEX R2
 ; Entry:  T = (X,P) of the interrupted code
 ; Exit:   RET to the interrupted code, or to SWPRE as P = 0
 ; Uses:   D, DF, R7 (saved on the interrupted task's stack), R0 for a switch
+;
 ISR:        R2--                    ; skip M(R2): the code may use it as a temporary
             SAV                     ; T
             R2--
@@ -132,6 +138,7 @@ ISRJ:       //ISR                   ; the next interrupt starts here (R1)
 ; Entry:  P = 0, X = 2, R2 at the free byte below the frame
 ; Exit:   into the next task through RET (kind 0 or 1), IE = 1
 ; Uses:   R7-RA (dead or saved by the time they are used)
+;
 SWPRE:      R3,R6,R8,R9,RA,RB,RC,RD,RE,RF:STK
             1:STK                   ; kind 1
 SWVOL:      MTSWCNT1:RA

@@ -6,8 +6,11 @@
 ;
 ; Console: the CDP1854 on ports 6 and 7, polled. Q sounds the beeper. The Monitor is
 ; called through the jump table only.
+;
             INCLUDE "mtdefs.inc"
+;
             PUBLIC APPMAIN
+;
 NTASK       EQU 3
 ;
 ; Application globals (cleared at boot).
@@ -20,10 +23,11 @@ ALLDONE     EQU APPDATA+4           ; A5H when the demo has finished
 ;
 ; APPMAIN: the first task, reached from BOOT. Starts the three tasks, waits for them to
 ; end, prints the last line and idles.
+;
             0:R8
             0:RA                    ; no parameter; take a stack page
             BEEPER:R9
-            2:D
+            10:D                    ; a longer slice: fewer gaps in its notes
             @V_MTSTART
             TEXT1:R8
             WRITER:R9
@@ -54,40 +58,54 @@ MAINW:      @V_MTYIELD              ; wait for all three to end
                 @V_MTYIELD
             }
 ;
-; BEEPER: sound a tone on Q three times, a second apart. The tone is a busy loop, so
-; the clock switches this task out in the middle of it.
+; BEEPER: play a short tune on Q (a speaker on Q: config "speaker"). Each note is a
+; square wave made by a busy loop, so the clock switches this task out in the middle
+; of it now and then; between notes it rests with MTWAIT and the others run.
 ; Entry:  as started by MTSTART (nothing in R8)
 ; Exit:   DONE+2 set, to MTEXIT
-; Uses:   RC, RD, R8
-BEEPER:     3:RC.0
-            do //{
-                100:RD.0
-                do //{
-                    1:Q
-                    30:D
-                    do //{
-                        D-1:D
-                    } while //D<>0?
-                    0:Q
-                    30:D
-                    do //{
-                        D-1:D
-                    } while //D<>0?
-                    RD.0-1:RD.0
-                } while //D<>0?
-                1:R8.1
-                0:R8.0
-                @V_MTWAIT           ; 1 second: the others run
-                RC.0-1:RC.0
-            } while //D<>0?
-            DONE3:R7
+; Uses:   RC, RD, RE, R8
+;
+BEEPER:     NOTES:RC
+BPNOTE:     (RC++):D                ; the half-period count; 0 ends the tune
+            D=0? //BPEND
+            D:RD.0
+            (RC++):RE               ; how many cycles: the note's length
+BPCYC:      1:Q
+            RD.0:D
+BPHI:       D-1:D
+            D<>0? //BPHI
+            0:Q
+            RD.0:D
+BPLO:       D-1:D
+            D<>0? //BPLO
+            RE--<>0? //BPCYC
+            0:R8.1
+            4:R8.0
+            @V_MTWAIT               ; a 1/16 s rest: the others run
+            //BPNOTE
+BPEND:      DONE3:R7
             1:(R7)
             RETN
+;
+; The tune: DB half-period count, DW cycles. A delay-loop pass is 4 machine cycles
+; (8 us at 4 MHz), about 500000 / (2 * (4n + 6)) Hz for a count n. The counts are 4%
+; under that formula: the clock interrupt stretches each period. The test
+; (crates/mol1802/tests/mt1802.rs) measures the notes.
+NOTES:      DB 113                  ; C5, 523 Hz
+            DW 131                  ; 0.25 s
+            DB 89                   ; E5, 659 Hz
+            DW 165
+            DB 75                   ; G5, 784 Hz
+            DW 196
+            DB 56                   ; C6, 1047 Hz
+            DW 419                  ; 0.4 s
+            DB 0
 ;
 ; WRITER: print a block of text a line at a time. Lines end with 0AH, 0 ends the text.
 ; Entry:  R8 -> a block: DW the address of this task's end flag, then the text
 ; Exit:   its end flag set, to MTEXIT
 ; Uses:   R8, RB, RC, RD
+;
 WRITER:     (R8++):RD               ; RD -> the end flag
             R8:RB                   ; RB -> the text
             while (RB)<>0? //{
@@ -111,6 +129,7 @@ WRITER:     (R8++):RD               ; RD -> the end flag
 ; Entry:  RB -> the text
 ; Exit:   RB -> past the 0
 ; Uses:   D
+;
 PUTS:       while //{
                 (RB++):D
                 D=0? //break
@@ -123,6 +142,7 @@ PUTS:       while //{
 ; Entry:  D = the character
 ; Exit:   registers kept
 ; Uses:   D
+;
 PUTC:       D:STK
             while //{
                 INP P_UARTC         ; the status lands in the free byte too

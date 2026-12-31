@@ -64,6 +64,31 @@ pub struct Config {
     /// A box of 1802/Mini cards; `None` = not a Mini machine. Cannot be combined
     /// with the generic Fuzix devices above (see mini).
     pub mini: Option<crate::mini::config::MiniConfig>,
+    /// A speaker driven by Q (through a transistor, as on many Elf builds): the
+    /// machine turns Q into audio samples (see speaker). `None` = not fitted.
+    /// Works with any machine, the Mini included.
+    pub speaker: Option<SpeakerConfig>,
+}
+
+/// A speaker on Q. The machine samples Q (averaged over each sample period, DC
+/// removed) at `sample_rate`, timed by machine cycles, so the pitch is exact whatever
+/// the host's speed. Front ends take the samples with Machine::take_speaker_samples.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpeakerConfig {
+    /// Samples per second, 8000..=96000. Default 22050.
+    pub sample_rate: u32,
+    /// Loudness, 0..=100 percent of full scale. Default 50.
+    pub volume: u8,
+}
+
+impl Default for SpeakerConfig {
+    fn default() -> Self {
+        SpeakerConfig {
+            sample_rate: 22050,
+            volume: 50,
+        }
+    }
 }
 
 /// An 8-bit IDE controller with one drive on a port-expander group. See ide.
@@ -219,6 +244,7 @@ impl Default for Config {
             sd_card: None,
             ide: None,
             mini: None,
+            speaker: None,
         }
     }
 }
@@ -623,6 +649,17 @@ impl Config {
                     "parallel_keyboard.port",
                     format!("INP {}; must be 1..=7", k.port),
                 );
+            }
+        }
+        if let Some(s) = &self.speaker {
+            if !(8000..=96000).contains(&s.sample_rate) {
+                return bad(
+                    "speaker.sample_rate",
+                    format!("{} Hz; must be 8000..=96000", s.sample_rate),
+                );
+            }
+            if s.volume > 100 {
+                return bad("speaker.volume", format!("{}; must be 0..=100", s.volume));
             }
         }
         if let Some(p) = &self.printer {

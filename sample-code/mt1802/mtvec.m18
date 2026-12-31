@@ -1,6 +1,8 @@
 ; MTVEC.M18: the fixed-address part of MT1802 (ORG mode, never relocated): the reset
 ; entry and the jump table. Link it first: the PROCs follow it.
+;
             INCLUDE "mtdefs.inc"
+;
             EXTRN BOOT
             EXTRN MTINIT
             EXTRN MTSTART

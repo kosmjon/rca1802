@@ -13,8 +13,7 @@
 ;            7). It returns in the middle of the stop bit.
 ;   SERBRK   DF = 1 if EF3 stayed asserted for 12 bit times (a break), else 0.
 ;            Returns at once if EF3 is not asserted.
-;   BSINIT, SERINIT   do nothing; kept so old callers still link. Nothing
-;            has to be called before SEROUT or SERIN.
+;   Nothing has to be called before SEROUT or SERIN.
 ;
 ; What the routines change:  D, DF and RF.1 (which is also what the SCRT
 ; CALL/RETN uses as scratch). Every other register is preserved, including
@@ -55,7 +54,7 @@ BSNX        EQU     (BSCPB-40)/4
             PROCALIGN PAGE
             PROC SERIALIO
             PUBLIC SEROUT, SERIN, SERBRK
-    ENDIF            
+    ENDIF
 ;
 ;-----------------------------------------------------------------------
 ; SEROUT - serial output
@@ -63,7 +62,7 @@ BSNX        EQU     (BSCPB-40)/4
 ;   ENTRY: D = byte to send
 ;   EXIT: byte has been sent
 ;   USES: D, DF, and RF.1, byte below stack top
-;           
+;
 ; RF.1 holds the byte and is shifted right once per bit. DF carries the bit to
 ; send next: it starts as 0 (the start bit), then the data bits, and, because
 ; each shift brings in a 1, ends with 1 for the stop bit. The count of the 10
@@ -200,5 +199,5 @@ BRKNO:      INC     R2
 ;
     IFNDEF NOLINK
             ENDP
-    ENDIF        
+    ENDIF
             END

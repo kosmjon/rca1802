@@ -76,12 +76,12 @@ fn rig() -> Option<&'static Rig> {
     .as_ref()
 }
 
-/// The driver: SCRT set up, `body`, then IDL. `body` may CALL SEROUT, SERIN,
-/// SERBRK and BSINIT.
+/// The driver: SCRT set up, `body`, then IDL. `body` may CALL SEROUT, SERIN
+/// and SERBRK.
 fn driver(body: &str) -> String {
     format!(
         "        ORG 0\n\
-         \x20       EXTRN SEROUT, SERIN, SERBRK, BSINIT\n\
+         \x20       EXTRN SEROUT, SERIN, SERBRK\n\
          \x20       LDI HIGH MAIN\n        PHI R3\n        LDI LOW MAIN\n        PLO R3\n        SEP R3\n\
          MAIN:   LDI HIGH SCALL\n        PHI R4\n        LDI LOW SCALL\n        PLO R4\n\
          \x20       LDI HIGH SRETN\n        PHI R5\n        LDI LOW SRETN\n        PLO R5\n\
@@ -245,12 +245,6 @@ fn a_form_feed_clears_the_screen_with_the_enhvidmon_config_too() {
     assert_eq!(m.vid1_cursor(), Some((0, 1)));
 }
 
-#[test]
-fn bsinit_and_serinit_still_exist_and_do_nothing() {
-    let Some(rig) = rig() else { return };
-    let mut m = build(rig, "        CALL BSINIT\n        LDI 0x5A\n        CALL SEROUT\n");
-    assert_eq!(chars(&run_to_halt(&mut m, 30_000)), b"Z");
-}
 
 // ------------------------------------------------------------------ SERIN
 

@@ -147,7 +147,19 @@ function sendUpdate() {
     dap: dapAttached ? { running: emu.dap_running() } : null,
     cps,
     rate,
+    speakerRate: emu.speaker_rate(),
   }, transfer);
+}
+
+// The speaker's samples since the last update (config "speaker"). They are taken
+// every time, so none pile up, but sent only while the machine runs at real-time
+// pace: at maximum speed the tone would play too fast, so it is dropped instead.
+function sendAudio() {
+  const rate = emu.speaker_rate();
+  if (!rate) return;
+  const samples = emu.speaker_samples();
+  if (!samples.length || maxSpeed || paused || stoppedAt >= 0) return;
+  post({ type: 'audio', rate, samples }, [samples.buffer]);
 }
 
 // ------------------------------------------------------------------ IN button
@@ -222,6 +234,7 @@ function loop() {
     }
     if (now - lastPost >= POST_MS) {
       lastPost = now;
+      sendAudio();
       sendUpdate();
     }
     if (!dapAttached && now - lastSave >= AUTOSAVE_MS) {

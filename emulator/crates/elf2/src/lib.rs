@@ -26,6 +26,7 @@ mod sdcard;
 mod spi;
 pub mod printer;
 pub mod serial;
+mod speaker;
 mod snapshot;
 pub mod timer;
 mod uart;
@@ -36,7 +37,7 @@ pub use snapshot::{SNAPSHOT_MAGIC, SNAPSHOT_VERSION, SNAPSHOT_VERSION_MINI};
 pub use config::{
     BankSwitchConfig, Config, IdeConfig, PortExpanderConfig, SdCardConfig, UartConfig, ControlCode, ParallelKeyboardConfig, Parity, PixieConfig, PrinterAction, PrinterArgs,
     PrinterCode, PrinterConfig, RomSlot,
-    SerialConfig, TimerAck, TimerConfig, Vid1Action, Vid1Config, DEFAULT_CLOCK_HZ,
+    SerialConfig, SpeakerConfig, TimerAck, TimerConfig, Vid1Action, Vid1Config, DEFAULT_CLOCK_HZ,
 };
 pub use mini::config::{
     GroupSel, MemHalf, Mini1854Config, MiniBankConfig, MiniCfConfig, MiniConfig, MiniExpMemConfig,
@@ -124,3 +125,5 @@ mod tests_mini_rtc;
 mod tests_mini_bank;
 #[cfg(test)]
 mod tests_mini_snapshot;
+#[cfg(test)]
+mod tests_speaker;

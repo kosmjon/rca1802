@@ -21,6 +21,7 @@
 ; Exit:   segments loaded; BANKON (bank 0) selected. A table that does not fit in
 ;         FTAREA traps (TRAPSEG = the segment)
 ; Uses:   R7-RD
+;
             while //{
                 (R8++):RC.0         ; RC.0 = the segment
                 RC.0:D

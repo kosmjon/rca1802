@@ -135,6 +135,8 @@ h2 { font-size: 14px; margin: 0 0 8px; }
 .led.small { width: 10px; height: 10px; background: #1f2a1f; }
 .led.on { background: var(--led-red); box-shadow: 0 0 8px var(--led-red); }
 .led.small.on { background: #4cd964; box-shadow: 0 0 6px #4cd964; }
+.sound-button { margin-left: 12px; font-size: 12px; }
+.sound-button[aria-pressed="true"] { border-color: var(--led-red); }
 .cpu-state { font-family: ui-monospace, monospace; color: var(--amber); min-width: 6em; }
 
 .keypad { display: grid; grid-template-columns: repeat(4, 44px); gap: 6px; }

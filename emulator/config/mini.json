@@ -13,6 +13,7 @@
   "cassette": false,
   "parallel_keyboard": null,
   "printer": null,
+  "speaker": { "sample_rate": 22050, "volume": 50 },
   "mini": {
     "processor": { "reset_mirror": false },
     "expander": {

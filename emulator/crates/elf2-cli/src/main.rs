@@ -51,6 +51,9 @@ RUNNING:
   --fast               do not pace to real time
   --show-display       print hex display changes to stderr
   --show-q             print Q changes to stderr
+  --wav FILE           record the speaker on Q to FILE (16-bit mono WAV) and write it
+                       when stopping; fits a speaker (22050 Hz) if the configuration
+                       has none
   --screen             print the VID-1 screen to stderr when stopping
   --dump START-END     print memory START..END (inclusive, hex) to stderr when stopping
   --disasm START-END   print a disassembly of START..END to stderr when stopping
@@ -92,6 +95,7 @@ struct Options {
     fast: bool,
     show_display: bool,
     show_q: bool,
+    wav: Option<String>,
     screen: bool,
     dump: Option<(u16, u16)>,
     disasm: Option<(u16, u16)>,
@@ -149,6 +153,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             "--fast" => o.fast = true,
             "--show-display" => o.show_display = true,
             "--show-q" => o.show_q = true,
+            "--wav" => o.wav = Some(val(a)?),
             "--screen" => o.screen = true,
             "--no-stdin" => o.no_stdin = true,
             "--trace-io" => o.trace_io = true,
@@ -196,8 +201,34 @@ fn build_config(o: &Options) -> Result<Config, String> {
     if let Some(c) = o.columns {
         cfg.vid1.columns = c;
     }
+    if o.wav.is_some() && cfg.speaker.is_none() {
+        cfg.speaker = Some(elf2::SpeakerConfig::default());
+    }
     cfg.validate().map_err(|e| e.to_string())?;
     Ok(cfg)
+}
+
+/// A 16-bit PCM mono WAV file of `samples` (-1.0..=1.0) at `rate` Hz.
+fn wav_bytes(rate: u32, samples: &[f32]) -> Vec<u8> {
+    let data_len = (samples.len() * 2) as u32;
+    let mut w = Vec::with_capacity(44 + samples.len() * 2);
+    w.extend_from_slice(b"RIFF");
+    w.extend_from_slice(&(36 + data_len).to_le_bytes());
+    w.extend_from_slice(b"WAVEfmt ");
+    w.extend_from_slice(&16u32.to_le_bytes()); // fmt chunk size
+    w.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    w.extend_from_slice(&1u16.to_le_bytes()); // mono
+    w.extend_from_slice(&rate.to_le_bytes());
+    w.extend_from_slice(&(rate * 2).to_le_bytes()); // bytes per second
+    w.extend_from_slice(&2u16.to_le_bytes()); // block align
+    w.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    w.extend_from_slice(b"data");
+    w.extend_from_slice(&data_len.to_le_bytes());
+    for s in samples {
+        let v = (s.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16;
+        w.extend_from_slice(&v.to_le_bytes());
+    }
+    w
 }
 
 fn is_hex_file(path: &str) -> bool {
@@ -400,6 +431,7 @@ fn run(o: &Options) -> Result<(), String> {
     let start = Instant::now();
     let mut total: u64 = 0;
     let mut framing_errors = 0u64;
+    let mut audio: Vec<f32> = Vec::new();
     // IN is held through the reset, as a person holds the button while pressing RUN.
     let mut hold_in_until = o.hold_in.then(|| HOLD_IN_MS * cps / 1000);
     if o.hold_in {
@@ -440,6 +472,9 @@ fn run(o: &Options) -> Result<(), String> {
         let budget = o.cycles.map_or(slice, |l| slice.min(l - total));
         let r = m.run(budget.max(1));
         total += r.cycles;
+        if o.wav.is_some() {
+            audio.extend(m.take_speaker_samples());
+        }
         if hold_in_until.is_some_and(|t| total >= t) {
             m.press_in(false);
             hold_in_until = None;
@@ -493,6 +528,13 @@ fn run(o: &Options) -> Result<(), String> {
 
     if framing_errors > 0 {
         eprintln!("[{framing_errors} serial framing errors: check --baud and polarity options]");
+    }
+    if let (Some(path), Some(rate)) = (&o.wav, m.speaker_rate()) {
+        std::fs::write(path, wav_bytes(rate, &audio)).map_err(|e| format!("{path}: {e}"))?;
+        eprintln!(
+            "[{path}: {:.2} s of speaker audio at {rate} Hz]",
+            audio.len() as f64 / f64::from(rate)
+        );
     }
     if o.screen {
         eprintln!("--- VID-1 screen ---");
@@ -599,6 +641,28 @@ mod tests {
         let c = build_config(&o).unwrap();
         assert_eq!(c.serial.unwrap().baud, 110);
         assert_eq!(c.vid1.columns, 32);
+    }
+
+    #[test]
+    fn wav_option_fits_a_speaker_and_writes_pcm() {
+        let o = parse_args(&args("--wav out.wav")).unwrap();
+        assert_eq!(o.wav.as_deref(), Some("out.wav"));
+        let c = build_config(&o).unwrap();
+        assert_eq!(c.speaker, Some(elf2::SpeakerConfig::default()));
+        assert_eq!(build_config(&parse_args(&[]).unwrap()).unwrap().speaker, None);
+
+        let w = wav_bytes(22050, &[0.0, 1.0, -1.0, 0.5]);
+        assert_eq!(&w[0..4], b"RIFF");
+        assert_eq!(&w[8..16], b"WAVEfmt ");
+        assert_eq!(u32::from_le_bytes(w[24..28].try_into().unwrap()), 22050);
+        assert_eq!(&w[36..40], b"data");
+        assert_eq!(u32::from_le_bytes(w[40..44].try_into().unwrap()), 8);
+        let pcm: Vec<i16> = w[44..]
+            .chunks(2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]))
+            .collect();
+        assert_eq!(pcm, [0, 32767, -32767, 16384]);
+        assert_eq!(w.len(), 44 + 8);
     }
 
     #[test]

@@ -35,7 +35,11 @@ fn link02() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("LINK02") {
         return Some(PathBuf::from(p));
     }
-    let exe = if cfg!(windows) { "link02.exe" } else { "link02" };
+    let exe = if cfg!(windows) {
+        "link02.exe"
+    } else {
+        "link02"
+    };
     if let Some(path) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path) {
             if dir.join(exe).is_file() {
@@ -131,7 +135,10 @@ fn build_mods(apps: &[&str], segs: &[(&str, u16)], tag: &str) -> Option<Image> {
         );
         let text = std::fs::read_to_string(dir.join(format!("{s}.hex"))).unwrap();
         for (addr, bytes) in hex_data(&text) {
-            assert!(addr >= 0x8000, "{s}: data at {addr:04X} is below the window");
+            assert!(
+                addr >= 0x8000,
+                "{s}: data at {addr:04X} is below the window"
+            );
             image.staged.push((addr - 0x8000 + stage, bytes));
         }
     }
@@ -165,7 +172,13 @@ fn machine(img: &Image) -> Machine {
 
 /// Run for `cycles` machine cycles, returning the console output.
 fn run(m: &mut Machine, cycles: u64) -> String {
-    let (mut total, mut console) = (0u64, Vec::new());
+    run_with_audio(m, cycles).0
+}
+
+/// Run for `cycles` machine cycles, returning the console output and the speaker's
+/// samples (empty without a speaker).
+fn run_with_audio(m: &mut Machine, cycles: u64) -> (String, Vec<f32>) {
+    let (mut total, mut console, mut audio) = (0u64, Vec::new(), Vec::new());
     while total < cycles {
         total += m.run(10_000).cycles;
         for e in m.events() {
@@ -173,8 +186,19 @@ fn run(m: &mut Machine, cycles: u64) -> String {
                 console.push(c);
             }
         }
+        audio.extend(m.take_speaker_samples());
     }
-    String::from_utf8_lossy(&console).into_owned()
+    (String::from_utf8_lossy(&console).into_owned(), audio)
+}
+
+/// The pitch of each 50 ms window of `samples` at `rate`, from its rising zero crossings.
+fn window_pitches(samples: &[f32], rate: u32) -> Vec<f64> {
+    let w = rate as usize / 20;
+    samples
+        .chunks(w)
+        .filter(|c| c.len() == w)
+        .map(|c| c.windows(2).filter(|p| p[0] < 0.0 && p[1] >= 0.0).count() as f64 * 20.0)
+        .collect()
 }
 
 fn word(m: &Machine, addr: u16) -> u16 {
@@ -184,10 +208,34 @@ fn word(m: &Machine, addr: u16) -> u16 {
 
 #[test]
 fn demo_tasks_share_the_console_and_end() {
-    let Some(img) = build("demo", "demo") else { return };
+    let Some(img) = build("demo", "demo") else {
+        return;
+    };
     let mut m = machine(&img);
     let seconds = 6;
-    let console = run(&mut m, seconds * CPS);
+    let (console, audio) = run_with_audio(&mut m, seconds * CPS);
+    // The beeper's tune on Q, through the speaker the mini.json preset fits: each note
+    // holds its pitch (within 4%) for several 50 ms windows.
+    let rate = m.speaker_rate().expect("mini.json fits a speaker");
+    let pitches = window_pitches(&audio, rate);
+    for (name, hz) in [("C5", 523.0), ("E5", 659.0), ("G5", 784.0), ("C6", 1047.0)] {
+        let near = pitches
+            .iter()
+            .filter(|&&p| (p - hz).abs() <= hz * 0.04)
+            .count();
+        assert!(
+            near >= 3,
+            "{name} ({hz} Hz): {near} windows near it in {pitches:?}"
+        );
+    }
+    assert_eq!(
+        window_pitches(&audio[audio.len() - rate as usize..], rate)
+            .iter()
+            .filter(|&&p| p > 0.0)
+            .count(),
+        0,
+        "silence after the tune"
+    );
     assert_eq!(
         console,
         "task 2, line 1 - sharing the console\r\n\
@@ -201,7 +249,11 @@ fn demo_tasks_share_the_console_and_end() {
     let app = m.peek(APPDATA, 5);
     assert_eq!(&app[0..3], &[1, 1, 1], "every task set its end flag");
     assert_eq!(app[4], 0xA5, "the main task finished");
-    assert_eq!(m.peek(PLCOUNT, 1)[0], 63, "MTEXIT gave all three stack pages back");
+    assert_eq!(
+        m.peek(PLCOUNT, 1)[0],
+        63,
+        "MTEXIT gave all three stack pages back"
+    );
     // The 64 Hz tick: MTCLOCK's low word against the emulated time.
     let ticks = u64::from(word(&m, MTCLOCK + 2));
     let expect = seconds * 64;
@@ -213,7 +265,9 @@ fn demo_tasks_share_the_console_and_end() {
 
 #[test]
 fn stress_tasks_are_preempted_without_losing_registers() {
-    let Some(img) = build("stress", "stress") else { return };
+    let Some(img) = build("stress", "stress") else {
+        return;
+    };
     let mut m = machine(&img);
     run(&mut m, 4 * CPS);
     // Records: seed, passes (2 bytes), errors.
@@ -250,7 +304,11 @@ fn far_calls_and_tasks_reach_segments_in_their_banks() {
     // Two MTSTARTF tasks in banks 1 and 2, switched by the clock, far-calling each other.
     for (name, rec) in [("S1_TASK", &r[8..12]), ("S2_TASK", &r[12..16])] {
         assert_eq!(rec[0], 0, "{name}: saw the wrong bank or a wrong result");
-        assert_eq!(u16::from(rec[1]) << 8 | u16::from(rec[2]), 300, "{name}: passes");
+        assert_eq!(
+            u16::from(rec[1]) << 8 | u16::from(rec[2]),
+            300,
+            "{name}: passes"
+        );
         assert_eq!(rec[3], 1, "{name}: ended through MTEXIT");
     }
     assert_eq!(r[16], 0xA5, "the demo finished");
@@ -258,8 +316,15 @@ fn far_calls_and_tasks_reach_segments_in_their_banks() {
     assert_eq!(m.peek(TRAPSEG, 1)[0], 0x01, "TRAPSEG");
     let site = word(&m, TRAPADR);
     let app = symbol(&img, "APPMAIN");
-    assert!(site > app && site < app + 0x100, "TRAPADR {site:04X} (APPMAIN {app:04X})");
-    assert_eq!(m.peek(site, 2), vec![0x01, 0x07], "TRAPADR points at the inline word");
+    assert!(
+        site > app && site < app + 0x100,
+        "TRAPADR {site:04X} (APPMAIN {app:04X})"
+    );
+    assert_eq!(
+        m.peek(site, 2),
+        vec![0x01, 0x07],
+        "TRAPADR points at the inline word"
+    );
     // Each task's stack page went back to the pool (the trapped one keeps its page).
     assert_eq!(m.peek(PLCOUNT, 1)[0], 62, "free pages");
     // Segments 1 and 2 sit at the same addresses, in their own banks.
@@ -269,13 +334,22 @@ fn far_calls_and_tasks_reach_segments_in_their_banks() {
 
 #[test]
 fn core_region_is_whole_pages_after_relaxation() {
-    let Some(img) = build("demo", "core") else { return };
+    let Some(img) = build("demo", "core") else {
+        return;
+    };
     let (core0, coreend) = (symbol(&img, "CORE0"), symbol(&img, "COREEND"));
     assert_eq!(core0 & 0xFF, 0, "CORE0 at {core0:04X}");
     assert_eq!(coreend & 0xFF, 0, "COREEND at {coreend:04X}");
     // Every core routine is inside, and the switch and the services outside.
     for name in [
-        "MTBREAK", "MTYIELD", "MTINIT", "MTLINK", "MTEXIT", "MTRESOURCE", "MTALLOC", "MTPOOL",
+        "MTBREAK",
+        "MTYIELD",
+        "MTINIT",
+        "MTLINK",
+        "MTEXIT",
+        "MTRESOURCE",
+        "MTALLOC",
+        "MTPOOL",
         "FARCALL",
     ] {
         let a = symbol(&img, name);

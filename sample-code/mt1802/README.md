@@ -39,6 +39,10 @@ nmake                     (build\mtdemo.hex, mtstress.hex, mtsegs.hex; nmake cle
 ```
 
 `build\` gets each module's `.asm`, `.lst` and `.obj`, and each image's `.hex` and `.sym`.
+
+The demo's BEEPER task plays a short tune (C5, E5, G5, C6) on Q. The `mini.json` preset
+fits a speaker on Q: on the web page press **Sound**; on the command line add
+`--wav tune.wav` to record it.
 `mtsegs.hex` has no console output: its results are at 0060-0070 (`segdefs.inc`).
 
 Tests: `cargo test -p mol1802 --test mt1802` (in `emulator`; needs Link/02).

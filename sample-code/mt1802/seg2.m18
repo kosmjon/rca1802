@@ -1,8 +1,11 @@
 ; SEG2.M18: segment 2 of the bank demo, in bank 2 at 8000: the same addresses as
 ; segment 1, in another bank. See seg1.m18.
+;
             INCLUDE "mtdefs.inc"
             INCLUDE "segdefs.inc"
+;
             ORG 0x8000
+;
             DB 0x00                 ; bank: the loader writes it into the copy
             DB 3                    ; functions
             DW S2XORF, S2TASKF, S2NOPF
@@ -12,6 +15,7 @@ SIG:        DB SIG2                 ; at SEGSIG
 ; Entry:  D = a byte
 ; Exit:   D = D XOR 5AH, R9 -> SEGSIG, R9.0 = this segment's signature
 ; Uses:   R9, M(R2)
+;
 S2XORF:     D^#5A:(R2)
             SEGSIG:R9
             (R9):R9.0
@@ -22,6 +26,7 @@ S2XORF:     D^#5A:(R2)
 ; Entry:  R8 -> its record: errors, passes (high, low), done
 ; Exit:   done := 1, to MTEXIT
 ; Uses:   R7, R8, RD, RE
+;
 S2TASKF:    R8:RE
             TASKPASSES:RD
 S2LOOP:     SEGSIG:R7

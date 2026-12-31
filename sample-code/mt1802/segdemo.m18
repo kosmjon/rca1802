@@ -6,9 +6,12 @@
 ;     segment while the clock switches them (slice 0), checking which bank is mapped;
 ;   - a task that makes a bad far call and traps (the others go on).
 ; Results are at APPDATA (segdefs.inc); R_DONE is A5H at the end.
+;
             INCLUDE "mtdefs.inc"
             INCLUDE "segdefs.inc"
+;
             EXTRN STAGELOAD
+;
             PUBLIC APPMAIN
 REC1D       EQU REC1+3
 REC2D       EQU REC2+3

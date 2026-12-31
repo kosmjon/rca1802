@@ -73,6 +73,8 @@ pub struct System {
     pub(crate) trace_io: bool,
     /// Machine cycles elapsed (same count as `Cpu::cycles`, kept here for peripherals).
     pub(crate) cycle: u64,
+    /// Speaker on Q, if fitted.
+    pub(crate) speaker: Option<crate::speaker::Speaker>,
 }
 
 impl System {
@@ -517,6 +519,9 @@ impl Bus for System {
             if let Some(c) = &mut self.cassette {
                 c.q_changed(self.cycle + 2, q);
             }
+            if let Some(s) = &mut self.speaker {
+                s.q_changed(self.cycle + 2, q);
+            }
         }
     }
 
@@ -656,6 +661,9 @@ impl Machine {
         let ports = PortTable::from_config(&config);
         let config_expander = config.port_expander;
         let config_uart = config.uart;
+        let speaker = config
+            .speaker
+            .map(|s| crate::speaker::Speaker::new(&s, cycles_per_second, 0));
         let mini = config
             .mini
             .as_ref()
@@ -694,6 +702,7 @@ impl Machine {
             mini,
             trace_io: false,
             cycle: 0,
+            speaker,
         };
         if let (Some(ide), Some(e)) = (sys.config.ide, sys.expander.as_mut()) {
             e.add(ide.group, Box::new(crate::ide::Ide::new()))
@@ -1354,5 +1363,21 @@ impl Machine {
             self.sys.q_changed = false;
             self.sys.events.push(Event::Q(self.sys.q));
         }
+        let now = self.sys.cycle;
+        if let Some(s) = &mut self.sys.speaker {
+            s.advance(now);
+        }
+    }
+
+    /// The speaker's sample rate, or `None` when no speaker is fitted.
+    pub fn speaker_rate(&self) -> Option<u32> {
+        self.sys.speaker.as_ref().map(|s| s.sample_rate())
+    }
+
+    /// Take the speaker samples produced so far (-1.0..=1.0, at `speaker_rate`).
+    /// Empty when no speaker is fitted. Samples not taken are kept for a few seconds,
+    /// then the oldest are dropped.
+    pub fn take_speaker_samples(&mut self) -> Vec<f32> {
+        self.sys.speaker.as_mut().map(|s| s.take()).unwrap_or_default()
     }
 }

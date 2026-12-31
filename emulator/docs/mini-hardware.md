@@ -310,6 +310,17 @@ does to its EF line with no cable. S (Rev C schematic)
   Processor card itself has only a pull-up on EF4. `boot rom` starts Mini/DOS from the
   ROM disk in the Mini/ROM image.
 
+## Speaker on Q (emulator option)
+
+Not one of the cards: `"speaker": { "sample_rate": 22050, "volume": 50 }` (top level,
+any machine; fitted in `mini.json`, not in `mini-rom.json`) models a small speaker driven
+from Q through a transistor. The emulator averages Q over each sample period, removes
+its DC level (a steady Q is silent) and plays it: a program that toggles Q in a timed
+loop makes a tone whose pitch follows emulated time. The web page plays it after the
+Sound button is pressed; `elf2-cli --wav FILE` records it. On a real Mini, Q also
+drives the Processor card's bit-bang serial output (J9), so a speaker there makes noise
+while that port sends.
+
 ## CPU, interrupts and reset
 
 - Clock 4 MHz in the presets: a machine cycle is 8 clocks, 2 us; 500,000 machine

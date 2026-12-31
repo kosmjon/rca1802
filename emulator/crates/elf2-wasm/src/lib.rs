@@ -556,6 +556,17 @@ impl Emulator {
         self.m.q()
     }
 
+    /// The speaker's sample rate in Hz, or 0 when no speaker is fitted.
+    pub fn speaker_rate(&self) -> u32 {
+        self.m.speaker_rate().unwrap_or(0)
+    }
+
+    /// The speaker samples produced since the last call (-1..1, at `speaker_rate`),
+    /// as a Float32Array. Empty when no speaker is fitted.
+    pub fn speaker_samples(&mut self) -> Vec<f32> {
+        self.m.take_speaker_samples()
+    }
+
     /// EF lines 1-4 as bits 0-3.
     pub fn ef_bits(&self) -> u8 {
         (1..=4).fold(0, |acc, l| acc | (u8::from(self.m.ef(l)) << (l - 1)))

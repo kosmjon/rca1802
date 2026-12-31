@@ -4,13 +4,16 @@
 ; task, starts the 1854 and the RTC tick, turns interrupts on and goes to APPMAIN.
 ;
 ; The application provides APPMAIN, and may keep globals at APPDATA (cleared here).
+;
             INCLUDE "mtdefs.inc"
+;
             EXTRN SCALL
             EXTRN SRET
             EXTRN ISRJ
             EXTRN MTPOOL
             EXTRN MTINIT
             EXTRN APPMAIN
+;
             PUBLIC BOOT
 STACKTOP    EQU 0x1FFF              ; the first task's stack (its free byte)
 POOLBASE    EQU 0x4000              ; page pool: 4000-7FFF

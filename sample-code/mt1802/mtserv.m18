@@ -1,12 +1,15 @@
 ; MTSERV.M18: services outside the core region (task level: they can be switched out
 ; at any point). MTSTART builds a new task's TCB and stack on a page nobody else sees
 ; yet, and only MTLINK (core) makes it visible.
+;
             INCLUDE "mtdefs.inc"
+;
             EXTRN MTALLOC
             EXTRN MTLINK
             EXTRN MTEXIT
             EXTRN MTYIELD
             EXTRN MTBREAK
+;
             PUBLIC MTSTART
             PUBLIC MTSTARTF
             PUBLIC MTBANK
@@ -25,6 +28,7 @@
 ;         code ends with a normal SRET, which lands in MTEXIT. The task starts in the
 ;         caller's bank
 ; Uses:   nothing visible (R7-RE saved on the stack)
+;
 MTSTART:    D:STK                   ; the slice
             R7,R8,R9,RA,RB,RC,RD,RE:STK
             MTBANKNO:R7
@@ -87,6 +91,7 @@ MSBUILD:    RA:R7
 ; Exit:   as MTSTART. An absent segment, a segment of 128 or more, a function past the
 ;         table or an empty slot traps the caller (TRAPSEG = the segment)
 ; Uses:   nothing visible
+;
 MTSTARTF:   D:STK                   ; the slice
             R7,R8,R9,RA,RB,RC,RD,RE:STK
             R9.1&#80:D
@@ -126,6 +131,7 @@ MSFBAD:     TRAPSEG:R7
 ; Entry:  D = the bank latch value (BANKON + bank)
 ; Exit:   D = the previous value. R7-RE kept
 ; Uses:   RF (RF.1 is free between SCALL and SRET: SRET reloads it from D)
+;
 MTBANK:     D:RF.0                  ; the new bank (a push would change D)
             R7:STK
             MTBANKNO:R7
@@ -143,6 +149,7 @@ MTBANK:     D:RF.0                  ; the new bank (a push would change D)
 ; Exit:   all registers kept
 ; Uses:   nothing visible. Each leg is counted against the low byte of MTCLOCK, so a
 ;         wrap-around is harmless
+;
 MTWAIT:     R8,R9,RA,RB:STK
             MTCLOCK3:RB
             (RB):RA.0               ; RA.0 = the reference tick
@@ -160,6 +167,7 @@ MTWAIT:     R8,R9,RA,RB:STK
 ; Entry:  R9.0 = ticks, RA.0 = the reference tick
 ; Exit:   RA.0 = RA.0 + R9.0
 ; Uses:   RB
+;
 WAITN:      MTCLOCK3:RB
 WNCHK:      RA.0:(R2)
             (RB)-(RX):(R2)          ; elapsed = now - reference
@@ -175,6 +183,7 @@ WNOK:       RA.0:(R2)
 ; this loop is outside the core region.
 ; Entry:  as for any SCALL (R6 = the caller)
 ; Exit:   none
+;
 MTTRAP:     TRAPADR:R7
             R6:(R7++)
             while //{

@@ -87,6 +87,12 @@ workflow stamps the commit SHA. Nothing needs the version by hand.
 - **URL parameters**: `?load=FILE[@ADDR]` loads `programs/FILE` (the project test
   programs) after start-up, `&run=1` then sets RUN, `?fresh=1` ignores the saved state.
   Example: `?load=pixie64x128.hex&run=1`.
+- **Speaker on Q**: with `"speaker": { "sample_rate": 22050, "volume": 50 }` in the
+  configuration (the `mini.json` preset has it), the machine turns Q into sound: a
+  program that toggles Q makes tones. A **Sound** button appears next to the LEDs;
+  browsers start audio only after a click, so sound is off until you press it (the
+  choice is remembered). The pitch follows emulated time; at *Max speed*, and while
+  paused or stopped at a breakpoint, the sound is dropped.
 - **Max speed** runs the emulator as fast as the browser allows.
 - **Debugger** (click to open):
   - *Stop*, *Continue* (F5), *Step* (F10 or F8: one instruction, stepping through any
@@ -121,6 +127,7 @@ workflow stamps the commit SHA. Nothing needs the version by hand.
 | `js/vt100.js` | The ANSI/VT100 screen engine behind the UART console (no DOM). |
 | `js/storage.js` | IndexedDB helpers (ROMs, saved state) and SHA-256. |
 | `js/debugger.js` | Debugger panel. |
+| `js/speaker.js` | Plays the speaker's samples (config `speaker`) through Web Audio; the Sound button. |
 | `programs/` | Programs served to the page: the `?load=` test programs (copied by `tests/programs/build.py`), plus the *Sample program* list in `samples.json` and its `.hex` files. |
 | `test/e2e.mjs` | End-to-end test in headless Chrome (see below). |
 | `test/vt100.mjs` | Node test of the VT100 engine and the console's key mapping (no browser): `node web/test/vt100.mjs`. |

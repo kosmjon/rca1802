@@ -2,9 +2,12 @@
 ; assembled on its own: it reaches the Monitor through the jump table and other
 ; segments through FCALL, and knows no bank number. The image starts with its function
 ; table (design 3.13); the loader copies the table to common memory.
+;
             INCLUDE "mtdefs.inc"
             INCLUDE "segdefs.inc"
+;
             ORG 0x8000
+;
             DB 0x00                 ; bank: the loader writes it into the copy
             DB 3                    ; functions
             DW S1ADDF, S1CHAINF, S1TASKF
@@ -14,6 +17,7 @@ SIG:        DB SIG1                 ; at SEGSIG: which bank is in the window
 ; Entry:  D = a byte
 ; Exit:   D = D + 1, R8 -> SEGSIG, R8.0 = this segment's signature
 ; Uses:   R8, M(R2)
+;
 S1ADDF:     D+1:(R2)
             SEGSIG:R8
             (R8):R8.0
@@ -26,6 +30,7 @@ S1ADDF:     D+1:(R2)
 ; Exit:   D = D XOR 5AH (from S2_XOR), R9.0 = segment 2's signature, R8.1 = this
 ;         segment's signature after the call
 ; Uses:   R8, R9, M(R2)
+;
 S1CHAINF:   FCALL S2_XOR
             D:(R2)
             SEGSIG:R8
@@ -39,6 +44,7 @@ S1CHAINF:   FCALL S2_XOR
 ; Entry:  R8 -> its record: errors, passes (high, low), done
 ; Exit:   done := 1, to MTEXIT
 ; Uses:   R7, RD, RE
+;
 S1TASKF:    R8:RE
             TASKPASSES:RD
 S1LOOP:     SEGSIG:R7

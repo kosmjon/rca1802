@@ -11,11 +11,14 @@
 ; no other task can interleave with it, and MTALLOC 0 holds nothing while it waits.
 ;
 ; Services are entered with SCALL: P = 3, X = 2, R6 = return address, D = caller's D.
+;
             INCLUDE "mtdefs.inc"
+;
             EXTRN SWVOL
             EXTRN SWREST
             EXTRN SRET
             EXTRN MTTRAP
+;
             PUBLIC FARCALL
             PUBLIC MTBREAK
             PUBLIC MTYIELD
@@ -25,6 +28,7 @@
             PUBLIC MTRESOURCE
             PUBLIC MTALLOC
             PUBLIC MTPOOL
+;
             PROCALIGN page
             PROC CORE0
 ;
@@ -33,6 +37,7 @@
 ; Exit:   resumes here when this task is next switched in. D, DF, R7-RE are whatever
 ;         the other tasks left: MTBREAK keeps no registers (use MTYIELD to keep them)
 ; Uses:   R0, R6 (saved in the frame)
+;
 MTBREAK:    R6:STK                  ; the return address (SCALL left it in R6)
             R2--                    ; the gap byte
             #23:STK                 ; T: X = 2, P = 3
@@ -48,6 +53,7 @@ MTBRES:     STK:R6
 ; Entry:  as for any SCALL
 ; Exit:   D, R7-RE as on entry
 ; Uses:   nothing else
+;
 MTYIELD:    D:STK
             R7,R8,R9,RA,RB,RC,RD,RE:STK
             @MTBREAK
@@ -61,6 +67,7 @@ MTYIELD:    D:STK
 ; Entry:  D = time slice
 ; Exit:   R2 is lower (the TCB is above it). MTCUR = the TCB
 ; Uses:   R7-R9 (not saved: this runs once at start-up), D
+;
 MTINIT:     D:R9.0                  ; the slice
             STK:R8                  ; the caller's R6. R2 is on the free byte
             R2:R7
@@ -90,6 +97,7 @@ MTINIT:     D:R9.0                  ; the slice
 ; Entry:  R8 = the new TCB
 ; Exit:   linked
 ; Uses:   R9, RA, RB
+;
 MTLINK:     MTCUR:RA
             (RA++):R9               ; R9 = the running TCB
             R9:RB
@@ -112,6 +120,7 @@ MTLINK:     MTCUR:RA
 ; Entry:  P = 3, on the dying task's stack
 ; Exit:   into the next task through SWREST
 ; Uses:   everything (the next task's registers are restored by SWREST)
+;
 MTEXIT:     MTCUR:R8
             (R8++):R7               ; R7 = the dying TCB
             R8-=2                   ; R8 -> MTCUR
@@ -153,6 +162,7 @@ MTEXIT:     MTCUR:R8
 ; Entry:  D = command (0 take, waiting; 1 try; 2 free), R8 = address of the byte
 ; Exit:   D = 0 if taken (commands 0 and 1), D = 1 if command 1 found it held
 ; Uses:   D only (it may wait, through MTYIELD, which keeps R7-RE)
+;
 MTRESOURCE: D? { 0://MRTAKE 1://MRTRY }
             0:(R8)                  ; free: no owner check
             RETN
@@ -178,6 +188,7 @@ MRTAKE:     while (R8)<>0? //{
 ;         2: D = 1 (even when the page was ignored)
 ;         3: R8 = the free count, D = 0
 ; Uses:   R8 as above. R7 and R9 are saved. May wait, through MTYIELD
+;
 MTALLOC:    D? { 0://ALLOC0 1://ALLOC1 2://ALLOC2 3://ALLOC3 }
             1:D                     ; unknown command
             RETN
@@ -249,6 +260,7 @@ ALLOC3:     PLCOUNT:R8
 ; Entry:  R8 = first byte, RA = length. Call once, with interrupts off
 ; Exit:   PLCOUNT to PLMAPL set
 ; Uses:   R7-RD, D (not saved: this runs once at start-up)
+;
 MTPOOL:     R8.0:(R2)
             RA.0+(RX):D
             R8.1:(R2)
@@ -312,6 +324,7 @@ MPFAIL:     //MTTRAP
 ;         segment of 128 or more, a function past the table or an empty slot traps
 ;         (TRAPSEG = the segment, TRAPADR = the inline word of the call)
 ; Uses:   RF, DF
+;
 FARCALL:    D:RF.1                  ; keep D (SCRT convention)
             (R6++):RF.0             ; RF.0 = the segment. R6 -> the function byte
             RF.0&#80:D
@@ -377,6 +390,7 @@ FBAD:       TRAPSEG:R5
 ; Entry:  P = 3, D = the callee's result
 ; Exit:   to the caller, D and DF as the callee left them
 ; Uses:   RF
+;
 FRET:       D:RF.1                  ; keep the callee's D
             R6.0:RF.0               ; RF.0 = the caller's bank
             LOW(MTBANKNO):R6.0      ; R6 -> MTBANKNO (R6.1 came from the stack)

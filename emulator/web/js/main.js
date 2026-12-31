@@ -13,6 +13,7 @@ import { UartConsole } from './console.js';
 import { hex4 } from './storage.js';
 import { Debugger } from './debugger.js';
 import { setupDapBridge } from './dap-bridge.js';
+import { SpeakerPlayer } from './speaker.js';
 
 // Cache-busting build version, taken from this script's own ?v=... (stamped
 // into index.html at build time). The worker is loaded from a versioned URL so
@@ -72,6 +73,7 @@ function message(text, error = false) {
 }
 
 // ------------------------------------------------------------------ worker messages
+const speaker = new SpeakerPlayer($('btn-sound'));
 let latest = null;
 let readyText = 'running';
 worker.onmessage = (ev) => {
@@ -86,7 +88,9 @@ worker.onmessage = (ev) => {
       afterReady();
       if (dapBridge) dapBridge.workerReady();
       break;
-    case 'update': latest = m; break;
+    case 'update': latest = m; speaker.setFitted(m.speakerRate); break;
+    // Every chunk is played (updates are coalesced per frame; audio must not be).
+    case 'audio': speaker.play(m.rate, m.samples); break;
     case 'loaded': message(m.msg); break;
     case 'error': message(m.msg, true); break;
     case 'roms': showRomTable(m.roms, m.missing); break;

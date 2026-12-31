@@ -7,8 +7,11 @@
 ; Each task's record (pointer in RE, which is checked implicitly: a wrong RE would
 ; update the wrong record):
 ;   +0 seed   +1,+2 passes (high, low)   +3 errors
+;
             INCLUDE "mtdefs.inc"
+;
             PUBLIC APPMAIN
+;
 REC1        EQU APPDATA
 REC2        EQU APPDATA+4
 ;
@@ -16,6 +19,7 @@ REC2        EQU APPDATA+4
 ; Entry:  RE -> the record, X = 2
 ; Exit:   to STBAD on a mismatch
 ; Uses:   D, M(R2)
+;
 CHK         MACRO OP, REG, OFF
             LDN RE
             ADI OFF
@@ -45,6 +49,7 @@ CHK         MACRO OP, REG, OFF
 ; STRESST: the stress task. Never returns.
 ; Entry:  R8 -> its record
 ; Uses:   everything but R0-R6
+;
 STRESST:    R8:RE
             while //{
                 (RE):R7.1
