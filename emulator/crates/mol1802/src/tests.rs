@@ -1507,6 +1507,21 @@ fn block_with_else() {
     assert!(asm1802::assemble(&out).ok(), "{out}");
 }
 
+/// The jump past the else arm is long when the block was opened long
+/// (`cond? //{`) or when the else itself is written long (`} else //{`).
+#[test]
+fn block_with_else_long_forms() {
+    for (open, els) in [("//{", "{"), ("{", "//{"), ("//{", "//{")] {
+        let out = transpile(&format!(
+            "        D=0? {open}\n            1:Q\n        }} else {els}\n            0:Q\n        }}\n"
+        ))
+        .expect("transpiles");
+        let i = insns(&out);
+        assert_eq!(i[2], "LBR MOL_BK0_end", "`{open}` ... `else {els}`:\n{out}");
+        assert!(asm1802::assemble(&out).ok(), "{out}");
+    }
+}
+
 /// A one-line group `cond? { a, b }` splits on commas and guards the lot.
 #[test]
 fn one_line_group() {

@@ -8,6 +8,8 @@
             EXTRN MTYIELD
             EXTRN MTBREAK
             PUBLIC MTSTART
+            PUBLIC MTSTARTF
+            PUBLIC MTBANK
             PUBLIC MTWAIT
             PUBLIC MTTRAP
             PROC MTSERV
@@ -20,14 +22,17 @@
 ;         R9 = entry address, RA = stack top or 0 (0 takes a page from the pool and
 ;         frees it when the task ends)
 ; Exit:   all registers kept. The new task runs at the caller's next switch. Its entry
-;         code ends with a normal SRET, which lands in MTEXIT
-; Uses:   nothing visible (R7-RD saved on the stack)
+;         code ends with a normal SRET, which lands in MTEXIT. The task starts in the
+;         caller's bank
+; Uses:   nothing visible (R7-RE saved on the stack)
 MTSTART:    D:STK                   ; the slice
-            R7,R8,R9,RA,RB,RC,RD:STK
-            R8:RB                   ; RB = the parameter
+            R7,R8,R9,RA,RB,RC,RD,RE:STK
+            MTBANKNO:R7
+            (R7):RE.0               ; RE.0 = the bank: the caller's
+MSCOMMON:   R8:RB                   ; RB = the parameter
             R9:RC                   ; RC = the entry
             R2:R7
-            R7+=15                  ; R7 -> the slice
+            R7+=17                  ; R7 -> the slice
             (R7):RD.0               ; RD.0 = the slice
             D>=SLICEMAX+1? //{      ; (the compare changes D, not RD.0)
                 SLICEMAX:RD.0
@@ -46,7 +51,8 @@ MSBUILD:    RA:R7
             R7:R8
             RD.0:(R8++)             ; ticks left
             RD.0:(R8++)             ; slice
-            0:(R8++)*7              ; saved SP (below), previous, next, bank
+            0:(R8++)*6              ; saved SP (below), previous, next
+            RE.0:(R8++)             ; bank
             RD.1:(R8++)             ; keep-page flag
             TCBLEN:(R8)
 ;
@@ -71,8 +77,65 @@ MSBUILD:    RA:R7
             R9:(R8++)
             R7:R8
             @MTLINK                 ; visible from here on
-            STK:RD,RC,RB,RA,R9,R8,R7
+            STK:RE,RD,RC,RB,RA,R9,R8,R7
             STK:D
+            RETN
+;
+; MTSTARTF: start a task at function f of segment s (design 3.8). The task starts in
+; the segment's bank; a segment in common memory (bank 0) starts in the caller's.
+; Entry:  as MTSTART, but R9 = seg.func (high byte segment, low byte function)
+; Exit:   as MTSTART. An absent segment, a segment of 128 or more, a function past the
+;         table or an empty slot traps the caller (TRAPSEG = the segment)
+; Uses:   nothing visible
+MTSTARTF:   D:STK                   ; the slice
+            R7,R8,R9,RA,RB,RC,RD,RE:STK
+            R9.1&#80:D
+            D<>0? //MSFBAD          ; segment 128 or above
+            R9.1:R7.0
+            HIGH(SEGFT):R7.1
+            (R7):RB.1
+            RB.1:D
+            D=0? //MSFBAD           ; absent
+            R9.1|#80:R7.0
+            (R7):RB.0               ; RB -> the function table
+            (RB++):RE.0             ; RE.0 = the segment's bank
+            (RB++):(R2)             ; M(R2) = n
+            (RX)-R9.0:D             ; n - function
+            DF=0? //MSFBAD
+            D=0? //MSFBAD           ; function >= n
+            R9.0:D
+            D<<1:(R2)
+            RB.0+(RX):RB.0
+            RB.1+DF:RB.1            ; RB -> the entry
+            (RB++):R9.1
+            (RB):R9.0               ; R9 = the entry
+            R9.1:D
+            D=0? //MSFBAD           ; an empty slot
+            RE.0:D
+            D<>0? //MSCOMMON
+            MTBANKNO:R7             ; common memory: the caller's bank
+            (R7):RE.0
+            //MSCOMMON
+MSFBAD:     TRAPSEG:R7
+            R9.1:(R7)
+            //MTTRAP                ; TRAPADR := the caller
+;
+; MTBANK: select the bank shown in the window, for code in common memory that reaches
+; data in a bank. MTBANKNO is written before the port, so a switch between the two
+; writes restores the new bank (design 3.8).
+; Entry:  D = the bank latch value (BANKON + bank)
+; Exit:   D = the previous value. R7-RE kept
+; Uses:   RF (RF.1 is free between SCALL and SRET: SRET reloads it from D)
+MTBANK:     D:RF.0                  ; the new bank (a push would change D)
+            R7:STK
+            MTBANKNO:R7
+            (R7):RF.1               ; the old one
+            RF.0:(R7)               ; the variable first,
+            SEX R7
+            OUT P_BANK              ; then the port
+            SEX R2
+            STK:R7
+            RF.1:D
             RETN
 ;
 ; MTWAIT: let the other tasks run until R8.1 seconds and R8.0 ticks have passed.

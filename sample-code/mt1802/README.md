@@ -1,24 +1,29 @@
 # MT1802: the CPT Multitasking Monitor on the 1802/Mini
 
-An implementation of Part 2 of [`../mt/DESIGN.md`](../mt/DESIGN.md): flat RAM, no bank
-card, no far calls (Part 3 is not built yet). It runs on the emulator's `mini.json`
-preset (programs in RAM at 0000) and is meant to be loaded into RAM by the boot PROM on
-the real 1802/Mini.
+An implementation of [`../mt/DESIGN.md`](../mt/DESIGN.md): Part 2 (the multitasker) and
+stage 1 of Part 3 (banks, segments and far calls, with segments loaded from staging
+slots in RAM rather than from the CompactFlash card). It runs on the emulator's
+`mini.json` preset (programs in RAM at 0000, the bank card at port 1) and is meant to
+be loaded into RAM by the boot PROM on the real 1802/Mini.
 
 ## Files
 
-Each `.m18` file is one Link/02 module. Link order is the makefile's.
+Each `.m18` file is one Link/02 module, except the segments. Link order is the makefile's.
 
 | File | Module | Contents |
 |---|---|---|
-| `mtdefs.inc` | | equates: memory map, globals (0040-007F), TCB layout, jump-table slots, commands, ports |
+| `mtdefs.inc` | | equates: memory map, globals (0040-007F), TCB layout, jump-table slots, commands, ports, the bank card, SEGFT and FTAREA, the `FCALL` macro |
 | `mtvec.m18` | ORG | reset entry (0000), jump table (0010) |
-| `mtsys.m18` | PROC MTSYS, page-aligned | SCRT, interrupt handler, context switch |
-| `mtcore.m18` | PROC CORE0 and PROC COREEND, page-aligned | the core region: MTBREAK, MTYIELD, MTINIT, MTLINK, MTEXIT, MTRESOURCE, MTALLOC, MTPOOL |
-| `mtserv.m18` | PROC MTSERV | MTSTART, MTWAIT, MTTRAP |
-| `mtboot.m18` | PROC BOOT | start-up: SCRT, pool, first task, 1854, RTC tick, interrupts on, then `APPMAIN` |
+| `mtsys.m18` | PROC MTSYS, page-aligned | SCRT, interrupt handler, context switch (saves and restores each task's bank) |
+| `mtcore.m18` | PROC CORE0 and PROC COREEND, page-aligned | the core region: MTBREAK, MTYIELD, MTINIT, MTLINK, MTEXIT, MTRESOURCE, MTALLOC, MTPOOL, FARCALL, FRET |
+| `mtserv.m18` | PROC MTSERV | MTSTART, MTSTARTF, MTBANK, MTWAIT, MTTRAP |
+| `mtboot.m18` | PROC BOOT | start-up: SCRT, bank card on (bank 0), SEGFT cleared, pool, first task, 1854, RTC tick, interrupts on, then `APPMAIN` |
+| `mtstage.m18` | PROC STAGELOAD | stage-1 segment loader: staging slot to bank, function table to FTAREA, SEGFT |
 | `demo.m18` | PROC APPMAIN | the design's acceptance demo (writers sharing the console, a beeper on Q) |
 | `stress.m18` | PROC APPMAIN | preemption stress test (two never-yielding tasks checking their registers) |
+| `segdemo.m18`, `segdefs.inc` | PROC APPMAIN | the bank demo: far calls (nested, absent, bad) and MTSTARTF tasks in two banks |
+| `seg1.m18`, `seg2.m18` | absolute, 8000 | segments 1 and 2: the same window addresses, banks 1 and 2 |
+| `hexstage.ps1` | | puts segment images at their staging slots in the image the PROM loads |
 
 The clock handler treats the pages from `CORE0` up to `COREEND` as the core region. Both
 are page-aligned PROCs, so the region stays whole pages after Link/02 shortens branches.
@@ -29,13 +34,27 @@ are page-aligned PROCs, so the region stays whole pages after Link/02 shortens b
 cd ..\..\emulator
 cargo build --release -p mol1802 -p asm1802
 cd ..\sample-code\mt1802
-nmake                     (build\mtdemo.hex, build\mtstress.hex; nmake clean)
+nmake                     (build\mtdemo.hex, mtstress.hex, mtsegs.hex; nmake clean)
 ..\..\emulator\target\release\elf2-cli --config ..\..\emulator\config\mini.json --load build\mtdemo.hex --fast --no-stdin --cycles 3000000
 ```
 
 `build\` gets each module's `.asm`, `.lst` and `.obj`, and each image's `.hex` and `.sym`.
+`mtsegs.hex` has no console output: its results are at 0060-0070 (`segdefs.inc`).
 
 Tests: `cargo test -p mol1802 --test mt1802` (in `emulator`; needs Link/02).
+
+## Banks and far calls (design Part 3, stage 1)
+
+- A bank is named by its bank-card latch value, `BANKON + n` (80H + n). `MTBANKNO`, each
+  TCB's bank byte and a function table's bank byte hold latch values; a function table
+  bank of 0 means the segment is in common memory and the window is left alone.
+- `FCALL fn` (macro in `mtdefs.inc`) is `SEP R4, DW V_FARCALL, DW fn`, with `fn` = segment
+  in the high byte, function in the low byte. An absent segment is a NOP; a bad segment
+  or function traps the task (`TRAPSEG`, `TRAPADR` = the inline word).
+- A segment image starts with its function table (bank 0, n, n entry words). Its numbers
+  live in `segdefs.inc`, which stands in for SEGTOOL's FARDEFS.INC (stage 2).
+- `STAGELOAD` copies each image from its staging slot to its bank. Stage 2 replaces the
+  staging slots and `hexstage.ps1` with images in raw CF sectors and a load list.
 
 ## Differences from the design
 
@@ -43,18 +62,17 @@ Tests: `cargo test -p mol1802 --test mt1802` (in `emulator`; needs Link/02).
 - **No PLLOCK.** The pool code is in the core region, so no task interleaves with it.
 - **TCB layout** is reordered (see `mtdefs.inc`); the fields are the design's.
 - **MTWAIT** takes R8.1 seconds and R8.0 ticks of 1/64 s (design 2.8).
+- **Jump table** at 0010, with the far-call slot at `JT+27` (not the CPT's 0046H).
 - **Interrupts**: only the RTC tick. The UART is polled.
 
 ## Notes on the tools
 
-- One PROC per file, or PROCs that never refer to each other: asm1802 emits a reference
-  to a label in another PROC of the same file as local to the current PROC (wrong after
-  linking).
-- MOL1802: a compare (`D>=X?`) changes D; `} while //cond?` is the long form of a `do`
-  loop's test (`do //{` sizes only the opener); `} else {` always emits a short `BR`.
+- MOL1802: a compare (`D>=X?`) changes D; a push (`R7:STK`) goes through D, so save D
+  first; `} while //cond?` is the long form of a `do` loop's test (`do //{` sizes only
+  the opener); `} else {` is long when the block was opened `//{` or written `} else //{`.
 
 ## Open items
 
 - How the boot PROM enters the image: the reset entry at 0000 assumes P = 0 and
   R0 = 0000 (`DIS`, `DB 00`, `LBR BOOT`). If the PROM jumps with another P, change the entry.
-- Part 3: bank card, FARCALL/FRET, MTSTARTF, segment loader.
+- Part 3 stage 2: the CF raw-sector loader and SEGTOOL.

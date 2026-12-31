@@ -9,11 +9,14 @@
 ;   0010-003F  jump table (mtvec: 3-byte LBR slots)
 ;   0040-005F  Monitor globals (cleared at boot)
 ;   0060-007F  application globals (cleared at boot)
+;   1C00-1CFF  segment table SEGFT (cleared at boot)
+;   1D00-1EFF  function tables FTAREA
 ;   0100-      the linked PROCs, in link order: MTSYS (SCRT, interrupt handler, switch),
 ;              CORE0 (the core region, page-aligned), COREEND (page-aligned marker),
 ;              MTSERV, BOOT, APPMAIN
 ;   1F00-1FFF  the first task's stack
 ;   4000-7FFF  page pool (task stacks)
+;   8000-FFFF  the bank card's window (segments)
 ;
 ; Register use (design 2.2): R0 switch PC, R1 interrupt PC, R2 stack (X = 2),
 ; R3 task PC (P = 3), R4 SCALL, R5 SRET, R6 SCRT linkage, R7-RE scratch and task
@@ -53,6 +56,9 @@ PLLAST      EQU MTDATA+12           ; last page of the pool
 PLMAPH      EQU MTDATA+13           ; map address minus first page, high byte
 PLMAPL      EQU MTDATA+14           ; and low byte
 TRAPADR     EQU MTDATA+15           ; 2 bytes: R6 of the last MTTRAP caller
+MTBANKNO    EQU MTDATA+17           ; the running task's bank: the bank latch value
+FTNEXT      EQU MTDATA+18           ; 2 bytes: next free byte of FTAREA
+TRAPSEG     EQU MTDATA+20           ; segment of the last bad far call or MTSTARTF
 APPDATA     EQU 0x0060              ; application globals
 MTDATAEND   EQU 0x0080              ; boot clears MTDATA to here
 ;
@@ -67,6 +73,34 @@ V_MTWAIT    EQU JT+15               ; R8.1 seconds, R8.0 ticks
 V_MTPOOL    EQU JT+18               ; R8 = first byte, RA = length
 V_MTTRAP    EQU JT+21               ; stop this task
 V_MTYIELD   EQU JT+24               ; MTBREAK that keeps D and R7-RE
+V_FARCALL   EQU JT+27               ; far call: SEP R4, DW V_FARCALL, DW seg.func (FCALL)
+V_MTSTARTF  EQU JT+30               ; MTSTART with R9 = seg.func
+V_MTBANK    EQU JT+33               ; D = bank latch value; returns the old one
+;
+; ---- Banks, segments and far calls (design Part 3).
+;
+; The bank card (docs/mini-hardware.md): port 1, bits 0-2 the bank shown in
+; 8000-FFFF, bit 7 the enable (write-once). A bank is named by its latch value,
+; BANKON + n. MTBANKNO, the TCB bank byte and a function table's bank byte all hold
+; latch values; a function table bank of 0 means the segment is in common memory
+; (0000-7FFF) and a far call leaves the window alone.
+P_BANK      EQU 1
+BANKON      EQU 0x80                ; enable bit: bank n is BANKON+n
+;
+; Segment table (design 3.3): one page. SEGFT+s holds the high byte of segment s's
+; function table, SEGFT+80H+s the low byte. High byte 0 = absent.
+SEGFT       EQU 0x1C00
+; Function tables, filled from the bottom up by the loader: bank, n, n entry words.
+FTAREA      EQU 0x1D00
+FTAREAEND   EQU 0x1F00
+;
+; FCALL fn: a far call to function fn (high byte segment, low byte function number).
+; Preserves D, R7-RE; changes DF and RF.
+FCALL       MACRO FN
+            SEP R4
+            DW V_FARCALL
+            DW FN
+            ENDM
 ;
 ; MTRESOURCE commands.
 RES_TAKE    EQU 0

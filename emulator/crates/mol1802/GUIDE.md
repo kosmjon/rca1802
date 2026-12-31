@@ -777,7 +777,12 @@ MOL_BK0_else:
         D=0? { 1:Q } else { 0:Q }
 ```
 expands to the guard (to the `else` label), the then-body, a `BR` past the else,
-the `else` label, the else-body, and the end label.
+the `else` label, the else-body, and the end label. The branch past the else is an
+`LBR` when the block was opened long (`cond? //{`) or the else is written long
+(`} else //{`).
+
+A `do` loop's bottom test is sized by its own closer: `} while //cond?` is long,
+`} while cond?` short, whatever the `do` or `do //{` opener said.
 
 ### One-line groups
 

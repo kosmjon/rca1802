@@ -1,0 +1,81 @@
+; SEGDEMO.M18: the bank and far-call demo (stage 1 of design Part 3). Loads segments 1
+; and 2 (the same window addresses, banks 1 and 2) from their staging slots, then:
+;   - far calls from common memory, a nested far call (segment 1 calls segment 2), and
+;     a far call to an absent segment (a NOP), recording what each returned;
+;   - two tasks started with MTSTARTF, one in each bank, that far-call each other's
+;     segment while the clock switches them (slice 0), checking which bank is mapped;
+;   - a task that makes a bad far call and traps (the others go on).
+; Results are at APPDATA (segdefs.inc); R_DONE is A5H at the end.
+            INCLUDE "mtdefs.inc"
+            INCLUDE "segdefs.inc"
+            EXTRN STAGELOAD
+            PUBLIC APPMAIN
+REC1D       EQU REC1+3
+REC2D       EQU REC2+3
+;
+            PROC APPMAIN
+;
+; APPMAIN: the first task, reached from BOOT (bank 0 selected).
+            SEGLIST:R8
+            @STAGELOAD
+            SEGSIG:R8
+            #C0:(R8)                ; a mark in bank 0's window
+;
+            #41:D
+            FCALL S1_ADD            ; from common memory into bank 1
+            D:(R2)
+            R_ADD:R7
+            (R2):(R7++)
+            R8.0:(R7)               ; R_ADDSIG
+            #10:D
+            FCALL S1_CHAIN          ; bank 1, which calls bank 2
+            D:(R2)
+            R_CHAIN:R7
+            (R2):(R7++)
+            R8.1:(R7++)             ; R_CHSIG1
+            R9.0:(R7)               ; R_CHSIG2
+            #77:D
+            FCALL SEG5_ANY          ; absent: returns at once
+            D:(R2)
+            R_ABSENT:R7
+            (R2):(R7++)
+            MTBANKNO:R8
+            (R8):(R7++)             ; R_BANK
+            SEGSIG:R8
+            (R8):(R7)               ; R_COMMON: bank 0 is back in the window
+;
+            0:RA                    ; take stack pages
+            REC1:R8
+            S1_TASK:R9
+            0:D                     ; slice 0: a switch on every tick
+            @V_MTSTARTF
+            REC2:R8
+            S2_TASK:R9
+            0:D
+            @V_MTSTARTF
+            BADTASK:R9
+            0:D
+            @V_MTSTART
+;
+WAITT:      @V_MTYIELD              ; wait for both bank tasks to end
+            REC1D:R7
+            (R7)=0? //WAITT
+            REC2D:R7
+            (R7)=0? //WAITT
+            R_DONE:R7
+            #A5:(R7)
+            while //{               ; idle
+                @V_MTYIELD
+            }
+;
+; BADTASK: a far call to a function segment 1 does not have. FARCALL traps the task.
+BADTASK:    FCALL S1_BAD
+            RETN
+;
+; The load list (mtstage.m18): segment, bank, window page, pages; staging address.
+SEGLIST:    DB SEG1, BANKON+1, 0x80, STAGEPAGES
+            DW STAGE1
+            DB SEG2, BANKON+2, 0x80, STAGEPAGES
+            DW STAGE2
+            DB 0xFF
+            ENDP

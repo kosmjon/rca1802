@@ -11,6 +11,9 @@
             EXTRN MTPOOL
             EXTRN MTTRAP
             EXTRN MTYIELD
+            EXTRN FARCALL
+            EXTRN MTSTARTF
+            EXTRN MTBANK
 ;
 ; ---- Reset entry. IE is 1 and X = P = 0 at reset: DIS loads X,P from the next byte.
             ORG 0x0000
@@ -29,3 +32,6 @@ RESET:      DIS
             LBR MTPOOL
             LBR MTTRAP
             LBR MTYIELD
+            LBR FARCALL
+            LBR MTSTARTF
+            LBR MTBANK

@@ -128,6 +128,7 @@ ISRJ:       //ISR                   ; the next interrupt starts here (R1)
 ; SWPRE: preemptive entry from the interrupt handler. R3 is the interrupted task's PC.
 ; SWVOL: voluntary entry from MTBREAK, with the kind 0 frame already pushed.
 ; SWREST: the restore half, entered from MTEXIT on the next task's stack.
+; The outgoing task's bank goes into its TCB, the incoming task's bank to the port.
 ; Entry:  P = 0, X = 2, R2 at the free byte below the frame
 ; Exit:   into the next task through RET (kind 0 or 1), IE = 1
 ; Uses:   R7-RA (dead or saved by the time they are used)
@@ -142,7 +143,10 @@ SWVOL:      MTSWCNT1:RA
             R8+=2                   ; TCB_SP
             R2.1:(R8++)
             R2.0:(R8)               ; its saved SP := R2
-            R8+=3                   ; TCB_NEXT
+            R8+=5                   ; TCB_BANK
+            MTBANKNO:RA
+            (RA):(R8)               ; its bank := MTBANKNO
+            R8-=2                   ; TCB_NEXT
             (R8++):R9.1:(R7++)
             (R8):R9.0:(R7)          ; MTCUR := next. R9 -> the incoming TCB
             R9+=2                   ; TCB_SP
@@ -159,7 +163,18 @@ SWVOL:      MTSWCNT1:RA
             RET
             DB 0x20                 ; X = 2, P = 0, IE = 1
 ;
-SWREST:     (++RX):D                ; the kind byte
+; The incoming task's bank: MTBANKNO first, then the port (design 3.8). R7 and R8 are
+; free here: a kind 1 frame restores them, and MTBREAK keeps neither.
+SWREST:     MTCUR:R7
+            (R7++):R8.1
+            (R7):R8.0
+            R8+=8                   ; TCB_BANK
+            MTBANKNO:R7
+            (R8):(R7)               ; MTBANKNO := its bank
+            SEX R7
+            OUT P_BANK              ; the window follows. R7 moves up one
+            SEX R2
+            (++RX):D                ; the kind byte
             D<>0? //SWKIND1
             (++RX++):R3.0
             (RX++):R3.1             ; R3 = where MTBREAK resumes. R2 is on T

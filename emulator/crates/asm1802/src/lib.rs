@@ -1744,6 +1744,9 @@ struct Pass<'a, 'o> {
     public_done: BTreeSet<String>,
     /// Relax-aware object output (`#` vs `+` for proc-local long branches).
     relax: bool,
+    /// Labels of a `PROC` referenced from another `PROC` or from ORG code
+    /// (as external references). Each must be PUBLIC; `finish` checks.
+    foreign_refs: BTreeSet<String>,
     /// `pc` saved when a `PROC` opens, so `ENDP` can restore ORG-mode address;
     /// inside a `PROC` the `pc` is reset to 0 (proc-relative).
     saved_pc: Option<u32>,
@@ -1773,13 +1776,26 @@ struct Lookup<'p> {
     cur: &'p SymTab,
     prev: &'p SymTab,
     extrn: &'p BTreeSet<String>,
+    /// Object mode, and the `PROC` being assembled (`None` in ORG code). A
+    /// label of another `PROC` is placed by the linker independently of this
+    /// one, so it is referenced like an external symbol (through its PUBLIC).
+    obj: bool,
+    proc_name: Option<&'p str>,
+}
+
+impl Lookup<'_> {
+    /// Whether `s` is a label of a `PROC` other than the one being assembled.
+    fn foreign(&self, s: &Symbol) -> bool {
+        self.obj && matches!(&s.region, Region::Proc(p) if Some(p.as_str()) != self.proc_name)
+    }
 }
 
 impl Symbols for Lookup<'_> {
     fn lookup(&self, name: &str) -> Option<i64> {
         let key = name.to_ascii_uppercase();
         if let Some(s) = self.cur.get(&key).or_else(|| self.prev.get(&key)) {
-            return Some(s.value);
+            // A foreign proc label has no value here; the linker supplies it.
+            return Some(if self.foreign(s) { 0 } else { s.value });
         }
         if self.extrn.contains(&key) {
             // An external symbol has no value here; the linker supplies it.
@@ -1791,6 +1807,9 @@ impl Symbols for Lookup<'_> {
     fn kind(&self, name: &str) -> SymKind {
         let key = name.to_ascii_uppercase();
         if let Some(s) = self.cur.get(&key).or_else(|| self.prev.get(&key)) {
+            if self.foreign(s) {
+                return SymKind::External;
+            }
             return match s.region {
                 Region::Absolute => SymKind::Absolute,
                 Region::Proc(_) => SymKind::ModuleRel,
@@ -1836,6 +1855,7 @@ impl<'a, 'o> Pass<'a, 'o> {
             public: Vec::new(),
             public_done: BTreeSet::new(),
             relax: opts.relax,
+            foreign_refs: BTreeSet::new(),
             saved_pc: None,
             relocs: Vec::new(),
             region: None,
@@ -1989,6 +2009,27 @@ impl<'a, 'o> Pass<'a, 'o> {
         }
         // Flush the last open `:` data run before any trailer records.
         self.flush_region();
+        // A label used from another PROC (or from ORG code) is reached through
+        // its PUBLIC; without one the linker could not resolve it. A PROC's own
+        // name is always exported by its `{name` record.
+        let refs = std::mem::take(&mut self.foreign_refs);
+        for key in refs {
+            let exported = self.public.iter().any(|(k, _)| *k == key)
+                || self.public_done.contains(&key);
+            let Some(s) = self.cur.get(&key) else { continue };
+            let Region::Proc(p) = &s.region else { continue };
+            if exported || p.eq_ignore_ascii_case(&key) {
+                continue;
+            }
+            let (name, p) = (s.name.clone(), p.clone());
+            let idx = self.defined_at[&key];
+            self.push_file_error(
+                idx,
+                format!(
+                    "`{name}` (in PROC `{p}`) is used outside that PROC; declare it PUBLIC"
+                ),
+            );
+        }
         let publics = std::mem::take(&mut self.public);
         for (key, idx) in publics {
             if self.public_done.contains(&key) {
@@ -2428,13 +2469,28 @@ impl<'a, 'o> Pass<'a, 'o> {
             cur: &self.cur,
             prev: self.prev,
             extrn: &self.extrn,
+            obj: self.obj,
+            proc_name: self.cur_proc.as_ref().map(|(n, _)| n.as_str()),
         };
         match eval(text, i64::from(here), &lookup) {
             Ok(v) => {
                 if let Some(name) = v.undefined {
                     self.errs.push(format!("undefined symbol `{name}`"));
                 }
-                (v.value, v.reloc, v.high_low)
+                let mut reloc = v.reloc;
+                // A label of another PROC: name it as it is exported (its
+                // definition's spelling), and remember it so `finish` can
+                // check that it is PUBLIC.
+                if let Reloc::External { name, .. } = &mut reloc {
+                    let key = name.to_ascii_uppercase();
+                    if !self.extrn.contains(&key) {
+                        if let Some(s) = self.cur.get(&key).or_else(|| self.prev.get(&key)) {
+                            *name = s.name.clone();
+                            self.foreign_refs.insert(key);
+                        }
+                    }
+                }
+                (v.value, reloc, v.high_low)
             }
             Err(e) => {
                 self.errs.push(e);

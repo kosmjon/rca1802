@@ -69,6 +69,11 @@ module separately, then combine them with the Link/02 linker into a final image.
 - An `EXTRN` reference with an offset (`DW delay+3`) bakes the offset into the
   placeholder bytes; the linker adds the resolved symbol. There is no separate
   addend field.
+- A label of **another** `PROC` in the same file, or a `PROC` label used from
+  ORG-mode code, is referenced like an external symbol (`?`, `!`, `/`, `\`
+  records by name), because the linker places each procedure independently.
+  Such a label must be `PUBLIC` (a procedure's own name always is); otherwise
+  the assembler reports an error at the label.
 
 ### The short-branch caveat
 

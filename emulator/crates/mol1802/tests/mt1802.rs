@@ -10,6 +10,9 @@
 //!   go back to the pool.
 //! * `stress_tasks_are_preempted_without_losing_registers`: design 2.11 step 3. Two
 //!   tasks with slice 0 that never yield, checking D, DF and R7-RD on every pass.
+//! * `far_calls_and_tasks_reach_segments_in_their_banks`: design Part 3, stage 1. Two
+//!   segments at the same window addresses in banks 1 and 2, loaded by STAGELOAD from
+//!   staging slots; far calls (nested, absent, bad) and MTSTARTF tasks under preemption.
 //! * `core_region_is_whole_pages_after_relaxation`: the clock handler's core test needs
 //!   CORE0 and COREEND page-aligned, whatever the linker's branch shortening did.
 use elf2::{Config, Event, Machine, Switch};
@@ -20,6 +23,8 @@ use std::process::Command;
 const MTCLOCK: u16 = 0x0040;
 const MTSWCNT: u16 = 0x0047;
 const PLCOUNT: u16 = 0x0049;
+const TRAPADR: u16 = 0x004F;
+const TRAPSEG: u16 = 0x0054;
 const APPDATA: u16 = 0x0060;
 /// Machine cycles per second at 4 MHz.
 const CPS: u64 = 500_000;
@@ -57,11 +62,34 @@ struct Image {
     hex: String,
     /// Link/02's .sym file: `NAME  hexaddr` per line.
     sym: String,
+    /// Segment bytes at their staging addresses in common RAM.
+    staged: Vec<(u16, Vec<u8>)>,
 }
 
 /// Build the Monitor and the application `app`, or None without Link/02.
 /// `tag` names the scratch folder, so tests running in parallel never share one.
 fn build(app: &str, tag: &str) -> Option<Image> {
+    build_mods(&[app], &[], tag)
+}
+
+/// The data records of an Intel HEX file: (address, bytes).
+fn hex_data(text: &str) -> Vec<(u16, Vec<u8>)> {
+    let byte = |l: &str, i: usize| u8::from_str_radix(&l[i..i + 2], 16).unwrap();
+    text.lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with(':') && &l[7..9] == "00")
+        .map(|l| {
+            let n = usize::from(byte(l, 1));
+            let addr = u16::from(byte(l, 3)) << 8 | u16::from(byte(l, 5));
+            (addr, (0..n).map(|i| byte(l, 9 + 2 * i)).collect())
+        })
+        .collect()
+}
+
+/// Build the Monitor with the application modules `apps` (linked after it, in order),
+/// and the absolute segment images `segs` (`mol1802 --assemble`, for the window at
+/// 8000) moved to their staging addresses, as hexstage.ps1 does in the makefile.
+fn build_mods(apps: &[&str], segs: &[(&str, u16)], tag: &str) -> Option<Image> {
     let Some(link) = link02() else {
         eprintln!("skipped: Link/02 not found (set LINK02 or put link02 on PATH)");
         return None;
@@ -71,7 +99,7 @@ fn build(app: &str, tag: &str) -> Option<Image> {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let mut objs = Vec::new();
-    for m in MONITOR.iter().chain(std::iter::once(&app)) {
+    for m in MONITOR.iter().chain(apps) {
         run_tool(
             Command::new(env!("CARGO_BIN_EXE_mol1802"))
                 .arg("-r")
@@ -88,10 +116,25 @@ fn build(app: &str, tag: &str) -> Option<Image> {
             .arg(&hex)
             .args(&objs),
     );
-    let image = Image {
+    let mut image = Image {
         hex: std::fs::read_to_string(&hex).unwrap(),
         sym: std::fs::read_to_string(dir.join("image.sym")).unwrap(),
+        staged: Vec::new(),
     };
+    for &(s, stage) in segs {
+        run_tool(
+            Command::new(env!("CARGO_BIN_EXE_mol1802"))
+                .arg("--assemble")
+                .arg("-o")
+                .arg(dir.join(format!("{s}.asm")))
+                .arg(src.join(format!("{s}.m18"))),
+        );
+        let text = std::fs::read_to_string(dir.join(format!("{s}.hex"))).unwrap();
+        for (addr, bytes) in hex_data(&text) {
+            assert!(addr >= 0x8000, "{s}: data at {addr:04X} is below the window");
+            image.staged.push((addr - 0x8000 + stage, bytes));
+        }
+    }
     let _ = std::fs::remove_dir_all(&dir);
     Some(image)
 }
@@ -113,6 +156,9 @@ fn machine(img: &Image) -> Machine {
     .unwrap();
     let mut m = Machine::new(Config::from_json(&json).unwrap()).unwrap();
     m.load_hex(&img.hex).unwrap();
+    for (addr, bytes) in &img.staged {
+        assert_eq!(m.poke(*addr, bytes), bytes.len());
+    }
     m.set_switch(Switch::Run, true);
     m
 }
@@ -181,17 +227,64 @@ fn stress_tasks_are_preempted_without_losing_registers() {
 }
 
 #[test]
+fn far_calls_and_tasks_reach_segments_in_their_banks() {
+    let Some(img) = build_mods(
+        &["mtstage", "segdemo"],
+        &[("seg1", 0x2000), ("seg2", 0x3000)],
+        "segs",
+    ) else {
+        return;
+    };
+    let mut m = machine(&img);
+    run(&mut m, 6 * CPS);
+    let r = m.peek(APPDATA, 17);
+    // Far calls from common memory, nested, and to an absent segment (segdefs.inc).
+    assert_eq!(r[0], 0x42, "S1_ADD of 41H");
+    assert_eq!(r[1], 0xB1, "S1_ADD ran in bank 1");
+    assert_eq!(r[2], 0x4A, "S1_CHAIN of 10H, through S2_XOR");
+    assert_eq!(r[3], 0xB1, "bank 1 back after the nested far call");
+    assert_eq!(r[4], 0xB2, "S2_XOR ran in bank 2");
+    assert_eq!(r[5], 0x77, "a far call to an absent segment leaves D alone");
+    assert_eq!(r[6], 0x80, "MTBANKNO is bank 0 again after the calls");
+    assert_eq!(r[7], 0xC0, "the window shows bank 0 again after the calls");
+    // Two MTSTARTF tasks in banks 1 and 2, switched by the clock, far-calling each other.
+    for (name, rec) in [("S1_TASK", &r[8..12]), ("S2_TASK", &r[12..16])] {
+        assert_eq!(rec[0], 0, "{name}: saw the wrong bank or a wrong result");
+        assert_eq!(u16::from(rec[1]) << 8 | u16::from(rec[2]), 300, "{name}: passes");
+        assert_eq!(rec[3], 1, "{name}: ended through MTEXIT");
+    }
+    assert_eq!(r[16], 0xA5, "the demo finished");
+    // The bad far call trapped its task with the segment and the call site recorded.
+    assert_eq!(m.peek(TRAPSEG, 1)[0], 0x01, "TRAPSEG");
+    let site = word(&m, TRAPADR);
+    let app = symbol(&img, "APPMAIN");
+    assert!(site > app && site < app + 0x100, "TRAPADR {site:04X} (APPMAIN {app:04X})");
+    assert_eq!(m.peek(site, 2), vec![0x01, 0x07], "TRAPADR points at the inline word");
+    // Each task's stack page went back to the pool (the trapped one keeps its page).
+    assert_eq!(m.peek(PLCOUNT, 1)[0], 62, "free pages");
+    // Segments 1 and 2 sit at the same addresses, in their own banks.
+    assert_eq!(m.peek_bank(1, 0x8008, 1)[0], 0xB1);
+    assert_eq!(m.peek_bank(2, 0x8008, 1)[0], 0xB2);
+}
+
+#[test]
 fn core_region_is_whole_pages_after_relaxation() {
     let Some(img) = build("demo", "core") else { return };
     let (core0, coreend) = (symbol(&img, "CORE0"), symbol(&img, "COREEND"));
     assert_eq!(core0 & 0xFF, 0, "CORE0 at {core0:04X}");
     assert_eq!(coreend & 0xFF, 0, "COREEND at {coreend:04X}");
     // Every core routine is inside, and the switch and the services outside.
-    for name in ["MTBREAK", "MTYIELD", "MTINIT", "MTLINK", "MTEXIT", "MTRESOURCE", "MTALLOC", "MTPOOL"] {
+    for name in [
+        "MTBREAK", "MTYIELD", "MTINIT", "MTLINK", "MTEXIT", "MTRESOURCE", "MTALLOC", "MTPOOL",
+        "FARCALL",
+    ] {
         let a = symbol(&img, name);
         assert!((core0..coreend).contains(&a), "{name} at {a:04X}");
     }
-    for name in ["SCALL", "SRET", "ISRJ", "SWVOL", "SWREST", "MTSTART", "MTWAIT", "MTTRAP"] {
+    for name in [
+        "SCALL", "SRET", "ISRJ", "SWVOL", "SWREST", "MTSTART", "MTSTARTF", "MTBANK", "MTWAIT",
+        "MTTRAP",
+    ] {
         let a = symbol(&img, name);
         assert!(!(core0..coreend).contains(&a), "{name} at {a:04X}");
     }

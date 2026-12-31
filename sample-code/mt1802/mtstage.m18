@@ -1,0 +1,85 @@
+; MTSTAGE.M18: the stage-1 segment loader. It does what design 3.13's loader does
+; (steps 2-4), but copies each segment image from a staging slot in common RAM instead
+; of reading it from the CompactFlash card. The build puts the images there
+; (hexstage.ps1), so one HEX file carries the Monitor, the application and its segments.
+;
+; A segment image starts with its function table, at the address it was assembled for:
+;   +0 bank (0 in the image; the loader writes the bank into the copy), +1 n,
+;   +2 n entry addresses (high byte 0 = an empty slot)
+            INCLUDE "mtdefs.inc"
+            PUBLIC STAGELOAD
+            PROC STAGELOAD
+;
+; STAGELOAD: load every segment in a load list, then select bank 0 again.
+; Load list entry (6 bytes): DB segment, bank latch value, window page, pages to copy;
+; DW the staging address. The list ends with a segment byte of FFH.
+; For each entry: select the bank, copy the pages into the window, copy the function
+; table to FTAREA with the bank in its first byte, then fill SEGFT (the high byte last:
+; it is what makes the segment present). Runs as a task, with interrupts on: bank
+; changes go through MTBANK, so a switch never leaves the wrong bank mapped.
+; Entry:  R8 -> the load list
+; Exit:   segments loaded; BANKON (bank 0) selected. A table that does not fit in
+;         FTAREA traps (TRAPSEG = the segment)
+; Uses:   R7-RD
+            while //{
+                (R8++):RC.0         ; RC.0 = the segment
+                RC.0:D
+                D=#FF? //break
+                (R8++):RC.1         ; RC.1 = the bank
+                (R8++):R9.1
+                0:R9.0              ; R9 = where it goes in the window
+                (R8++):RD.0         ; RD.0 = pages to copy
+                (R8++):RA           ; RA = the staging address
+                RC.1:D
+                @V_MTBANK
+                R9:RB               ; RB = the image (its function table)
+                do //{              ; copy the pages
+                    0:RD.1
+                    do //{          ; 256 bytes
+                        (RA++):(R9++)
+                        RD.1-1:RD.1
+                    } while //D<>0?
+                    RD.0-1:RD.0
+                } while //D<>0?
+;
+; The function table: bank, n, then 2n bytes, to FTNEXT.
+                FTNEXT:R7
+                (R7++):R9.1
+                (R7):R9.0           ; R9 = its copy
+                RB++                ; RB -> the image's n
+                (RB):RD.0           ; n
+                RD.0<<1:D
+                D+2:(R2)            ; the table's length, 2 + 2n
+                R9.0+(RX):R7.0
+                R9.1+DF:R7.1        ; R7 = the end of the copy
+                FTAREAEND:RA        ; does it fit?
+                R7.0:(R2)
+                RA.0-(RX):D
+                R7.1:(R2)
+                RA.1-(RX)~DF:D      ; FTAREAEND - end, borrow into DF
+                DF=0? //STFULL
+                RC.1:(R9++)         ; the copy's bank
+                (RB++):(R9++)       ; n
+                RD.0<<1:RD.0        ; 2n bytes of entries
+                while RD.0<>0? //{
+                    (RB++):(R9++)
+                    RD.0-1:RD.0
+                }
+                FTNEXT:R7
+                (R7++):RB.1
+                (R7--):RB.0         ; RB = the copy, R7 -> FTNEXT
+                R9:(R7++)           ; FTNEXT := past the copy
+                HIGH(SEGFT):R7.1
+                RC.0|#80:R7.0
+                RB.0:(R7)           ; SEGFT+80H+s := the low byte,
+                RC.0:R7.0
+                RB.1:(R7)           ; then SEGFT+s := the high byte: present
+            }
+            BANKON:D
+            @V_MTBANK               ; bank 0 again
+            RETN
+;
+STFULL:     TRAPSEG:R7
+            RC.0:(R7)
+            @V_MTTRAP
+            ENDP

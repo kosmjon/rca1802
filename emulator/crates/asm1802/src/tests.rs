@@ -1349,6 +1349,97 @@ fn proc_local_publics_are_emitted_inside_the_proc() {
 }
 
 #[test]
+fn a_label_in_another_proc_is_referenced_through_its_public() {
+    // `B2` belongs to PROC `bp`; the linker places `bq` independently, so a
+    // reference from `bq` is an external one (value 0 in the data), never a
+    // `bq`-local fixup.
+    let recs = records(concat!(
+        "    PUBLIC B2\n",
+        "    PROC bp\n",
+        "    NOP\n",
+        "B2  SEP R5\n",
+        "    ENDP\n",
+        "    PROC bq\n",
+        "    LBR B2\n",     // c0 00 00; !B2 0001
+        "    LDI HIGH B2\n", // f8 00; /B2 0004
+        "    LDI LOW B2\n",  // f8 00; \B2 0006
+        "    DW B2\n",       // 00 00; ?B2 0007
+        "    ENDP\n",
+    ));
+    let name = || "B2".to_string();
+    for want in [
+        Record::ExternLongBranch { name: name(), addr: 0x0001 },
+        Record::ExternHigh { name: name(), addr: 0x0004, low: 0 },
+        Record::ExternLow { name: name(), addr: 0x0006 },
+        Record::ExternRef { name: name(), addr: 0x0007 },
+    ] {
+        assert!(recs.contains(&want), "missing {want:?} in {recs:?}");
+    }
+    assert!(
+        recs.contains(&Record::Bytes {
+            addr: 0x0000,
+            data: vec![0xc0, 0x00, 0x00, 0xf8, 0x00, 0xf8, 0x00, 0x00, 0x00],
+        }),
+        "{recs:?}"
+    );
+    assert!(!recs.contains(&Record::LocalLongBranch(0x0001)));
+    assert!(!recs.contains(&Record::ModuleWord(0x0001)));
+}
+
+#[test]
+fn org_code_reaches_a_proc_label_through_its_public() {
+    let recs = records(concat!(
+        "    PUBLIC ENTRY\n",
+        "    ORG 0x0010\n",
+        "    LBR ENTRY\n", // !ENTRY 0011
+        "    PROC p\n",
+        "    NOP\n",
+        "ENTRY SEP R5\n",
+        "    ENDP\n",
+    ));
+    assert!(
+        recs.contains(&Record::ExternLongBranch {
+            name: "ENTRY".into(),
+            addr: 0x0011
+        }),
+        "{recs:?}"
+    );
+}
+
+#[test]
+fn another_procs_name_needs_no_public() {
+    // `{p` exports the proc name, so nothing else is required.
+    let recs = records(concat!(
+        "    PROC p\n",
+        "    SEP R5\n",
+        "    ENDP\n",
+        "    PROC q\n",
+        "    LBR p\n",
+        "    ENDP\n",
+    ));
+    assert!(recs.contains(&Record::ExternLongBranch {
+        name: "p".into(),
+        addr: 0x0001
+    }));
+}
+
+#[test]
+fn a_private_label_used_from_another_proc_is_an_error() {
+    let errs = obj_errors(concat!(
+        "    PROC p\n",
+        "L   SEP R5\n",
+        "    ENDP\n",
+        "    PROC q\n",
+        "    LBR L\n",
+        "    ENDP\n",
+    ));
+    assert!(
+        errs.iter().any(|e| e.contains("`L` (in PROC `p`) is used outside that PROC")),
+        "{errs:?}"
+    );
+}
+
+#[test]
 fn public_after_its_procs_endp_is_an_error() {
     let errs = obj_errors(concat!(
         "    PROC p\n",

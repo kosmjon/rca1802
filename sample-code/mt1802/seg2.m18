@@ -1,0 +1,55 @@
+; SEG2.M18: segment 2 of the bank demo, in bank 2 at 8000: the same addresses as
+; segment 1, in another bank. See seg1.m18.
+            INCLUDE "mtdefs.inc"
+            INCLUDE "segdefs.inc"
+            ORG 0x8000
+            DB 0x00                 ; bank: the loader writes it into the copy
+            DB 3                    ; functions
+            DW S2XORF, S2TASKF, S2NOPF
+SIG:        DB SIG2                 ; at SEGSIG
+;
+; S2XORF (S2_XOR): XOR with 5AH.
+; Entry:  D = a byte
+; Exit:   D = D XOR 5AH, R9 -> SEGSIG, R9.0 = this segment's signature
+; Uses:   R9, M(R2)
+S2XORF:     D^#5A:(R2)
+            SEGSIG:R9
+            (R9):R9.0
+            (R2):D
+            RETN
+;
+; S2TASKF (S2_TASK): as S1_TASK, checking bank 2 and far-calling S1_ADD.
+; Entry:  R8 -> its record: errors, passes (high, low), done
+; Exit:   done := 1, to MTEXIT
+; Uses:   R7, R8, RD, RE
+S2TASKF:    R8:RE
+            TASKPASSES:RD
+S2LOOP:     SEGSIG:R7
+            (R7):D
+            D<>SIG2? //{
+                (RE)+1:(RE)         ; the wrong bank
+            }
+            #41:D
+            FCALL S1_ADD
+            D<>#42? //{
+                (RE)+1:(RE)         ; a wrong result
+            }
+            SEGSIG:R7
+            (R7):D
+            D<>SIG2? //{
+                (RE)+1:(RE)         ; bank 2 not restored
+            }
+            100:D
+            do //{                  ; some busy time, for the clock to land in
+                D-1:D
+            } while //D<>0?
+            RE+=2
+            (RE)+1:(RE--)
+            (RE)+DF:(RE--)          ; one more pass
+            RD--<>0? //S2LOOP
+            RE+=3
+            1:(RE)                  ; done
+            RETN
+;
+; S2NOPF (S2_NOP): returns at once.
+S2NOPF:     RETN

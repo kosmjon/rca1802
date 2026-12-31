@@ -76,6 +76,9 @@ enum Open {
     Block {
         else_label: String,
         end_label: String,
+        /// The guard's size (`{` or `//{`); a following `} else` jumps past
+        /// the else arm with the same size, or long if it says `//{` itself.
+        size: Size,
     },
     /// A block that has entered its `else` arm; `end_label` closes it.
     Else { end_label: String },
@@ -597,6 +600,7 @@ fn expand_opener(
     stack.push(Open::Block {
         else_label,
         end_label,
+        size,
     });
     Ok(())
 }
@@ -652,6 +656,7 @@ fn expand_closer(
         let Some(Open::Block {
             else_label,
             end_label,
+            size,
         }) = stack.pop()
         else {
             return Err((
@@ -660,7 +665,13 @@ fn expand_closer(
             ));
         };
         // End the then-arm: jump past the else, then land the guard's target.
-        out.push(Line::new(format!("        BR {end_label}"), src));
+        // Long if the block was opened long or the else says `//{`.
+        let jump = if size == Size::Long || after == "//{" {
+            "LBR"
+        } else {
+            "BR"
+        };
+        out.push(Line::new(format!("        {jump} {end_label}"), src));
         out.push(Line::new(format!("{else_label}:"), src));
         stack.push(Open::Else { end_label });
         return Ok(());

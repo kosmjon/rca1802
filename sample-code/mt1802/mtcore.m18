@@ -5,9 +5,7 @@
 ; MTYIELD, which switch voluntarily.
 ;
 ; CORE0 and COREEND are both page-aligned PROCs, so the core is whole pages. COREEND
-; is a one-byte marker; nothing calls into it. (They are two PROCs in one file because
-; neither refers to the other; asm1802 treats a reference to a label in another PROC of
-; the same file as local to the current one.)
+; is a one-byte marker; nothing calls into it.
 ;
 ; Deviation from design 1.4: PLLOCK is not used. The pool code is in the core region, so
 ; no other task can interleave with it, and MTALLOC 0 holds nothing while it waits.
@@ -16,7 +14,9 @@
             INCLUDE "mtdefs.inc"
             EXTRN SWVOL
             EXTRN SWREST
+            EXTRN SRET
             EXTRN MTTRAP
+            PUBLIC FARCALL
             PUBLIC MTBREAK
             PUBLIC MTYIELD
             PUBLIC MTINIT
@@ -77,7 +77,8 @@ MTINIT:     D:R9.0                  ; the slice
             0:(R8++)*2              ; saved SP (set at the first switch)
             R7:(R8++)               ; previous = itself
             R7:(R8++)               ; next = itself
-            0:(R8++)                ; bank
+            MTBANKNO:R9
+            (R9):(R8++)             ; bank: the one selected now
             1:(R8++)                ; keep the page
             TCBLEN:(R8)
             MTCUR:R8
@@ -295,6 +296,97 @@ MTPOOL:     R8.0:(R2)
             1:(R8)                  ; the last one: end of the list
             RETN
 MPFAIL:     //MTTRAP
+;
+; FARCALL: call function f of segment s, wherever it is (design 3.4-3.7). Reached by
+; SCALL through the V_FARCALL slot, with the target in the word after the call
+; (FCALL fn). R5 is borrowed as a pointer, which is safe only because this is core
+; code: the clock never switches a task out while R5 is away from SRET.
+;
+; The stack while the callee runs (high addresses first): the caller's R6 (from the
+; SCALL), the caller's return, hi(MTBANKNO), the caller's bank. The callee's SRET pops
+; the last two into R6 and lands in FRET, which restores the caller's bank and returns.
+;
+; Entry:  P = 3, R6 -> the inline word (segment, function), D = the caller's D
+; Exit:   at the callee as if FRET had called it, D and R7-RE as the caller left them,
+;         the callee's bank selected. An absent segment returns at once (NOP); a
+;         segment of 128 or more, a function past the table or an empty slot traps
+;         (TRAPSEG = the segment, TRAPADR = the inline word of the call)
+; Uses:   RF, DF
+FARCALL:    D:RF.1                  ; keep D (SCRT convention)
+            (R6++):RF.0             ; RF.0 = the segment. R6 -> the function byte
+            RF.0&#80:D
+            D<>0? //FBAD            ; segment 128 or above
+            RF.0:R5.0
+            HIGH(SEGFT):R5.1
+            (R5):D
+            D=0? //FABSENT          ; high byte 0: absent
+            D:(R2)                  ; the high byte, in the free byte
+            RF.0|#80:R5.0
+            (R5):R5.0
+            (R2):R5.1               ; R5 -> the function table
+            (R5++):RF.0             ; RF.0 = the callee's bank
+            (R5++):(R2)             ; M(R2) = n, the number of functions
+            (R6):D
+            (RX)-D:D                ; n - function
+            DF=0? //FBAD
+            D=0? //FBAD             ; function >= n
+            (R6):D                  ; the last access to the caller's bank
+            D<<1:(R2)               ; M(R2) = 2 * function
+            R5.0+(RX):R5.0
+            R5.1+DF:R5.1            ; R5 -> the entry
+            (R5):D
+            D=0? //FBAD             ; an empty slot
+            R6++                    ; R6 = the caller's return
+FBUILD:     R6:STK                  ; the caller's return
+            HIGH(MTBANKNO):STK
+            MTBANKNO:R6
+            (R6):STK                ; the caller's bank
+            HIGH(FRET):STK
+            LOW(FRET):STK           ; popped into R6 by the SEP R5 below
+            RF.0:D
+            D<>0? //{               ; bank 0: common memory, leave the window alone
+                D:(R6)              ; MTBANKNO first,
+                SEX R6
+                OUT P_BANK          ; then the port
+                SEX R2
+            }
+            (R5++):R6.1
+            (R5):R6.0               ; R6 = the entry
+            SRET:R5                 ; give R5 back
+            RF.1:D                  ; restore D
+            R5:P                    ; SRET: R3 := the entry, R6 := FRET
+;
+FABSENT:    R6++                    ; R6 = the caller's return
+            0:RF.0                  ; no bank change
+            FNONEW:R5               ; R5 -> a word holding FNONE's address
+            //FBUILD
+;
+FNONEW:     DW FNONE
+FNONE:      R5:P                    ; SRET -> FRET -> the caller, at once
+;
+; A bad call. R6 -> the function byte on every path here, so the segment is the byte
+; before it (still in the caller's bank, which nothing here has changed).
+FBAD:       TRAPSEG:R5
+            (--R6):(R5)             ; TRAPSEG := the segment. R6 -> the inline word
+            SRET:R5                 ; give R5 back before leaving the core: the
+            //MTTRAP                ; trap loop can be switched out. TRAPADR := R6
+;
+; FRET: entered by the callee's SRET with R6 = hi(MTBANKNO) and the caller's bank.
+; Restores the caller's bank (MTBANKNO first, then the port) and returns to the
+; caller with a plain SRET.
+; Entry:  P = 3, D = the callee's result
+; Exit:   to the caller, D and DF as the callee left them
+; Uses:   RF
+FRET:       D:RF.1                  ; keep the callee's D
+            R6.0:RF.0               ; RF.0 = the caller's bank
+            LOW(MTBANKNO):R6.0      ; R6 -> MTBANKNO (R6.1 came from the stack)
+            RF.0:(R6)               ; the variable first,
+            SEX R6
+            OUT P_BANK              ; then the port
+            SEX R2
+            STK:R6                  ; R6 = the caller's return (SCRT pop)
+            RF.1:D                  ; D = the callee's result
+            R5:P                    ; SRET: R3 := the caller's return, R6 := its R6
             ENDP
 ;
 ; The end of the core region: the first page after it.

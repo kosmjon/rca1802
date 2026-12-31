@@ -34,6 +34,26 @@ BOOT3:      MTDATA:R7
                 0:(R7++)
                 RB.0-1:RB.0
             } while //D<>0?
+;
+; The bank card on, showing its bank 0 (the enable is write-once: the HI socket ROM is
+; gone until reset). MTBANKNO first, then the port.
+            MTBANKNO:R7
+            BANKON:(R7)
+            SEX R7
+            OUT P_BANK
+            SEX R2
+;
+; Every segment absent, and the function-table area empty.
+            SEGFT:R7
+            0:RB.0
+            do //{                  ; 256 bytes
+                0:(R7++)
+                RB.0-1:RB.0
+            } while //D<>0?
+            FTNEXT:R7
+            FTAREA:R8
+            R8:(R7++)
+;
             POOLBASE:R8
             POOLLEN:RA
             @MTPOOL
