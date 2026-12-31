@@ -1,0 +1,104 @@
+# Tasks: MT1802 program disk
+
+Requirement numbers refer to `requirements.md`; stage numbers to `design.md`.
+Sizes: S = under half a day, M = about a day, L = several days.
+
+Each task ends with its tests passing, the existing MT1802 tests
+(`cargo test -p mol1802 --test mt1802`) still green, and `nmake` building
+`sample-code/mt1802`. Rust files changed are formatted with `rustfmt --edition 2021`.
+Commits are the user's (`.kiro/steering/global.md`); each task ends with a suggested
+message.
+
+- [x] 0. Settle the facts (stage 0; results in `design.md`, stage 0)
+  - [x] 0.1 Link/02 `-m` with a two-module segment: every high byte is in its table,
+    including `?` and `!` references between modules, with and without `-r`. `-m` is the
+    fixup source; a one-page-higher link checks it. (S)
+    - _Requirements: 2.3_
+  - [x] 0.2 The first PROC goes to 0000 and `-b` starts at the lowest linked address; a
+    trailing `DS` is not in the binary or the size, so `mtdisk` links an `END_<seg>`
+    PROC last. (S)
+    - _Requirements: 2.1, 2.4_
+  - [x] 0.3 The boot ROM hand-over at 0106, recorded by a probe boot sector on
+    `mini-rom.json` with the Mini/ROM image: P = 3, R2 = 00FF, R4/R5 = FFE0/FFF1,
+    R8 = E000, RF = 0300, D = DF = 0; 0100-0105 not checked; `f_ideread` convention. (S)
+    - _Requirements: 5.1_
+  - [x] 0.4 The emulator moves exactly 512 bytes per DMA sector; the driver keeps the
+    513-byte guard for real cards. (S)
+    - _Requirements: 7.1_
+
+- [ ] 1. Memory map (stage 1)
+  - [ ] 1.1 Move the jump table to 0500, the globals to 0540 and 0580, the system image to
+    0600, SEGFT/FTAREA/LDMAP/SECBUF and the pool as in the table; all addresses from
+    `mtdefs.inc`. Update the Rust tests' mirrored addresses. Demo, stress and bank tests
+    unchanged in behaviour. (M)
+    - _Requirements: 1.1, 1.2, 1.3, 1.4_
+
+- [ ] 2. `mtdisk` definition file and generated includes (stage 3)
+  - [ ] 2.1 Crate skeleton (library and binary); SYSTEM.DEF parser with the rules and
+    line-numbered errors; `list`. Unit tests for each rule. (M)
+    - _Requirements: 3.1, 3.4_
+  - [ ] 2.2 The lock (`SYSTEM.LOCK`): new names added, changed or missing numbers refused,
+    `--force`. Unit tests. (S)
+    - _Requirements: 3.3_
+  - [ ] 2.3 `gen`: FARDEFS.INC, FT_<seg>.m18 (header, table, EXTRN `_E` labels,
+    PROCALIGN page) and END_<seg>.m18 (the one-byte end PROC); files rewritten only on
+    change. Test that the generated modules assemble with mol1802. (S)
+    - _Requirements: 2.1, 2.2, 3.2_
+
+- [ ] 3. Segment images (stages 2-3)
+  - [ ] 3.1 `link`: the `-m` link (image, size, fixups), the one-page-higher check link
+    (same length; differing bytes exactly the fixups, each by 1), the END PROC, stored
+    length. Test with a three-module segment with trailing `DS` (Link/02 present; skipped
+    otherwise), and that a computed address difference is refused. (M)
+    - _Requirements: 2.1, 2.2, 2.3, 2.4_
+  - [ ] 3.2 Convert `seg1.m18`/`seg2.m18` to relocatable segments (PROCs, `_E` entry
+    labels) built by `mtdisk link`. (S)
+    - _Requirements: 2.1_
+
+- [ ] 4. CF driver (stage 4)
+  - [ ] 4.1 `mtcf.m18`: MTSECRD with DMA and PIO, DMALOCK, MTYIELD waits, timeouts,
+    error codes, the overrun guard. Emulator test: read known sectors from a CF image both
+    ways while another task runs; no card; a missing sector. (M)
+    - _Requirements: 7.1, 7.2, 7.3_
+
+- [ ] 5. Program disk image (stage 3)
+  - [ ] 5.1 `image`: catalog (format, checksum), system image from 0500, segment images
+    and fixups packed; `check` reads a disk back. Round-trip tests. (M)
+    - _Requirements: 4.1, 4.2, 4.3_
+  - [ ] 5.2 The minimum-configuration check (boot segments fit the declared banks,
+    honouring hints). (S)
+    - _Requirements: 4.3_
+
+- [ ] 6. Loader (stage 5)
+  - [ ] 6.1 Sources (CF and RAM blocks); catalog lookup and checks; LOADLOCK. (S)
+    - _Requirements: 6.1, 6.6_
+  - [ ] 6.2 MTLOAD: placement in LDMAP (first fit, hints, `apart`), reading through the
+    window and SECBUF, zero fill, relocation, header check, MTPUBLISH (core). Emulator
+    tests: the same segment at several pages and banks; hints; no room; damaged image. (L)
+    - _Requirements: 6.1, 6.2, 6.4, 6.5_
+  - [ ] 6.3 MTDROP with DROPFT and FTAREA compaction (core); MTSEGINFO. Test: load, call,
+    drop, the call traps, load again elsewhere, call. (M)
+    - _Requirements: 6.3, 8.1_
+  - [ ] 6.4 Boot loading: the "boot" segments in decreasing size order; a failure printed
+    and the boot stopped. (S)
+    - _Requirements: 5.2, 6.2, 6.5_
+
+- [ ] 7. Boot (stage 6)
+  - [ ] 7.1 Direct-load boot (`mini.json`, tests): BOOT reads the catalog with MTSECRD. (S)
+    - _Requirements: 5.3_
+  - [ ] 7.2 The boot sector (`mtboot0.m18`): ROM `f_ideread`, catalog checks, the system
+    image from 0500, errors with `f_msg`. Emulator test on `mini-rom.json` with the
+    Mini/ROM image (skipped with a message when `reference/mini/mini.bin` is absent). (M)
+    - _Requirements: 5.1, 5.2_
+
+- [ ] 8. Services, demo and documentation (stage 7)
+  - [ ] 8.1 New jump-table slots (MTLOAD, MTDROP, MTSECRD, MTSEGINFO, MTPUTC, MTPUTS);
+    CONLOCK. The demo's writers use MTPUTS. (S)
+    - _Requirements: 8.1, 8.2, 8.3_
+  - [ ] 8.2 A demo program disk: three segments (two at boot, one on demand), built by
+    `nmake` into `build\CARD.IMG`, and run in the emulator test. Retire `hexstage.ps1`
+    and the staging-slot STAGELOAD (or keep STAGELOAD as the RAM source). (M)
+    - _Requirements: 9.2_
+  - [ ] 8.3 `PROGRAM-DISK.md` (formats, SYSTEM.DEF, the tool, writing a real card) and the
+    README. (S)
+    - _Requirements: 9.3_
