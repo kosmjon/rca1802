@@ -1,0 +1,257 @@
+; MTBOOT0.M18: the program disk's boot sector (LBA 0; design.md stage 6). The boot ROM
+; (Mini/ROM) reads it to 0100 and enters at 0106 with P = 3, R2 = its stack (00FF),
+; R4 and R5 = its SCRT (SEP R4, DW address / SEP R5), R8.1 = E0H + the drive.
+;
+; It reads the catalog (LBA 1 on) with the ROM's f_ideread and checks its magic,
+; version and checksum; reads the system image to its load address (0500 up: nothing
+; below it is written, so the ROM's variables at 0030-004A stay), the last sector
+; through SECBUF so nothing past the image is written; and enters the system at its
+; entry (BOOT) as RESET would: P = 0, X = 0, interrupts off. An error is printed with the
+; ROM's f_msg, and it stops.
+;
+; At most 512 bytes from 0100: mol1802 -r, then link02 -b -be -r alone (no other
+; module), then mtdisk image --boot build\mtboot0.bin. The ROM routines keep few
+; registers, so the state between calls is in variables here (0100-02FF is RAM).
+;
+            INCLUDE "mtdefs.inc"
+;
+F_MSG       EQU 0xFF09              ; ROM: print the 0-terminated string at RF
+F_IDEREAD   EQU 0xFF3C              ; ROM: read a sector: R8.1 = E0H + drive, R8.0:R7
+;                                   ; = LBA, RF = buffer; DF = 1 on an error
+;
+; Variables, at 0300: reserved for a later kernel, unused while booting, and outside
+; the 512 bytes this sector may take.
+DRIVEV      EQU 0x0300              ; E0H + the boot drive
+CURLBA      EQU 0x0301              ; the next sector to read, 23:0 (3 bytes)
+SYSV        EQU 0x0304              ; the catalog's system image fields (9 bytes):
+SYSDEST     EQU 0x0304              ; load address (then the next sector's place),
+SYSLEN      EQU 0x0306              ; length (then the bytes left),
+SYSENTRY    EQU 0x0308              ; entry,
+SYSLBA      EQU 0x030A              ; first LBA (3 bytes)
+;
+            ORG 0x0100
+            DB 'MT1802'             ; 0100-0105: the ROM enters at 0106
+;
+; The rest is a PROC, placed right after, so Link/02 shortens its branches: with every
+; branch long the sector does not fit in 512 bytes.
+            PROC BOOT0
+;
+; BOOT0: entered by the boot ROM, at 0106.
+            SEX R2
+            DRIVEV:R9
+            R8.1:(R9)               ; the drive the ROM booted from
+            CURLBA:R9
+            0:(R9++)
+            0:(R9++)
+            1:(R9)                  ; the catalog's first sector, LBA 1
+            SECBUF:RF
+            @RDSEC
+            LBDF ERRREAD
+;
+; The header: "MTCD", version 1. Keep the entries and the system image's fields.
+            SECBUF:RA
+            LDA RA
+            XRI 0x4D
+            LBNZ ERRDISK
+            LDA RA
+            XRI 0x54
+            LBNZ ERRDISK
+            LDA RA
+            XRI 0x43
+            LBNZ ERRDISK
+            LDA RA
+            XRI 0x44
+            LBNZ ERRDISK
+            LDA RA
+            XRI 0x01
+            LBNZ ERRCAT
+            INC RA                  ; +6: the entries
+            LDA RA
+            PLO R9                  ; R9.0 = k
+            INC RA                  ; +8: load, length, entry, LBA (9 bytes)
+            SYSV:RB
+            9:RC.0
+SAVEHDR:    LDA RA
+            STR RB
+            INC RB
+            DEC RC
+            GLO RC
+            LBNZ SAVEHDR
+;
+; The checksum: the 16-bit sum of the 32 + 24k bytes before it, then the sum itself.
+            32:RD                   ; RD = the bytes to sum
+CKCOUNT:    GLO R9
+            LBZ CKBEGIN
+            GLO RD
+            ADI 24
+            PLO RD
+            GHI RD
+            ADCI 0x00
+            PHI RD
+            DEC R9
+            LBR CKCOUNT
+CKBEGIN:    SECBUF:RA               ; the first sector is in SECBUF already
+            512:RB                  ; RB = its bytes left
+            0:RC                    ; RC = the sum
+CKLOOP:     GLO RD
+            LBNZ CKBYTE
+            GHI RD
+            LBZ CKEND
+CKBYTE:     @GETC
+            STR R2
+            GLO RC
+            ADD
+            PLO RC
+            GHI RC
+            ADCI 0x00
+            PHI RC
+            DEC RD
+            LBR CKLOOP
+CKEND:      @GETC
+            STR R2
+            GHI RC
+            XOR
+            LBNZ ERRCAT
+            @GETC
+            STR R2
+            GLO RC
+            XOR
+            LBNZ ERRCAT
+;
+; The system image: whole sectors straight to it, the last one through SECBUF.
+            SYSLBA:RA               ; CURLBA := its first LBA
+            CURLBA:RB
+            3:RC.0
+COPYLBA:    LDA RA
+            STR RB
+            INC RB
+            DEC RC
+            GLO RC
+            LBNZ COPYLBA
+SYSLOOP:    SYSLEN:RA
+            LDN RA
+            SMI 0x02
+            LBNF SYSLAST            ; less than 512 bytes left
+            SYSDEST:RA
+            LDA RA
+            PHI RF
+            LDN RA
+            PLO RF                  ; RF = where this sector goes
+            @RDSEC
+            LBDF ERRREAD
+            SYSDEST:RA              ; the destination += 512, the length -= 512
+            LDN RA
+            ADI 0x02
+            STR RA
+            SYSLEN:RA
+            LDN RA
+            SMI 0x02
+            STR RA
+            LBR SYSLOOP
+SYSLAST:    SYSLEN:RA
+            LDA RA
+            STR R2
+            LDN RA
+            OR
+            LBZ ENTER               ; nothing left
+            SECBUF:RF
+            @RDSEC
+            LBDF ERRREAD
+            SYSLEN:RA
+            LDA RA
+            PHI R9
+            LDN RA
+            PLO R9                  ; R9 = the bytes left (below 512)
+            SYSDEST:RA
+            LDA RA
+            PHI RB
+            LDN RA
+            PLO RB                  ; RB = where they go
+            SECBUF:RA
+SYSCOPY:    LDA RA
+            STR RB
+            INC RB
+            DEC R9
+            GLO R9
+            LBNZ SYSCOPY
+            GHI R9
+            LBNZ SYSCOPY
+;
+; Into the system, as RESET enters it: R0 the program counter, X = 0, interrupts off.
+ENTER:      SYSENTRY:RA
+            LDA RA
+            PHI R0
+            LDN RA
+            PLO R0
+            SEX R3
+            DIS                     ; X, P := 0, 0 from the next byte; IE := 0
+            DB 0x00
+;
+; The errors: "MT1802 boot - " and what went wrong, then stop.
+ERRREAD:    MSGREAD:RF
+            LBR ERRSTOP
+ERRDISK:    MSGDISK:RF
+            LBR ERRSTOP
+ERRCAT:     MSGCAT:RF
+ERRSTOP:    RF:STK
+            MSGHEAD:RF
+            @F_MSG
+            STK:RF
+            @F_MSG
+HALT:       IDL
+            LBR HALT
+;
+; GETC: the next byte of the catalog, reading its next sector when SECBUF is used up.
+; Entry:  RA -> the next byte, RB = the bytes left in SECBUF, CURLBA = the next sector
+; Exit:   D = the byte (a read error goes to ERRREAD)
+; Uses:   D, RA, RB, R7, R8, R9, RF
+;
+GETC:       GLO RB
+            LBNZ GCHAVE
+            GHI RB
+            LBNZ GCHAVE
+            RC,RD:STK
+            SECBUF:RF
+            @RDSEC
+            STK:RD,RC
+            LBDF ERRREAD
+            SECBUF:RA
+            512:RB
+GCHAVE:     DEC RB
+            LDA RA
+            RETN
+;
+; RDSEC: read sector CURLBA of the boot drive with the ROM, and step CURLBA on.
+; Entry:  RF = the buffer
+; Exit:   DF = 1 on an error
+; Uses:   D, R7, R8, R9, and whatever the ROM's f_ideread uses
+;
+RDSEC:      DRIVEV:R9
+            LDN R9
+            PHI R8                  ; E0H + the drive
+            CURLBA:R9
+            LDA R9
+            PLO R8                  ; LBA 23:16
+            LDA R9
+            PHI R7
+            LDN R9
+            PLO R7                  ; LBA 15:0. R9 -> CURLBA+2
+            ADI 0x01                ; CURLBA := CURLBA + 1
+            STR R9
+            DEC R9
+            LDN R9
+            ADCI 0x00
+            STR R9
+            DEC R9
+            LDN R9
+            ADCI 0x00
+            STR R9
+            @F_IDEREAD
+            SEX R2                  ; whatever the ROM left in X
+            RETN
+;
+MSGHEAD:    DB 'MT1802 boot - ', 0
+MSGREAD:    DB 'read error', 0x0D, 0x0A, 0
+MSGDISK:    DB 'no disk', 0x0D, 0x0A, 0
+MSGCAT:     DB 'bad catalog', 0x0D, 0x0A, 0
+            ENDP

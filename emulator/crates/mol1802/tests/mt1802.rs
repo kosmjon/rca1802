@@ -226,7 +226,21 @@ fn build_mods(apps: &[&str], segs: &[(&str, u16)], disk: Option<&str>, tag: &str
                 .unwrap_or_else(|e| panic!("{}: {e:?}", seg.name));
             images.push((seg, img));
         }
-        let d = mtdisk::image::assemble(&ddef, &[0], 0x0500, &images, None)
+        // The boot sector (mtboot0.m18, linked alone) and the system image, entered at BOOT.
+        let boot0 = object(&dir, "mtboot0");
+        let boot_bin = dir.join("mtboot0.bin");
+        run_tool(
+            Command::new(&link)
+                .args(["-b", "-be", "-r", "-o"])
+                .arg(&boot_bin)
+                .arg(&boot0),
+        );
+        let boot = std::fs::read(&boot_bin).unwrap();
+        assert!(boot.len() <= 512, "the boot sector is {} bytes", boot.len());
+        assert_eq!(boot[6], 0xE2, "BOOT0 (SEX R2) starts at 0106");
+        let system = mtdisk::image::system_image(&image.hex).unwrap();
+        let entry = symbol(&image, "BOOT");
+        let d = mtdisk::image::assemble(&ddef, &system, entry, &images, Some(&boot))
             .unwrap_or_else(|e| panic!("{e:?}"));
         mtdisk::image::check(&d.bytes).unwrap_or_else(|e| panic!("{e:?}"));
         image.disk = d.bytes;
@@ -539,7 +553,7 @@ const SEGPG: u16 = 0x3080;
 const LOADLOCK: u16 = 0x0557;
 const BOOTSRC: u16 = 0x0559;
 /// ldtest.m18's RAMDISK.
-const RAMDISK: u16 = 0x6000;
+const RAMDISK: u16 = 0x4000;
 
 /// A CF card holding `disk`, padded to whole sectors.
 fn attach_disk(m: &mut Machine, disk: &[u8]) {
@@ -559,6 +573,11 @@ fn the_loader_places_relocates_drops_and_reports() {
     let mut ram = img.disk.clone();
     let seg2 = cat.entries.iter().find(|e| e.number == 2).unwrap();
     ram[seg2.lba as usize * 512] = b'X';
+    assert!(
+        usize::from(RAMDISK) + ram.len() <= 0x7800,
+        "the RAM copy ({} bytes) runs past the pool",
+        ram.len()
+    );
     assert_eq!(m.poke(RAMDISK, &ram), ram.len());
     run(&mut m, 4 * CPS);
     let r = m.peek(APPDATA, 47);
@@ -727,6 +746,89 @@ fn a_direct_load_boot_loads_the_boot_segments() {
         vec![0; 5],
         "BOOTSRC: the CF card from LBA 0"
     );
+}
+
+/// The `mini-rom.json` machine (the Mini/ROM in the HI socket, booting from the CF card)
+/// with `disk` on the card, or None with a message when `reference/mini/mini.bin` (or
+/// `$MINI_ROM`) is not there.
+fn rom_machine(disk: &[u8]) -> Option<Machine> {
+    let path = std::env::var_os("MINI_ROM").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reference/mini/mini.bin"),
+        PathBuf::from,
+    );
+    let Ok(rom) = std::fs::read(&path) else {
+        eprintln!(
+            "skipped: no Mini/ROM image at {} (see reference/mini/README.md)",
+            path.display()
+        );
+        return None;
+    };
+    let json = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/mini-rom.json"),
+    )
+    .unwrap();
+    let mut m = Machine::new(Config::from_json(&json).unwrap()).unwrap();
+    m.load_rom("mini", (0x10000 - rom.len()) as u16, &rom)
+        .unwrap();
+    attach_disk(&mut m, disk);
+    m.set_switch(Switch::Run, true);
+    Some(m)
+}
+
+/// Run until `addr` holds `value` or `cycles` pass; the console output.
+fn run_until(m: &mut Machine, addr: u16, value: u8, cycles: u64) -> String {
+    let (mut total, mut console) = (0u64, Vec::new());
+    while total < cycles && m.peek(addr, 1)[0] != value {
+        total += m.run(10_000).cycles;
+        for e in m.events() {
+            if let Event::TermChar(c) = *e {
+                console.push(c);
+            }
+        }
+    }
+    String::from_utf8_lossy(&console).into_owned()
+}
+
+#[test]
+fn the_boot_rom_boots_the_program_disk() {
+    let Some(img) = build_mods(&["bltest"], &[], Some(BOOT_DEF), "rboot") else {
+        return;
+    };
+    let Some(mut m) = rom_machine(&img.disk) else {
+        return;
+    };
+    // The ROM reads the boot sector; it reads the system image to 0500 and enters BOOT,
+    // which loads the boot segments; then bltest runs and far-calls them.
+    let console = run_until(&mut m, APPDATA + 6, 0xA5, 20 * CPS);
+    let r = m.peek(APPDATA, 7);
+    assert_eq!(r[6], 0xA5, "bltest finished: {r:02X?}\nconsole:\n{console}");
+    assert!(
+        !console.contains("MT1802 boot"),
+        "no boot error:\n{console}"
+    );
+    assert_eq!(&r[0..2], [0, 0], "nothing left for bltest's MTBOOTLD");
+    assert_eq!(&r[2..4], [0x42, 0xB1], "S1_ADD in SEG1");
+    assert_eq!(&r[4..6], [0x4A, 0xB2], "S2_XOR in SEG2");
+    // The ROM's variables below 0100 were not written by the boot sector or the system.
+    assert_eq!(word(&m, BOOTSRC + 2), 0, "BOOTSRC: base LBA 0");
+}
+
+#[test]
+fn the_boot_sector_reports_a_damaged_catalog() {
+    let Some(img) = build_mods(&["bltest"], &[], Some(BOOT_DEF), "rbad") else {
+        return;
+    };
+    let mut disk = img.disk.clone();
+    disk[512 + 40] ^= 0xFF; // a catalog byte: the checksum no longer matches
+    let Some(mut m) = rom_machine(&disk) else {
+        return;
+    };
+    let console = run_until(&mut m, APPDATA + 6, 0xA5, 10 * CPS);
+    assert!(
+        console.contains("MT1802 boot - bad catalog\r\n"),
+        "console:\n{console}"
+    );
+    assert_eq!(m.peek(APPDATA + 6, 1)[0], 0, "the system never ran");
 }
 
 #[test]

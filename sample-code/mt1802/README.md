@@ -18,6 +18,7 @@ Each `.m18` file is one Link/02 module. Link order is the makefile's.
 | `mtcore.m18` | PROC CORE0 and PROC COREEND, page-aligned | the core region: MTBREAK, MTYIELD, MTINIT, MTLINK, MTEXIT, MTRESOURCE, MTALLOC, MTPOOL, FARCALL, FRET, MTBANK |
 | `mtserv.m18` | PROC MTSERV | MTSTART, MTSTARTF, MTWAIT, MTTRAP |
 | `mtcf.m18` | PROC MTCF | MTSECRD: read a CF sector by DMA (or PIO when `CFPIO` is set), serialized by `DMALOCK`, waiting with MTYIELD |
+| `mtboot0.m18` | ORG 0100 and PROC BOOT0, linked alone | the program disk's boot sector (LBA 0): catalog and system image with the ROM's `f_ideread`, then into BOOT |
 | `mtload.m18` | PROC LOADER | the segment loader: MTLOAD, MTDROP, MTSEGINFO, MTBOOTLD; CF and RAM sources |
 | `mtboot.m18` | PROC BOOT | start-up: SCRT, bank card on (bank 0), SEGFT cleared, pool, first task, 1854, RTC tick, interrupts on, then `APPMAIN` |
 | `mtstage.m18` | PROC STAGELOAD | staging loader: checks a `.seg` header, copies it from its staging slot to its bank, zero-fills, relocates, copies the function table to FTAREA, fills SEGFT |

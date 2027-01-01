@@ -384,6 +384,13 @@ loaded, DF = 1 if not.
 
 ### The boot sector (LBA 0, `mtboot0.m18`, ORG 0100, 512 bytes)
 
+As built: an ORG part (0100-0105, which the ROM does not run) and a PROC from 0106,
+linked alone so Link/02 shortens its branches (504 bytes). Its variables are at 0300.
+It enters the system at the catalog's entry (BOOT) through `DIS` with R0 = the entry:
+P = 0, X = 0, interrupts off, as RESET gives. BOOT then takes LBA 0 as the disk's base
+(the ROM only boots LBA 0). `BOOTLBA` stays for a disk elsewhere. Errors:
+`MT1802 boot - read error`, `- no disk`, `- bad catalog`, then an `IDL` loop.
+
 Entered at 0106 by the boot ROM with the ROM's SCRT in R4/R5 (stage 0.4).
 
 1. Read the catalog's first sector to SECBUF (2000; the boot sector itself fills

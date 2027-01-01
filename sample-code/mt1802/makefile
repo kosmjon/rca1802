@@ -69,10 +69,21 @@ $(B)\segs.stamp: segdemo.def $(SEGOBJS)
 $(B)\segmain.hex: $(MTOBJS) $(B)\mtstage.obj $(B)\segdemo.obj
 	$(LNK) $(LDFLAGS) -o $@ $(MTOBJS) $(B)\mtstage.obj $(B)\segdemo.obj
 
-# The same system and segments as a program disk: the catalog, the system image and
-# the segments (mtdisk check reads it back). The boot sector comes with task 8.
-$(B)\segdemo.img: $(B)\segmain.hex $(B)\segs.stamp
-	$(MTDISK) image segdemo.def -b $(B) -o $@
+# The boot sector (LBA 0): linked alone, so its branches are shortened and it fits in
+# 512 bytes from 0100.
+$(B)\mtboot0.obj: mtdefs.inc
+
+$(B)\mtboot0.bin: $(B)\mtboot0.obj
+	$(LNK) -b -be -r -o $@ $(B)\mtboot0.obj
+
+# The same system and segments as a program disk: the boot sector, the catalog, the
+# system image and the segments (mtdisk check reads it back). The ROM boots it and BOOT
+# loads SEG1 and SEG2, but segdemo itself still loads from the RAM staging slots, which
+# are not on the disk: the demo disk that runs is task 8.2. To boot it:
+# elf2-cli --config ..\..\emulator\config\mini-rom.json
+#   --rom ..\..\emulator\reference\mini\mini.bin@8000 --ide build\segdemo.img
+$(B)\segdemo.img: $(B)\segmain.hex $(B)\segs.stamp $(B)\mtboot0.bin
+	$(MTDISK) image segdemo.def -b $(B) -o $@ --boot $(B)\mtboot0.bin
 	$(MTDISK) check $@
 
 $(B)\mtsegs.hex: $(B)\segmain.hex $(B)\segs.stamp hexstage.ps1

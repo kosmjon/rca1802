@@ -106,7 +106,7 @@ message.
       stopping the boot is BOOT's part (task 7). The memory map's fixed areas moved to
       3000 (design.md stage 1), and the tests check that each image ends below them.
 
-- [ ] 7. Boot (stage 6)
+- [x] 7. Boot (stage 6)
   - [x] 7.1 Direct-load boot (`mini.json`, tests): BOOT reads the catalog with MTSECRD. (S)
     - _Requirements: 5.3_
     - Done: BOOT sets `BOOTSRC` (the CF card from the disk's base LBA; 0 for a direct
@@ -115,10 +115,16 @@ message.
       boot stops (`IDL` loop). `BOOTLBA` is the boot sector's entry (P = 0, RC.0:RD = the
       base LBA). Tests: `a_direct_load_boot_loads_the_boot_segments`,
       `a_boot_segment_that_cannot_load_stops_the_boot`.
-  - [ ] 7.2 The boot sector (`mtboot0.m18`): ROM `f_ideread`, catalog checks, the system
+  - [x] 7.2 The boot sector (`mtboot0.m18`): ROM `f_ideread`, catalog checks, the system
     image from 0500, errors with `f_msg`. Emulator test on `mini-rom.json` with the
     Mini/ROM image (skipped with a message when `reference/mini/mini.bin` is absent). (M)
     - _Requirements: 5.1, 5.2_
+    - Done: 504 bytes, linked alone by Link/02 so its branches are shortened (with every
+      branch long it was 560). Its variables are at 0300 (reserved, unused while
+      booting). It enters the system at its entry (BOOT) with P = 0, X = 0, interrupts
+      off (`DIS`), as RESET would; BOOT's disk base is then LBA 0, the only disk the ROM
+      boots. Tests: `the_boot_rom_boots_the_program_disk`,
+      `the_boot_sector_reports_a_damaged_catalog`. `nmake` puts it on segdemo.img.
 
 - [ ] 8. Services, demo and documentation (stage 7)
   - [ ] 8.1 New jump-table slots (MTLOAD, MTDROP, MTSECRD, MTSEGINFO, MTPUTC, MTPUTS);
