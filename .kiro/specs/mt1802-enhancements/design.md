@@ -256,12 +256,16 @@ Exit:   DF = 0 and D = 0 on success; DF = 1 and D = an error code (1 no card, 2 
    timeout counted in ticks (MTCLOCK).
 3. Write the LBA registers, sector count 1, command 20h; wait for DRQ (MTYIELD).
 4. Save the byte after the buffer (the 513-byte overrun, stage 0.5). R0 := RF;
-   `OUT 2` 81h (one sector), `OUT 2` 20h (DMA-in, data register); wait for the counter to
-   run out (poll with MTYIELD); restore the saved byte if it changed.
+   `OUT 2` 81h (one sector), `OUT 2` 20h (DMA-in, data register), `OUT 2` 07h (DMA off,
+   the status register); put the saved byte back. No polling is needed: while the card
+   holds DMA-IN the 1802 does DMA cycles instead of fetching, so the transfer is over when
+   the `OUT` that starts it finishes, and the next `OUT` stops a 513th byte.
 5. Read the status; ERR gives code 3. Free `DMALOCK`.
 
-A PIO path (a flag in the loader state) reads the data register 512 times, for testing and
-for cards without DMA.
+A PIO path (`CFPIO`, a global byte, not 0) reads the data register 512 times, for testing
+and for cards without DMA. "No card" is a status with BSY clear and RDY clear (the
+emulator's empty slot reads 00); a card that stays busy is a timeout. Built: `mtcf.m18`,
+slot `V_MTSECRD` (JT+36), globals `DMALOCK` and `CFPIO`, `CFTICKS` = 192 (3 s).
 
 ## Stage 5: the loader (R6)
 
@@ -356,8 +360,8 @@ The system hex is loaded into RAM (the `mini.json` preset, the tests) and run fr
 
 ## Stage 7: services (R8)
 
-New jump-table slots after the existing ones: `MTLOAD`, `MTDROP`, `MTSECRD`,
-`MTSEGINFO`, `MTPUTC` (D = a character; waits for the 1854 with MTYIELD), `MTPUTS`
+New jump-table slots after the existing ones: `MTSECRD` (JT+36, added with stage 4),
+then `MTLOAD`, `MTDROP`, `MTSEGINFO`, `MTPUTC` (D = a character; waits for the 1854 with MTYIELD), `MTPUTS`
 (RF = a 0-terminated string, Elf/OS style). `CONLOCK`, `DMALOCK` and `LOADLOCK` are
 system resource bytes in the globals; a task that wants whole lines on the console takes
 `CONLOCK` around them (as the demo does today).

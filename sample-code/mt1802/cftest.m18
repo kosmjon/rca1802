@@ -1,0 +1,89 @@
+; CFTEST.M18: the CF driver test (design.md stage 4). While a counter task runs, reads
+; sectors with MTSECRD by DMA and by PIO, one at a 24-bit LBA, and one past the end of
+; the card, recording each result code. Run with a card (crates/mol1802/tests/mt1802.rs
+; writes one: each sector starts with its LBA) and without one (every code is then
+; CF_NOCARD). Results are at APPDATA; R_DONE is A5H at the end.
+;
+            INCLUDE "mtdefs.inc"
+;
+            PUBLIC APPMAIN
+;
+R_DMA       EQU APPDATA+0           ; LBA 1 by DMA: 0
+R_PIO       EQU APPDATA+1           ; LBA 2 by PIO: 0
+R_HIGH      EQU APPDATA+2           ; LBA 010005H by DMA: 0
+R_END       EQU APPDATA+3           ; LBA 010006H, past the end: CF_DRIVE
+R_COUNT     EQU APPDATA+4           ; 2 bytes: the counter task's passes
+R_DONE      EQU APPDATA+6           ; A5H when the test has finished
+BUFDMA      EQU 0x6000              ; LBA 1
+GUARD       EQU 0x6200              ; after BUFDMA: must still be 5AH
+BUFPIO      EQU 0x6400              ; LBA 2
+BUFHIGH     EQU 0x6800              ; LBA 010005H
+BUFEND      EQU 0x6C00              ; LBA 010006H (nothing is read)
+;
+            PROC APPMAIN
+;
+; APPMAIN: the first task, reached from BOOT.
+            GUARD:R7
+            #5A:(R7)
+            0:RA                    ; take a stack page
+            COUNTER:R9
+            0:D                     ; slice 0: a switch on every tick
+            @V_MTSTART
+;
+            0:R8
+            1:R7
+            BUFDMA:RF
+            @V_MTSECRD
+            D:RD.0                  ; the result
+            R_DMA:R9
+            RD.0:(R9)
+;
+            CFPIO:R9
+            1:(R9)                  ; PIO from here
+            0:R8
+            2:R7
+            BUFPIO:RF
+            @V_MTSECRD
+            D:RD.0                  ; the result
+            R_PIO:R9
+            RD.0:(R9)
+            CFPIO:R9
+            0:(R9)                  ; DMA again
+;
+            #01:R8.0
+            0:R8.1
+            5:R7
+            BUFHIGH:RF
+            @V_MTSECRD
+            D:RD.0                  ; the result
+            R_HIGH:R9
+            RD.0:(R9)
+;
+            #01:R8.0
+            0:R8.1
+            6:R7
+            BUFEND:RF
+            @V_MTSECRD
+            D:RD.0                  ; the result
+            R_END:R9
+            RD.0:(R9)
+;
+            R_DONE:R7
+            #A5:(R7)
+            while //{               ; idle
+                @V_MTYIELD
+            }
+;
+; COUNTER: a task that counts its passes in R_COUNT, for ever.
+; Entry:  -
+; Exit:   none
+; Uses:   R7
+;
+COUNTER:    R_COUNT:R7
+            while //{
+                R7++
+                (R7)+1:(R7--)
+                (R7)+DF:(R7)
+                @V_MTYIELD
+            }
+            ENDP

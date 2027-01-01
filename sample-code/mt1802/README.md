@@ -17,10 +17,12 @@ Each `.m18` file is one Link/02 module. Link order is the makefile's.
 | `mtsys.m18` | PROC MTSYS, page-aligned | SCRT, interrupt handler, context switch (saves and restores each task's bank) |
 | `mtcore.m18` | PROC CORE0 and PROC COREEND, page-aligned | the core region: MTBREAK, MTYIELD, MTINIT, MTLINK, MTEXIT, MTRESOURCE, MTALLOC, MTPOOL, FARCALL, FRET, MTBANK |
 | `mtserv.m18` | PROC MTSERV | MTSTART, MTSTARTF, MTWAIT, MTTRAP |
+| `mtcf.m18` | PROC MTCF | MTSECRD: read a CF sector by DMA (or PIO when `CFPIO` is set), serialized by `DMALOCK`, waiting with MTYIELD |
 | `mtboot.m18` | PROC BOOT | start-up: SCRT, bank card on (bank 0), SEGFT cleared, pool, first task, 1854, RTC tick, interrupts on, then `APPMAIN` |
 | `mtstage.m18` | PROC STAGELOAD | staging loader: checks a `.seg` header, copies it from its staging slot to its bank, zero-fills, relocates, copies the function table to FTAREA, fills SEGFT |
 | `demo.m18` | PROC APPMAIN | the design's acceptance demo (writers sharing the console, a beeper on Q) |
 | `stress.m18` | PROC APPMAIN | preemption stress test (two never-yielding tasks checking their registers) |
+| `cftest.m18` | PROC APPMAIN | CF driver test: sectors by DMA, PIO, a 24-bit LBA and past the end, with a counter task running (`mtcftest.hex`, run with `--ide`) |
 | `segdemo.m18`, `segdefs.inc` | PROC APPMAIN | the bank demo: far calls (nested, absent, bad) and MTSTARTF tasks in two banks |
 | `segdemo.def`, `segdemo.lock` | | the demo's segments and functions for `mtdisk`, and the record of their published numbers |
 | `seg1.m18`, `seg2.m18` | PROC S1CODE, S2CODE | segments 1 and 2: relocatable, both loaded at 8000, in banks 1 and 2 |
@@ -36,7 +38,7 @@ are page-aligned PROCs, so the region stays whole pages after Link/02 shortens b
 cd ..\..\emulator
 cargo build --release -p mol1802 -p mtdisk
 cd ..\sample-code\mt1802
-nmake                     (build\mtdemo.hex, mtstress.hex, mtsegs.hex; nmake clean)
+nmake                     (build\mtdemo.hex, mtstress.hex, mtsegs.hex, mtcftest.hex; nmake clean)
 ..\..\emulator\target\release\elf2-cli --config ..\..\emulator\config\mini.json --load build\mtdemo.hex --fast --no-stdin --cycles 3000000
 ```
 

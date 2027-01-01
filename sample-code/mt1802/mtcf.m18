@@ -1,0 +1,217 @@
+; MTCF.M18: the CompactFlash driver (design.md stage 4). Outside the core region: it
+; waits with MTYIELD, so the other tasks run while the card is busy.
+;
+; The card (docs/mini-hardware.md): port 2 writes the select latch (bits 0-2 the ATA
+; register, bit 5 DMA in) or, with bit 7 set, the DMA count in sectors; port 3 reads or
+; writes the register the latch selects. It answers in group 0, which MT1802 keeps
+; selected (the clock handler selects group 1 only inside itself, and the latch stays).
+; The DMA moves bytes to M(R0) in stolen cycles: while the card asks, the CPU waits, so
+; the transfer is over when the OUT that starts it finishes. R0 is shared with the
+; CDP1861, so DMA is taken as a resource (DMALOCK).
+;
+            INCLUDE "mtdefs.inc"
+;
+            EXTRN MTRESOURCE
+            EXTRN MTYIELD
+            PUBLIC MTSECRD
+;
+            PROC MTCF
+;
+; MTSECRD: read one 512-byte sector, by DMA (or by PIO when CFPIO is not 0).
+; Entry:  R8.1 = LBA 27:24 (low nibble), R8.0 = LBA 23:16, R7 = LBA 15:0, RF = buffer
+; Exit:   DF = 0, D = 0: read. DF = 1, D = CF_NOCARD, CF_TIMEOUT or CF_DRIVE
+; Uses:   D, DF. R7-RD and RF are kept (RF is not advanced). By DMA, the byte after
+;         the buffer is put back, in case the card moved a 513th
+;
+MTSECRD:    R2--                    ; the result's byte, above the saved registers
+            R8,R9,RA,RB:STK
+            R8:R9                   ; R9 = LBA 27:16
+            DMALOCK:R8
+            RES_TAKE:D
+            @MTRESOURCE             ; one DMA user at a time
+            0:RB.1
+            @CFWAIT                 ; not busy, and ready
+            LBDF CFDONE
+;
+; The registers: one sector at the LBA, then the read command.
+            SEX R3
+            OUT P_CFSEL
+            DB 0x02                 ; sector count
+            OUT P_CFDATA
+            DB 0x01
+            OUT P_CFSEL
+            DB 0x03                 ; LBA 7:0
+            SEX R2
+            GLO R7
+            STR R2
+            OUT P_CFDATA
+            DEC R2
+            SEX R3
+            OUT P_CFSEL
+            DB 0x04                 ; LBA 15:8
+            SEX R2
+            GHI R7
+            STR R2
+            OUT P_CFDATA
+            DEC R2
+            SEX R3
+            OUT P_CFSEL
+            DB 0x05                 ; LBA 23:16
+            SEX R2
+            GLO R9
+            STR R2
+            OUT P_CFDATA
+            DEC R2
+            SEX R3
+            OUT P_CFSEL
+            DB 0x06                 ; device/head: LBA mode, drive 0, LBA 27:24
+            SEX R2
+            GHI R9
+            ANI 0x0F
+            ORI 0xE0
+            STR R2
+            OUT P_CFDATA
+            DEC R2
+            SEX R3
+            OUT P_CFSEL
+            DB 0x07                 ; command
+            OUT P_CFDATA
+            DB 0x20                 ; read sectors
+            SEX R2
+            0x08:RB.1
+            @CFWAIT                 ; DRQ: the data is ready
+            LBDF CFDONE
+            CFPIO:RA
+            LDN RA
+            LBNZ CFPIOR
+;
+; DMA: 512 bytes to M(R0). The CPU waits until the card has moved them.
+            GLO RF
+            PLO RA
+            GHI RF
+            ADI 0x02
+            PHI RA                  ; RA -> the byte after the buffer
+            LDN RA
+            PLO RB                  ; RB.0 = its value
+            GLO RF
+            PLO R0
+            GHI RF
+            PHI R0                  ; R0 = the buffer
+            SEX R3
+            OUT P_CFSEL
+            DB 0x81                 ; a count of one sector
+            OUT P_CFSEL
+            DB 0x20                 ; DMA in from the data register: the transfer
+            OUT P_CFSEL
+            DB 0x07                 ; DMA off (a 513th byte stops here), the status
+            SEX R2
+            GLO RB
+            STR RA                  ; the byte after the buffer, as it was
+            LBR CFSTATUS
+;
+; PIO: 512 reads of the data register.
+CFPIOR:     GLO RF
+            PLO RA
+            GHI RF
+            PHI RA                  ; RA = the buffer
+            LDI 0x00
+            PLO RB
+            LDI 0x02
+            PHI RB                  ; RB = 512
+            SEX R3
+            OUT P_CFSEL
+            DB 0x00                 ; the data register
+            SEX RA
+CFPLOOP:    INP P_CFDATA            ; M(RA) := the next byte
+            INC RA
+            DEC RB
+            GLO RB
+            LBNZ CFPLOOP
+            GHI RB
+            LBNZ CFPLOOP
+            SEX R2
+;
+; The status after the transfer: ERR is a drive error.
+CFSTATUS:   @CFSTAT
+            ANI 0x01
+            LBZ CFDONE              ; D = 0: read
+            LDI CF_DRIVE
+;
+; D = the result code. Free the DMA, put the registers back, and return the code in
+; D with DF = 1 if it is not 0.
+CFDONE:     PLO RB                  ; RB.0 = the result
+            DMALOCK:RA
+            0:(RA)                  ; free the DMA
+            R2:RA
+            RA+=9                   ; RA -> the result's byte
+            GLO RB
+            STR RA
+            STK:RB,RA,R9,R8
+            IRX                     ; R2 -> the result's byte
+            LDX
+            LBZ CFOK
+            SMI 0x00                ; DF = 1, D = the code
+            RETN
+CFOK:       ADI 0x00                ; DF = 0, D = 0
+            RETN
+;
+; CFWAIT: wait until the card is not busy and, if RB.1 is not 0, until a status bit in
+; RB.1 is set. Up to CFTICKS clock ticks, letting the other tasks run meanwhile.
+; Entry:  RB.1 = the status bit to wait for (0: not busy and ready)
+; Exit:   DF = 0: D = the status. DF = 1: D = CF_NOCARD (not ready), CF_TIMEOUT or
+;         CF_DRIVE (ERR)
+; Uses:   R8.0, RA, RB.0
+;
+CFWAIT:     MTCLOCK3:RA
+            (RA):RB.0               ; RB.0 = the tick it started on
+CFWLOOP:    @CFSTAT
+            PLO R8                  ; R8.0 = the status
+            ANI 0x80
+            LBNZ CFWBUSY            ; BSY
+            GLO R8
+            ANI 0x01
+            LBNZ CFWERR             ; ERR
+            GHI RB
+            LBZ CFWRDY              ; waiting for ready only
+            STR R2
+            GLO R8
+            AND
+            LBNZ CFWOK              ; the bit is set
+CFWBUSY:    GLO RB
+            STR R2
+            LDN RA
+            SM                      ; ticks since the start
+            SMI CFTICKS
+            LBDF CFWTIME            ; CFTICKS or more
+            @MTYIELD
+            LBR CFWLOOP
+;
+CFWRDY:     GLO R8
+            ANI 0x40
+            LBZ CFWNONE             ; not ready (no card reads 00)
+CFWOK:      GLO R8
+            ADI 0x00                ; DF = 0, D = the status
+            RETN
+;
+CFWNONE:    LDI CF_NOCARD
+            LBR CFWFAIL
+;
+CFWTIME:    LDI CF_TIMEOUT
+            LBR CFWFAIL
+;
+CFWERR:     LDI CF_DRIVE
+CFWFAIL:    SMI 0x00                ; DF = 1, D = the code
+            RETN
+;
+; CFSTAT: read the status register.
+; Entry:  -
+; Exit:   D = the status, also in M(R2)
+; Uses:   D
+;
+CFSTAT:     SEX R3
+            OUT P_CFSEL
+            DB 0x07                 ; the status register
+            SEX R2
+            INP P_CFDATA
+            RETN
+            ENDP

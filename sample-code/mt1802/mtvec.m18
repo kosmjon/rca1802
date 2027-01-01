@@ -16,6 +16,7 @@
             EXTRN FARCALL
             EXTRN MTSTARTF
             EXTRN MTBANK
+            EXTRN MTSECRD
 ;
 ; ---- Reset entry. IE is 1 and X = P = 0 at reset: DIS loads X,P from the next byte.
             ORG 0x0000
@@ -37,3 +38,4 @@ RESET:      DIS
             LBR FARCALL
             LBR MTSTARTF
             LBR MTBANK
+            LBR MTSECRD

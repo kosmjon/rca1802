@@ -14,6 +14,10 @@
 //!   the relocatable segments of the program-disk spec (mtdisk gen and link). Two
 //!   segments at 8000 in banks 1 and 2, loaded and relocated by STAGELOAD from staging
 //!   slots; far calls (nested, absent, bad) and MTSTARTF tasks under preemption.
+//! * `cf_sectors_are_read_by_dma_and_pio_while_a_task_runs` and
+//!   `cf_without_a_card_reports_no_card`: the CF driver (MTSECRD, program-disk spec
+//!   stage 4) in `cftest.m18`, with a card image whose sectors start with their LBA, and
+//!   with no card.
 //! * `core_region_is_whole_pages_after_relaxation`: the clock handler's core test needs
 //!   CORE0 and COREEND page-aligned, whatever the linker's branch shortening did.
 use elf2::{Config, Event, Machine, Switch};
@@ -26,6 +30,7 @@ const MTSWCNT: u16 = 0x0547;
 const PLCOUNT: u16 = 0x0549;
 const TRAPADR: u16 = 0x054F;
 const TRAPSEG: u16 = 0x0554;
+const DMALOCK: u16 = 0x0555;
 const APPDATA: u16 = 0x0580;
 /// Pages in the pool (POOLBASE 2200, POOLLEN 5600 in mtdefs.inc): the map takes
 /// 2200-2255, so the pages are 23-77.
@@ -33,7 +38,7 @@ const POOL_PAGES: u8 = 0x77 - 0x23 + 1;
 /// Machine cycles per second at 4 MHz.
 const CPS: u64 = 500_000;
 /// The Monitor's modules, in link order (as in the makefile).
-const MONITOR: [&str; 5] = ["mtvec", "mtsys", "mtcore", "mtserv", "mtboot"];
+const MONITOR: [&str; 6] = ["mtvec", "mtsys", "mtcore", "mtserv", "mtcf", "mtboot"];
 
 fn link02() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("LINK02") {
@@ -376,6 +381,86 @@ fn far_calls_and_tasks_reach_segments_in_their_banks() {
     // Segments 1 and 2 sit at the same addresses, in their own banks.
     assert_eq!(m.peek_bank(1, 0x8010, 1)[0], 0xB1);
     assert_eq!(m.peek_bank(2, 0x8010, 1)[0], 0xB2);
+}
+
+/// Sectors on the test card: 010006H, so LBA 010005H is the last (cftest.m18).
+const CARD_SECTORS: usize = 0x01_0006;
+
+/// Byte `i` of sector `lba` on the test card: the LBA (4 bytes, most significant
+/// first), then a pattern of both.
+fn card_byte(lba: usize, i: usize) -> u8 {
+    if i < 4 {
+        (lba >> (8 * (3 - i))) as u8
+    } else {
+        (lba * 7 + i) as u8
+    }
+}
+
+fn card() -> Vec<u8> {
+    let mut v = vec![0; CARD_SECTORS * 512];
+    for (k, b) in v.iter_mut().enumerate() {
+        *b = card_byte(k / 512, k % 512);
+    }
+    v
+}
+
+/// cftest.m18's results (APPDATA): DMA, PIO, 24-bit LBA, past the end; done flag.
+fn cftest_results(m: &Machine) -> (Vec<u8>, u16, u8) {
+    let r = m.peek(APPDATA, 7);
+    (
+        r[0..4].to_vec(),
+        u16::from(r[4]) << 8 | u16::from(r[5]),
+        r[6],
+    )
+}
+
+#[test]
+fn cf_sectors_are_read_by_dma_and_pio_while_a_task_runs() {
+    let Some(img) = build("cftest", "cf") else {
+        return;
+    };
+    let mut m = machine(&img);
+    m.attach_ide(Box::new(elf2::MemStore::new(card()).unwrap()))
+        .unwrap();
+    run(&mut m, 2 * CPS);
+    let (codes, count, done) = cftest_results(&m);
+    assert_eq!(done, 0xA5, "the test finished");
+    assert_eq!(
+        codes,
+        [0, 0, 0, 3],
+        "DMA, PIO, 24-bit LBA: read; past the end: CF_DRIVE"
+    );
+    for (name, lba, buf) in [
+        ("DMA", 1, 0x6000u16),
+        ("PIO", 2, 0x6400),
+        ("24-bit LBA", 0x01_0005, 0x6800),
+    ] {
+        let got = m.peek(buf, 512);
+        let want: Vec<u8> = (0..512).map(|i| card_byte(lba, i)).collect();
+        assert_eq!(got, want, "{name}: sector {lba:06X} at {buf:04X}");
+    }
+    assert_eq!(m.peek(0x6200, 1)[0], 0x5A, "the byte after the DMA buffer");
+    assert_eq!(
+        m.peek(0x6C00, 512),
+        vec![0; 512],
+        "nothing read past the end"
+    );
+    assert!(count > 10, "the counter task ran: {count} passes");
+    assert_eq!(m.peek(DMALOCK, 1)[0], 0, "DMALOCK is free again");
+    assert_eq!(m.cpu().r[0], 0x6A00, "R0 ends after the last DMA buffer");
+}
+
+#[test]
+fn cf_without_a_card_reports_no_card() {
+    let Some(img) = build("cftest", "nocf") else {
+        return;
+    };
+    let mut m = machine(&img);
+    run(&mut m, 2 * CPS);
+    let (codes, _, done) = cftest_results(&m);
+    assert_eq!(done, 0xA5, "the test finished");
+    assert_eq!(codes, [1, 1, 1, 1], "CF_NOCARD for every read");
+    assert_eq!(m.peek(DMALOCK, 1)[0], 0, "DMALOCK is free again");
 }
 
 #[test]

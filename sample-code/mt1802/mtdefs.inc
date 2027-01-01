@@ -74,6 +74,8 @@ TRAPADR     EQU MTDATA+15           ; 2 bytes: R6 of the last MTTRAP caller
 MTBANKNO    EQU MTDATA+17           ; the running task's bank: the bank latch value
 FTNEXT      EQU MTDATA+18           ; 2 bytes: next free byte of FTAREA
 TRAPSEG     EQU MTDATA+20           ; segment of the last bad far call or MTSTARTF
+DMALOCK     EQU MTDATA+21           ; resource byte: R0 and DMA (the CF card, the 1861)
+CFPIO       EQU MTDATA+22           ; not 0: MTSECRD reads with PIO instead of DMA
 APPDATA     EQU 0x0580              ; application globals
 MTDATAEND   EQU 0x0600              ; boot clears MTDATA to here
 ;
@@ -100,6 +102,7 @@ V_MTYIELD   EQU JT+24               ; MTBREAK that keeps D, R7-RD and RF
 V_FARCALL   EQU JT+27               ; far call: SEP R4, DW V_FARCALL, DW seg.func (FCALL)
 V_MTSTARTF  EQU JT+30               ; MTSTART with R9 = seg.func
 V_MTBANK    EQU JT+33               ; D = bank latch value; returns the old one
+V_MTSECRD   EQU JT+36               ; read a CF sector: R8.1:R8.0:R7 = LBA, RF = buffer
 ;
 ; ---- Banks, segments and far calls (design Part 3).
 ;
@@ -147,3 +150,11 @@ P_GROUP     EQU 5                   ; group register
 P_RTC       EQU 3                   ; RTC (group 1)
 P_UARTD     EQU 6                   ; CDP1854 data (group 0)
 P_UARTC     EQU 7                   ; CDP1854 status (in), control (out)
+P_CFSEL     EQU 2                   ; CF select latch (bit 7 = 0) or DMA count (bit 7 = 1)
+P_CFDATA    EQU 3                   ; CF register the latch selects (group 0)
+;
+; MTSECRD error codes (DF = 1).
+CF_NOCARD   EQU 1                   ; no card, or it never became ready
+CF_TIMEOUT  EQU 2                   ; busy, or no data, for CFTICKS ticks
+CF_DRIVE    EQU 3                   ; the drive reported an error (ERR)
+CFTICKS     EQU 192                 ; 3 s

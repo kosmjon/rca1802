@@ -19,24 +19,30 @@ B        = build
 # Link order matters: mtvec (ORG, fixed addresses) first, then the PROCs in the order
 # they are placed. MTSYS, CORE0 and COREEND are page-aligned; the core region is the
 # pages from CORE0 up to COREEND.
-MTOBJS   = $(B)\mtvec.obj $(B)\mtsys.obj $(B)\mtcore.obj $(B)\mtserv.obj $(B)\mtboot.obj
+MTOBJS   = $(B)\mtvec.obj $(B)\mtsys.obj $(B)\mtcore.obj $(B)\mtserv.obj $(B)\mtcf.obj \
+           $(B)\mtboot.obj
 
 .SUFFIXES:
 .SUFFIXES: .m18 .obj
 
-all: $(B)\mtdemo.hex $(B)\mtstress.hex $(B)\mtsegs.hex
+all: $(B)\mtdemo.hex $(B)\mtstress.hex $(B)\mtsegs.hex $(B)\mtcftest.hex
 
 {.\}.m18{$(B)\}.obj:
 	@if not exist "$(B)" mkdir "$(B)"
 	$(M18) $(M18FLAGS) -o $(@R).asm $<
 
-$(MTOBJS) $(B)\demo.obj $(B)\stress.obj $(B)\mtstage.obj $(B)\segdemo.obj: mtdefs.inc
+$(MTOBJS) $(B)\demo.obj $(B)\stress.obj $(B)\mtstage.obj $(B)\segdemo.obj \
+$(B)\cftest.obj: mtdefs.inc
 
 $(B)\mtdemo.hex: $(MTOBJS) $(B)\demo.obj
 	$(LNK) $(LDFLAGS) -o $@ $(MTOBJS) $(B)\demo.obj
 
 $(B)\mtstress.hex: $(MTOBJS) $(B)\stress.obj
 	$(LNK) $(LDFLAGS) -o $@ $(MTOBJS) $(B)\stress.obj
+
+# The CF driver test: run it with a card image (--ide) whose sectors start with their LBA.
+$(B)\mtcftest.hex: $(MTOBJS) $(B)\cftest.obj
+	$(LNK) $(LDFLAGS) -o $@ $(MTOBJS) $(B)\cftest.obj
 
 # The bank demo. segdemo.def lists its segments: mtdisk gen writes FARDEFS.INC and each
 # segment's FT_ and END_ modules here (and keeps segdemo.lock), mtdisk link makes the

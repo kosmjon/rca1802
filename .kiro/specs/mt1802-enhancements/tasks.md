@@ -66,11 +66,14 @@ message.
       (header check, zero fill, relocation), and the emulator test builds them with the
       mtdisk library.
 
-- [ ] 4. CF driver (stage 4)
-  - [ ] 4.1 `mtcf.m18`: MTSECRD with DMA and PIO, DMALOCK, MTYIELD waits, timeouts,
+- [x] 4. CF driver (stage 4)
+  - [x] 4.1 `mtcf.m18`: MTSECRD with DMA and PIO, DMALOCK, MTYIELD waits, timeouts,
     error codes, the overrun guard. Emulator test: read known sectors from a CF image both
     ways while another task runs; no card; a missing sector. (M)
     - _Requirements: 7.1, 7.2, 7.3_
+    - Done: `cftest.m18`, with two tests in `mt1802.rs`. The timeout path is not
+      exercised: the emulator's drive is never busy and always raises DRQ or ERR. It
+      needs real hardware, or a slow-drive option in the emulator.
 
 - [ ] 5. Program disk image (stage 3)
   - [ ] 5.1 `image`: catalog (format, checksum), system image from 0500, segment images
