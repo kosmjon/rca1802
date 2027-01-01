@@ -25,6 +25,11 @@
 //!   `a_boot_segment_that_cannot_load_stops_the_boot`: BOOT with a program disk on the
 //!   card (stage 6, direct load). The other tests boot with no card, or one that is not a
 //!   program disk, and run as before.
+//! * `the_bringup_disk_passes_on_the_expander_kit`,
+//!   `the_rom_boots_the_bringup_disk_on_the_expander_kit` and
+//!   `the_bringup_disk_on_the_bank_card`: the bring-up disk (bringup.def, bringup.m18)
+//!   on the Expander presets (direct load and ROM boot, a key typed) and on mini.json
+//!   (no ROM/RAM switch to test, no key): every part passes.
 //! * `core_region_is_whole_pages_after_relaxation`: the clock handler's core test needs
 //!   CORE0 and COREEND page-aligned, whatever the linker's branch shortening did.
 use elf2::{Config, Event, Machine, Switch};
@@ -880,6 +885,114 @@ fn the_demo_runs_on_the_expander_configuration() {
         2,
         "MTMEM: the Expander RAM, found without a disk"
     );
+}
+
+/// The bring-up disk's results (bringup.m18), from APPDATA: 0 PASS, 1 FAIL, 2 SKIP.
+const B_LEN: usize = 21;
+const B_DONE: u16 = APPDATA + 11;
+/// Result indexes in the bytes read from APPDATA.
+const B_NAMES: [(usize, &str); 9] = [
+    (1, "CLOCK TICK"),
+    (2, "LOW RAM"),
+    (3, "WINDOW RAM"),
+    (4, "ROM/RAM SWITCH"),
+    (5, "FAR CALL"),
+    (6, "DEMAND LOAD"),
+    (7, "CF"),
+    (8, "RTC"),
+    (9, "UART"),
+];
+
+/// Run the bring-up disk to its end, with a key typed if `key`. The results and the
+/// console.
+fn run_bringup(m: &mut Machine, key: bool) -> (Vec<u8>, String) {
+    // The key goes in once the prompt is out: before BOOT sets 8N1 the 1854 is in its
+    // reset format, and the Mini/ROM reads the console while it boots.
+    let (mut total, mut out) = (0u64, Vec::new());
+    let mut typed = !key;
+    while total < 80 * CPS && m.peek(B_DONE, 1)[0] != 0xA5 {
+        total += m.run(10_000).cycles;
+        for e in m.events() {
+            if let Event::TermChar(c) = *e {
+                out.push(c);
+            }
+        }
+        if !typed && out.ends_with(b"PRESS A KEY WITHIN 10 S ") {
+            m.term_key(b'K');
+            typed = true;
+        }
+    }
+    let console = String::from_utf8_lossy(&out).into_owned();
+    eprintln!("{console}");
+    let r = m.peek(APPDATA, B_LEN);
+    assert_eq!(
+        r[11], 0xA5,
+        "the run finished: {r:02X?}\nconsole:\n{console}"
+    );
+    (r, console)
+}
+
+/// Every result is `want` except those in `except` (index, result).
+fn check_bringup(r: &[u8], console: &str, except: &[(usize, u8)]) {
+    for (i, name) in B_NAMES {
+        let want = except.iter().find(|e| e.0 == i).map_or(0, |e| e.1);
+        assert_eq!(r[i], want, "{name}: {r:02X?}\nconsole:\n{console}");
+    }
+    let fails = except.iter().filter(|e| e.1 == 1).count() as u8;
+    assert_eq!(r[10], fails, "failures");
+    assert!(r[13] >= 0x30, "pool pages tested: {:02X}", r[13]);
+    assert!(
+        console.contains("HELLO FROM SEGMENT 3"),
+        "console:\n{console}"
+    );
+    assert!(
+        console.ends_with(&format!("BRING-UP DONE, FAILED: {fails:02X}\r\n")),
+        "console:\n{console}"
+    );
+}
+
+#[test]
+fn the_bringup_disk_passes_on_the_expander_kit() {
+    let Some(img) = build_mods(&["bringup"], Some("bringup.def"), "bu1") else {
+        return;
+    };
+    let mut m = machine_on(&img, "mini-exp.json");
+    attach_disk(&mut m, &img.disk);
+    let (r, console) = run_bringup(&mut m, true);
+    check_bringup(&r, &console, &[]);
+    assert_eq!(r[0], 2, "MTMEM: the Expander RAM");
+    assert_eq!(r[16], b'K', "the key");
+    // 8000-EFFF is 70H pages; SEG1 has the first.
+    assert_eq!(&r[14..16], [0x00, 0x6F], "window pages tested");
+    assert_eq!(r[17], 0x81, "the first free window page");
+}
+
+#[test]
+fn the_rom_boots_the_bringup_disk_on_the_expander_kit() {
+    let Some(img) = build_mods(&["bringup"], Some("bringup.def"), "bu2") else {
+        return;
+    };
+    let Some(mut m) = rom_machine_on(&img.disk, "mini-exp-rom.json") else {
+        return;
+    };
+    let (r, console) = run_bringup(&mut m, true);
+    check_bringup(&r, &console, &[]);
+    assert_eq!(&r[14..16], [0x00, 0x6F], "window pages tested");
+}
+
+#[test]
+fn the_bringup_disk_on_the_bank_card() {
+    let Some(img) = build_mods(&["bringup"], Some("bringup.def"), "bu3") else {
+        return;
+    };
+    let mut m = machine(&img);
+    attach_disk(&mut m, &img.disk);
+    let (r, console) = run_bringup(&mut m, false);
+    // The bank card's enable is write-once: no switch to test. No key typed.
+    check_bringup(&r, &console, &[(4, 2), (9, 2)]);
+    assert_eq!(r[0], 1, "MTMEM: the bank card");
+    // Banks 1-7, 80H pages each; SEG1 has one.
+    assert_eq!(&r[14..16], [0x03, 0x7F], "window pages tested");
 }
 
 /// The `mini-rom.json` machine (the Mini/ROM in the HI socket, booting from the CF card)

@@ -1,0 +1,16 @@
+; BRINGUP.DEF: the bring-up disk for the 1802/Mini kit (bringup.m18, build\BRINGUP.IMG).
+; It reuses the demo's segments 1 and 3 with the numbers and functions segdemo.def gives
+; them, so it shares segdemo.def's FARDEFS.INC, FT_ and END_ modules and .seg files
+; (mtdisk gen runs on segdemo.def only). No bank hints: it boots with the bank card or
+; with the Expander-RTC card's RAM as the one bank.
+;
+segment 01h SEG1 boot                       ; loaded by BOOT, for FAR CALL
+  objects build\seg1.obj
+  functions S1_ADD S1_CHAIN S1_TASK
+segment 03h SEG3 demand                     ; DEMAND LOAD: MTLOAD, call, MTDROP
+  objects build\seg3.obj
+  functions S3_HELLO
+;
+; The system image: the Monitor and bringup, entered at BOOT.
+system  build\bringup.hex
+minimum banks 1

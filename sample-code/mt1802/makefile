@@ -2,8 +2,9 @@
 # object in build\ (with its .asm and .lst), then the Monitor's objects and one
 # application are linked into an Intel HEX image.
 #
-#   nmake           build\mtdemo.hex, build\mtstress.hex, build\mtcftest.hex, and the
-#                   demo program disk build\CARD.IMG
+#   nmake           build\mtdemo.hex, build\mtstress.hex, build\mtcftest.hex, the
+#                   demo program disk build\CARD.IMG and the bring-up disk
+#                   build\BRINGUP.IMG
 #   nmake clean     remove build\ and the files mtdisk gen writes
 #
 # Tools: mol1802 and mtdisk from this repository (cargo build --release -p mol1802
@@ -26,7 +27,7 @@ MTOBJS   = $(B)\mtvec.obj $(B)\mtsys.obj $(B)\mtcore.obj $(B)\mtserv.obj $(B)\mt
 .SUFFIXES:
 .SUFFIXES: .m18 .obj
 
-all: $(B)\mtdemo.hex $(B)\mtstress.hex $(B)\mtcftest.hex $(B)\CARD.IMG
+all: $(B)\mtdemo.hex $(B)\mtstress.hex $(B)\mtcftest.hex $(B)\CARD.IMG $(B)\BRINGUP.IMG
 
 {.\}.m18{$(B)\}.obj:
 	@if not exist "$(B)" mkdir "$(B)"
@@ -64,7 +65,8 @@ $(B)\gen.stamp: segdemo.def
 
 $(GENERATED): $(B)\gen.stamp
 
-$(B)\segdemo.obj $(B)\seg1.obj $(B)\seg2.obj $(B)\seg3.obj: FARDEFS.INC segdefs.inc mtdefs.inc
+$(B)\segdemo.obj $(B)\seg1.obj $(B)\seg2.obj $(B)\seg3.obj $(B)\bringup.obj: FARDEFS.INC \
+segdefs.inc mtdefs.inc
 
 $(B)\segs.stamp: segdemo.def $(SEGOBJS)
 	$(MTDISK) link segdemo.def -b $(B)
@@ -84,6 +86,16 @@ $(B)\mtboot0.bin: $(B)\mtboot0.obj
 # or load build\segdemo.hex on mini.json with --ide build\CARD.IMG (a direct load).
 $(B)\CARD.IMG: $(B)\segdemo.hex $(B)\segs.stamp $(B)\mtboot0.bin
 	$(MTDISK) image segdemo.def -b $(B) -o $@ --boot $(B)\mtboot0.bin
+	$(MTDISK) check $@
+
+# The bring-up disk, build\BRINGUP.IMG: bringup.m18 checks the kit part by part
+# (README.md, "Bring-up disk"). It uses the demo's SEG1 and SEG3 (bringup.def), so
+# their .seg files come from the demo's link.
+$(B)\bringup.hex: $(MTOBJS) $(B)\bringup.obj
+	$(LNK) $(LDFLAGS) -o $@ $(MTOBJS) $(B)\bringup.obj
+
+$(B)\BRINGUP.IMG: $(B)\bringup.hex $(B)\segs.stamp $(B)\mtboot0.bin
+	$(MTDISK) image bringup.def -b $(B) -o $@ --boot $(B)\mtboot0.bin
 	$(MTDISK) check $@
 
 clean:

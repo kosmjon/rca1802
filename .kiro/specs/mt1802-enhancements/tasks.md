@@ -152,3 +152,9 @@ message.
     mini-exp-rom.json (high half, disabled at reset, split 4K from the top, RAM over).
     Tests: the_expander_ram_is_one_bank, the_rom_boots_the_expander_configuration,
     with_no_ram_in_the_window_no_segment_loads, the_demo_runs_on_the_expander_configuration.
+
+- [x] 10. A bring-up disk for the kit (bringup.m18, bringup.def, build\BRINGUP.IMG)
+  - Done: clock tick, low RAM, window RAM, ROM/RAM switch, far call, demand load, CF
+    DMA/PIO and timing, RTC, UART key, speaker tone; PASS/FAIL/SKIP per line, results
+    at APPDATA. Uses the demo's SEG1 and SEG3. Tests: the_bringup_disk_passes_on_the_expander_kit,
+    the_rom_boots_the_bringup_disk_on_the_expander_kit, the_bringup_disk_on_the_bank_card.

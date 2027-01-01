@@ -30,6 +30,7 @@ Each `.m18` file is one Link/02 module. Link order is the makefile's.
 | `seg1.m18`, `seg2.m18`, `seg3.m18` | PROC S1CODE, S2CODE, S3CODE | the demo disk's segments: 1 and 2 at boot (8000 in banks 1 and 2), 3 on demand |
 | `segdemo.def`, `segdemo.lock` | | the demo disk's definition for `mtdisk`, and the record of its published function numbers (keep it in git) |
 | `FARDEFS.INC`, `FT_SEG*.m18`, `END_SEG*.m18` | generated | written by `mtdisk gen` from `segdemo.def` (not in git) |
+| `bringup.m18`, `bringup.def` | PROC APPMAIN | the bring-up disk (`BRINGUP.IMG`): checks the kit part by part (see "Bring-up disk"); uses the demo's SEG1 and SEG3 |
 | `ldtest.m18`, `bltest.m18` | PROC APPMAIN | loader tests (MTLOAD, MTDROP, MTSEGINFO; MTBOOTLD), run by `mt1802.rs` with disks it builds; not in the makefile |
 
 The clock handler treats the pages from `CORE0` up to `COREEND` as the core region. Both
@@ -41,7 +42,7 @@ are page-aligned PROCs, so the region stays whole pages after Link/02 shortens b
 cd ..\..\emulator
 cargo build --release -p mol1802 -p mtdisk -p elf2-cli
 cd ..\sample-code\mt1802
-nmake                     (build\mtdemo.hex, mtstress.hex, mtcftest.hex and CARD.IMG; nmake clean)
+nmake                     (build\mtdemo.hex, mtstress.hex, mtcftest.hex, CARD.IMG and BRINGUP.IMG; nmake clean)
 ```
 
 - The console demo, loaded straight into RAM:
@@ -56,10 +57,37 @@ nmake                     (build\mtdemo.hex, mtstress.hex, mtcftest.hex and CARD
   build\segdemo.hex --ide build\CARD.IMG`. BOOT finds the disk on the card by itself.
 
 `build\` gets each module's `.asm`, `.lst` and `.obj`, each image's `.hex` and `.sym`,
-the segments' `.seg` files, `mtboot0.bin` and `CARD.IMG`.
+the segments' `.seg` files, `mtboot0.bin`, `CARD.IMG` and `BRINGUP.IMG`.
 
 Tests: `cargo test -p mol1802 --test mt1802` (in `emulator`; needs Link/02; the ROM
 boot tests also need `reference/mini/mini.bin`) and `cargo test -p mtdisk`.
+
+## Bring-up disk
+
+`build\BRINGUP.IMG` is the first card to put in the real kit. Write it to a CF card as
+in PROGRAM-DISK.md ("Writing a real card") and let the Mini/ROM boot it. It runs with
+the bank card or with the Expander-RTC card's RAM (jumpered as below), and prints one
+line per part, ending in PASS, FAIL or SKIP:
+
+| Line | What it checks |
+|---|---|
+| `WINDOW MEMORY` | what BOOT found at 8000: `BANK CARD`, `EXPANDER RAM` or `NONE` |
+| `CLOCK TICK` | the RTC's 1/64 s interrupt reaches the Monitor: ticks during a busy loop of 64K passes (about 34H at 4 MHz; fewer at a slower clock). With none, the tests that wait are skipped or fail |
+| `LOW RAM` | every free pool page (3700-77FF, less the reserve), written with its address and then inverted |
+| `WINDOW RAM` | the same for every free page of every bank (6FH pages on the Expander RAM: 8000-EFFF less SEG1's page) |
+| `ROM/RAM SWITCH` | Expander RAM only: with it off the window byte shows the HI socket (`OFF: xx`) and does not take a write; on again, the RAM kept its byte. SKIP with the bank card (its enable is write-once) |
+| `FAR CALL` | a far call into SEG1, loaded by BOOT |
+| `DEMAND LOAD` | SEG3 loaded from the card, called (it prints `HELLO FROM SEGMENT 3`), dropped; `ERROR xx` gives the loader's code |
+| `CF` | LBA 0 by DMA and by PIO gives the same bytes, starting `MT1802`; then 32 DMA reads timed in ticks. `ERROR xx`: MTSECRD's code, 10H not the boot sector, 11H DMA and PIO differ |
+| `RTC` | the date and time (`20YY-MM-DD HH:MM:SS`; A-F digits mean the clock holds nonsense, as after a new battery), then the seconds move 1-3 during a 2 s wait |
+| `UART` | a key typed within 10 s (its code); SKIP if none |
+| `SPEAKER` | a short tone on Q; listen |
+
+The last line is `BRING-UP DONE, FAILED: nn`. A wrong or garbled banner means the
+console itself (the 1854's baud jumpers, 9600 in the presets). Results are also at
+0580-0594 (`bringup.m18`). Run it in the emulator with
+`elf2-cli --config ..\..\emulator\config\mini-exp-rom.json --rom
+..\..\emulator\reference\mini\mini.bin@8000 --ide build\BRINGUP.IMG`.
 
 ## Banks, segments and far calls
 
