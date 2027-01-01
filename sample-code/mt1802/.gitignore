@@ -5,3 +5,7 @@ build/
 *.asm
 *.hex
 *.lst
+# Written by mtdisk gen from segdemo.def (segdemo.lock is kept).
+FARDEFS.INC
+FT_*.m18
+END_*.m18

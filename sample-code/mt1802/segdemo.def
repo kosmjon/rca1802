@@ -1,0 +1,11 @@
+; SEGDEMO.DEF: the segments of the bank demo (segdemo.m18, seg1.m18, seg2.m18).
+; mtdisk gen writes FARDEFS.INC, FT_<seg>.m18 and END_<seg>.m18 from it and keeps
+; segdemo.lock; mtdisk link builds build\SEG1.seg and build\SEG2.seg.
+;
+segment 01h SEG1 boot bank 1
+  objects build\seg1.obj
+  functions S1_ADD S1_CHAIN S1_TASK
+segment 02h SEG2 boot bank 2
+  objects build\seg2.obj
+  functions S2_XOR S2_TASK S2_NOP
+absent  05h SEG5 SEG5_ANY                   ; not loaded: a far call is a NOP

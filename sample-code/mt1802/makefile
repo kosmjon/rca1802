@@ -3,14 +3,15 @@
 # application are linked into an Intel HEX image.
 #
 #   nmake           build\mtdemo.hex, build\mtstress.hex and build\mtsegs.hex
-#   nmake clean     remove build\
+#   nmake clean     remove build\ and the files mtdisk gen writes
 #
-# Tools: mol1802 from this repository (cargo build --release -p mol1802 -p asm1802 in
-# emulator\) and Link/02.
+# Tools: mol1802 and mtdisk from this repository (cargo build --release -p mol1802
+# -p mtdisk in emulator\) and Link/02.
 
 TOOLS    = ..\..\emulator\target\release
 M18      = $(TOOLS)\mol1802.exe
 M18FLAGS = -r -l
+MTDISK   = $(TOOLS)\mtdisk.exe
 LNK      = c:\tools\link02.exe
 LDFLAGS  = -i -be -r -S
 B        = build
@@ -30,7 +31,6 @@ all: $(B)\mtdemo.hex $(B)\mtstress.hex $(B)\mtsegs.hex
 	$(M18) $(M18FLAGS) -o $(@R).asm $<
 
 $(MTOBJS) $(B)\demo.obj $(B)\stress.obj $(B)\mtstage.obj $(B)\segdemo.obj: mtdefs.inc
-$(B)\segdemo.obj: segdefs.inc
 
 $(B)\mtdemo.hex: $(MTOBJS) $(B)\demo.obj
 	$(LNK) $(LDFLAGS) -o $@ $(MTOBJS) $(B)\demo.obj
@@ -38,22 +38,34 @@ $(B)\mtdemo.hex: $(MTOBJS) $(B)\demo.obj
 $(B)\mtstress.hex: $(MTOBJS) $(B)\stress.obj
 	$(LNK) $(LDFLAGS) -o $@ $(MTOBJS) $(B)\stress.obj
 
-# The bank demo. Segments are absolute images for the window at 8000 (mol1802
-# --assemble, no linking); hexstage.ps1 puts them at their staging slots (STAGE1 and
-# STAGE2 in segdefs.inc) in the image the boot PROM loads.
-$(B)\seg1.hex: seg1.m18 mtdefs.inc segdefs.inc
-	@if not exist "$(B)" mkdir "$(B)"
-	$(M18) --assemble -l -o $(B)\seg1.asm seg1.m18
+# The bank demo. segdemo.def lists its segments: mtdisk gen writes FARDEFS.INC and each
+# segment's FT_ and END_ modules here (and keeps segdemo.lock), mtdisk link makes the
+# relocatable build\SEG1.seg and build\SEG2.seg, and hexstage.ps1 puts them at their
+# staging slots (STAGE1 and STAGE2 in segdefs.inc) in the image the boot PROM loads.
+# gen and link rewrite only what changed, so stamp files mark when they last ran.
+GENERATED = FARDEFS.INC FT_SEG1.m18 END_SEG1.m18 FT_SEG2.m18 END_SEG2.m18
+SEGOBJS  = $(B)\FT_SEG1.obj $(B)\seg1.obj $(B)\END_SEG1.obj \
+           $(B)\FT_SEG2.obj $(B)\seg2.obj $(B)\END_SEG2.obj
 
-$(B)\seg2.hex: seg2.m18 mtdefs.inc segdefs.inc
+$(B)\gen.stamp: segdemo.def
 	@if not exist "$(B)" mkdir "$(B)"
-	$(M18) --assemble -l -o $(B)\seg2.asm seg2.m18
+	$(MTDISK) gen segdemo.def
+	@echo gen > $@
+
+$(GENERATED): $(B)\gen.stamp
+
+$(B)\segdemo.obj $(B)\seg1.obj $(B)\seg2.obj: FARDEFS.INC segdefs.inc mtdefs.inc
+
+$(B)\segs.stamp: segdemo.def $(SEGOBJS)
+	$(MTDISK) link segdemo.def -b $(B)
+	@echo link > $@
 
 $(B)\segmain.hex: $(MTOBJS) $(B)\mtstage.obj $(B)\segdemo.obj
 	$(LNK) $(LDFLAGS) -o $@ $(MTOBJS) $(B)\mtstage.obj $(B)\segdemo.obj
 
-$(B)\mtsegs.hex: $(B)\segmain.hex $(B)\seg1.hex $(B)\seg2.hex hexstage.ps1
-	powershell -NoProfile -ExecutionPolicy Bypass -File hexstage.ps1 -Out $@ -Main $(B)\segmain.hex -Seg $(B)\seg1.hex,$(B)\seg2.hex -At 6000,6800
+$(B)\mtsegs.hex: $(B)\segmain.hex $(B)\segs.stamp hexstage.ps1
+	powershell -NoProfile -ExecutionPolicy Bypass -File hexstage.ps1 -Out $@ -Main $(B)\segmain.hex -Seg $(B)\SEG1.seg,$(B)\SEG2.seg -At 6000,6800
 
 clean:
 	@if exist "$(B)" rmdir /s /q "$(B)"
+	@for %f in ($(GENERATED)) do @if exist %f del %f

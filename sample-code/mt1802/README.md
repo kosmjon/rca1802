@@ -8,7 +8,7 @@ be loaded into RAM by the boot PROM on the real 1802/Mini.
 
 ## Files
 
-Each `.m18` file is one Link/02 module, except the segments. Link order is the makefile's.
+Each `.m18` file is one Link/02 module. Link order is the makefile's.
 
 | File | Module | Contents |
 |---|---|---|
@@ -18,12 +18,14 @@ Each `.m18` file is one Link/02 module, except the segments. Link order is the m
 | `mtcore.m18` | PROC CORE0 and PROC COREEND, page-aligned | the core region: MTBREAK, MTYIELD, MTINIT, MTLINK, MTEXIT, MTRESOURCE, MTALLOC, MTPOOL, FARCALL, FRET, MTBANK |
 | `mtserv.m18` | PROC MTSERV | MTSTART, MTSTARTF, MTWAIT, MTTRAP |
 | `mtboot.m18` | PROC BOOT | start-up: SCRT, bank card on (bank 0), SEGFT cleared, pool, first task, 1854, RTC tick, interrupts on, then `APPMAIN` |
-| `mtstage.m18` | PROC STAGELOAD | stage-1 segment loader: staging slot to bank, function table to FTAREA, SEGFT |
+| `mtstage.m18` | PROC STAGELOAD | staging loader: checks a `.seg` header, copies it from its staging slot to its bank, zero-fills, relocates, copies the function table to FTAREA, fills SEGFT |
 | `demo.m18` | PROC APPMAIN | the design's acceptance demo (writers sharing the console, a beeper on Q) |
 | `stress.m18` | PROC APPMAIN | preemption stress test (two never-yielding tasks checking their registers) |
 | `segdemo.m18`, `segdefs.inc` | PROC APPMAIN | the bank demo: far calls (nested, absent, bad) and MTSTARTF tasks in two banks |
-| `seg1.m18`, `seg2.m18` | absolute, 8000 | segments 1 and 2: the same window addresses, banks 1 and 2 |
-| `hexstage.ps1` | | puts segment images at their staging slots in the image the PROM loads |
+| `segdemo.def`, `segdemo.lock` | | the demo's segments and functions for `mtdisk`, and the record of their published numbers |
+| `seg1.m18`, `seg2.m18` | PROC S1CODE, S2CODE | segments 1 and 2: relocatable, both loaded at 8000, in banks 1 and 2 |
+| `FARDEFS.INC`, `FT_SEG*.m18`, `END_SEG*.m18` | generated | written by `mtdisk gen` from `segdemo.def` (not in git) |
+| `hexstage.ps1` | | puts the `.seg` files at their staging slots in the image the PROM loads |
 
 The clock handler treats the pages from `CORE0` up to `COREEND` as the core region. Both
 are page-aligned PROCs, so the region stays whole pages after Link/02 shortens branches.
@@ -32,7 +34,7 @@ are page-aligned PROCs, so the region stays whole pages after Link/02 shortens b
 
 ```
 cd ..\..\emulator
-cargo build --release -p mol1802 -p asm1802
+cargo build --release -p mol1802 -p mtdisk
 cd ..\sample-code\mt1802
 nmake                     (build\mtdemo.hex, mtstress.hex, mtsegs.hex; nmake clean)
 ..\..\emulator\target\release\elf2-cli --config ..\..\emulator\config\mini.json --load build\mtdemo.hex --fast --no-stdin --cycles 3000000
@@ -43,7 +45,7 @@ nmake                     (build\mtdemo.hex, mtstress.hex, mtsegs.hex; nmake cle
 The demo's BEEPER task plays a short tune (C5, E5, G5, C6) on Q. The `mini.json` preset
 fits a speaker on Q: on the web page press **Sound**; on the command line add
 `--wav tune.wav` to record it.
-`mtsegs.hex` has no console output: its results are at 0060-0070 (`segdefs.inc`).
+`mtsegs.hex` has no console output: its results are at 0580-0590 (`segdefs.inc`).
 
 Tests: `cargo test -p mol1802 --test mt1802` (in `emulator`; needs Link/02).
 
@@ -55,10 +57,16 @@ Tests: `cargo test -p mol1802 --test mt1802` (in `emulator`; needs Link/02).
 - `FCALL fn` (macro in `mtdefs.inc`) is `SEP R4, DW V_FARCALL, DW fn`, with `fn` = segment
   in the high byte, function in the low byte. An absent segment is a NOP; a bad segment
   or function traps the task (`TRAPSEG`, `TRAPADR` = the inline word).
-- A segment image starts with its function table (bank 0, n, n entry words). Its numbers
-  live in `segdefs.inc`, which stands in for SEGTOOL's FARDEFS.INC (stage 2).
-- `STAGELOAD` copies each image from its staging slot to its bank. Stage 2 replaces the
-  staging slots and `hexstage.ps1` with images in raw CF sectors and a load list.
+- A segment is relocatable (the program-disk spec, `.kiro/specs/mt1802-enhancements`).
+  `segdemo.def` lists its functions; `mtdisk gen` writes `FARDEFS.INC` (the numbers) and
+  the `FT_` module (header "SG", version, segment, size, stored length, then the function
+  table of `<FUNC>_E` labels) and `END_` module linked around the segment's own objects;
+  `mtdisk link` links it with Link/02, checks the fixups by a second link one page
+  higher, and writes `build\<seg>.seg` (the image and its fixups). A function is added
+  at the end of its list and retired with `-`; `segdemo.lock` refuses a changed number.
+- `STAGELOAD` loads each `.seg` file from its staging slot into its bank, adding the
+  window page to each fixup. The CF loader (MTLOAD) replaces the staging slots and
+  `hexstage.ps1`.
 
 ## Differences from the design
 
@@ -87,4 +95,4 @@ Tests: `cargo test -p mol1802 --test mt1802` (in `emulator`; needs Link/02).
 
 - How the boot PROM enters the image: the reset entry at 0000 assumes P = 0 and
   R0 = 0000 (`DIS`, `DB 00`, `LBR BOOT`). If the PROM jumps with another P, change the entry.
-- Part 3 stage 2: the CF raw-sector loader and SEGTOOL.
+- The program disk: the CF driver, the disk image and MTLOAD (`tasks.md` 4-8).

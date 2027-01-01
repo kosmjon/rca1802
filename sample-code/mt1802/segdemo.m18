@@ -1,5 +1,6 @@
 ; SEGDEMO.M18: the bank and far-call demo (stage 1 of design Part 3). Loads segments 1
-; and 2 (the same window addresses, banks 1 and 2) from their staging slots, then:
+; and 2 (relocatable images from mtdisk link, both at 8000 in banks 1 and 2) from their
+; staging slots, then:
 ;   - far calls from common memory, a nested far call (segment 1 calls segment 2), and
 ;     a far call to an absent segment (a NOP), recording what each returned;
 ;   - two tasks started with MTSTARTF, one in each bank, that far-call each other's
@@ -8,6 +9,7 @@
 ; Results are at APPDATA (segdefs.inc); R_DONE is A5H at the end.
 ;
             INCLUDE "mtdefs.inc"
+            INCLUDE "FARDEFS.INC"
             INCLUDE "segdefs.inc"
 ;
             EXTRN STAGELOAD
@@ -75,10 +77,10 @@ WAITT:      @V_MTYIELD              ; wait for both bank tasks to end
 BADTASK:    FCALL S1_BAD
             RETN
 ;
-; The load list (mtstage.m18): segment, bank, window page, pages; staging address.
-SEGLIST:    DB SEG1, BANKON+1, 0x80, STAGEPAGES
+; The load list (mtstage.m18): segment, bank, window page; staging address.
+SEGLIST:    DB SEG_SEG1, BANKON+1, 0x80
             DW STAGE1
-            DB SEG2, BANKON+2, 0x80, STAGEPAGES
+            DB SEG_SEG2, BANKON+2, 0x80
             DW STAGE2
             DB 0xFF
             ENDP

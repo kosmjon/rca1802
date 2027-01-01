@@ -121,7 +121,7 @@ pub fn ft_module(def: &SystemDef, seg: &Segment) -> String {
         "segment number",
     ));
     out.push_str(&line("", "DW 0", "size: Link/02 -m writes it"));
-    out.push_str(&line("", "DW 0", "reserved"));
+    out.push_str(&line("", "DW 0", "stored length: mtdisk link writes it"));
     out.push_str(&line("", "DB 0", "bank: the loader writes it in the copy"));
     out.push_str(&line(
         "",
@@ -177,10 +177,15 @@ pub fn files(def: &SystemDef) -> Vec<(String, String)> {
 /// Write `text` to `path` unless the file already holds exactly that, so a makefile
 /// doesn't rebuild what didn't change. Returns whether the file was written.
 pub fn write_if_changed(path: &Path, text: &str) -> io::Result<bool> {
-    if std::fs::read(path).is_ok_and(|old| old == text.as_bytes()) {
+    write_if_changed_bytes(path, text.as_bytes())
+}
+
+/// [`write_if_changed`] for binary files.
+pub fn write_if_changed_bytes(path: &Path, data: &[u8]) -> io::Result<bool> {
+    if std::fs::read(path).is_ok_and(|old| old == data) {
         return Ok(false);
     }
-    std::fs::write(path, text)?;
+    std::fs::write(path, data)?;
     Ok(true)
 }
 

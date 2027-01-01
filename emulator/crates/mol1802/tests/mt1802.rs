@@ -10,9 +10,10 @@
 //!   go back to the pool.
 //! * `stress_tasks_are_preempted_without_losing_registers`: design 2.11 step 3. Two
 //!   tasks with slice 0 that never yield, checking D, DF and R7-RD on every pass.
-//! * `far_calls_and_tasks_reach_segments_in_their_banks`: design Part 3, stage 1. Two
-//!   segments at the same window addresses in banks 1 and 2, loaded by STAGELOAD from
-//!   staging slots; far calls (nested, absent, bad) and MTSTARTF tasks under preemption.
+//! * `far_calls_and_tasks_reach_segments_in_their_banks`: design Part 3, stage 1, with
+//!   the relocatable segments of the program-disk spec (mtdisk gen and link). Two
+//!   segments at 8000 in banks 1 and 2, loaded and relocated by STAGELOAD from staging
+//!   slots; far calls (nested, absent, bad) and MTSTARTF tasks under preemption.
 //! * `core_region_is_whole_pages_after_relaxation`: the clock handler's core test needs
 //!   CORE0 and COREEND page-aligned, whatever the linker's branch shortening did.
 use elf2::{Config, Event, Machine, Switch};
@@ -79,23 +80,23 @@ fn build(app: &str, tag: &str) -> Option<Image> {
     build_mods(&[app], &[], tag)
 }
 
-/// The data records of an Intel HEX file: (address, bytes).
-fn hex_data(text: &str) -> Vec<(u16, Vec<u8>)> {
-    let byte = |l: &str, i: usize| u8::from_str_radix(&l[i..i + 2], 16).unwrap();
-    text.lines()
-        .map(str::trim)
-        .filter(|l| l.starts_with(':') && &l[7..9] == "00")
-        .map(|l| {
-            let n = usize::from(byte(l, 1));
-            let addr = u16::from(byte(l, 3)) << 8 | u16::from(byte(l, 5));
-            (addr, (0..n).map(|i| byte(l, 9 + 2 * i)).collect())
-        })
-        .collect()
+/// Transpile and assemble `m.m18` in `dir` to `m.obj`, as the makefile does.
+fn object(dir: &Path, m: &str) -> PathBuf {
+    run_tool(
+        Command::new(env!("CARGO_BIN_EXE_mol1802"))
+            .arg("-r")
+            .arg("-o")
+            .arg(dir.join(format!("{m}.asm")))
+            .arg(dir.join(format!("{m}.m18"))),
+    );
+    dir.join(format!("{m}.obj"))
 }
 
 /// Build the Monitor with the application modules `apps` (linked after it, in order),
-/// and the absolute segment images `segs` (`mol1802 --assemble`, for the window at
-/// 8000) moved to their staging addresses, as hexstage.ps1 does in the makefile.
+/// and, with `segs`, the bank demo's segments: `mtdisk gen` and `link` on segdemo.def
+/// (its lock checked, not changed), each segment's `.seg` file at its staging address
+/// (`segs`: segment name, address), as the makefile and hexstage.ps1 do. The sources
+/// are copied to a scratch folder first, so the generated files never touch the tree.
 fn build_mods(apps: &[&str], segs: &[(&str, u16)], tag: &str) -> Option<Image> {
     let Some(link) = link02() else {
         eprintln!("skipped: Link/02 not found (set LINK02 or put link02 on PATH)");
@@ -104,21 +105,38 @@ fn build_mods(apps: &[&str], segs: &[(&str, u16)], tag: &str) -> Option<Image> {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../sample-code/mt1802");
     let dir = std::env::temp_dir().join(format!("mt1802-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(dir.join("build")).unwrap();
+    for e in std::fs::read_dir(&src).unwrap() {
+        let p = e.unwrap().path();
+        let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("");
+        let generated = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("FT_") || n.starts_with("END_") || n == "FARDEFS.INC");
+        if ["m18", "inc", "def", "lock"].contains(&ext) && !generated {
+            std::fs::copy(&p, dir.join(p.file_name().unwrap())).unwrap();
+        }
+    }
+    let sys = mtdisk::def::load(&dir.join("segdemo.def")).unwrap();
+    let lock_path = dir.join("segdemo.lock");
+    let lock = mtdisk::lock::parse(
+        "segdemo.lock",
+        &std::fs::read_to_string(&lock_path).unwrap(),
+    )
+    .unwrap();
+    if let Err(e) = mtdisk::lock::check(&sys, &lock, "segdemo.lock", false) {
+        panic!("segdemo.def breaks its lock: {e:?}");
+    }
+    for (name, text) in mtdisk::gen::files(&sys) {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
     let mut objs = Vec::new();
     for m in MONITOR.iter().chain(apps) {
-        run_tool(
-            Command::new(env!("CARGO_BIN_EXE_mol1802"))
-                .arg("-r")
-                .arg("-o")
-                .arg(dir.join(format!("{m}.asm")))
-                .arg(src.join(format!("{m}.m18"))),
-        );
-        objs.push(dir.join(format!("{m}.obj")));
+        objs.push(object(&dir, m));
     }
     let hex = dir.join("image.hex");
     run_tool(
-        Command::new(link)
+        Command::new(&link)
             .args(["-i", "-be", "-r", "-S", "-o"])
             .arg(&hex)
             .args(&objs),
@@ -128,22 +146,27 @@ fn build_mods(apps: &[&str], segs: &[(&str, u16)], tag: &str) -> Option<Image> {
         sym: std::fs::read_to_string(dir.join("image.sym")).unwrap(),
         staged: Vec::new(),
     };
-    for &(s, stage) in segs {
-        run_tool(
-            Command::new(env!("CARGO_BIN_EXE_mol1802"))
-                .arg("--assemble")
-                .arg("-o")
-                .arg(dir.join(format!("{s}.asm")))
-                .arg(src.join(format!("{s}.m18"))),
-        );
-        let text = std::fs::read_to_string(dir.join(format!("{s}.hex"))).unwrap();
-        for (addr, bytes) in hex_data(&text) {
-            assert!(
-                addr >= 0x8000,
-                "{s}: data at {addr:04X} is below the window"
-            );
-            image.staged.push((addr - 0x8000 + stage, bytes));
+    for &(name, stage) in segs {
+        let seg = sys.segment(name).unwrap();
+        let build = dir.join("build");
+        for m in [format!("FT_{name}"), format!("END_{name}")] {
+            let obj = object(&dir, &m);
+            std::fs::rename(&obj, build.join(obj.file_name().unwrap())).unwrap();
         }
+        for o in &seg.objects {
+            let stem = o.file_stem().unwrap().to_str().unwrap();
+            let obj = object(&dir, stem);
+            std::fs::rename(&obj, sys.resolve(o)).unwrap();
+        }
+        let img = mtdisk::link::link_segment(&sys, seg, &build, &link)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let file = img.seg_file();
+        assert!(
+            file.len() <= 0x800,
+            "{name}: {} bytes, more than its slot",
+            file.len()
+        );
+        image.staged.push((stage, file));
     }
     let _ = std::fs::remove_dir_all(&dir);
     Some(image)
@@ -307,7 +330,7 @@ fn stress_tasks_are_preempted_without_losing_registers() {
 fn far_calls_and_tasks_reach_segments_in_their_banks() {
     let Some(img) = build_mods(
         &["mtstage", "segdemo"],
-        &[("seg1", 0x6000), ("seg2", 0x6800)],
+        &[("SEG1", 0x6000), ("SEG2", 0x6800)],
         "segs",
     ) else {
         return;
@@ -351,8 +374,8 @@ fn far_calls_and_tasks_reach_segments_in_their_banks() {
     // Each task's stack page went back to the pool (the trapped one keeps its page).
     assert_eq!(m.peek(PLCOUNT, 1)[0], POOL_PAGES - 1, "free pages");
     // Segments 1 and 2 sit at the same addresses, in their own banks.
-    assert_eq!(m.peek_bank(1, 0x8008, 1)[0], 0xB1);
-    assert_eq!(m.peek_bank(2, 0x8008, 1)[0], 0xB2);
+    assert_eq!(m.peek_bank(1, 0x8010, 1)[0], 0xB1);
+    assert_eq!(m.peek_bank(2, 0x8010, 1)[0], 0xB2);
 }
 
 #[test]

@@ -17,6 +17,8 @@
 //!
 //! `--force` accepts every change and writes the lock to match SYSTEM.DEF.
 
+use std::path::{Path, PathBuf};
+
 use crate::def::{parse_number, DefError, SystemDef};
 
 /// One published function.
@@ -202,12 +204,22 @@ pub fn check(
     }
 }
 
+/// The lock beside a definition file: its name with `.LOCK` (`.lock` when the
+/// definition's extension is lower case).
+pub fn default_path(def: &Path) -> PathBuf {
+    let lower = def
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.chars().any(|c| c.is_ascii_lowercase()));
+    def.with_extension(if lower { "lock" } else { "LOCK" })
+}
+
 /// The lock file's text, in number order.
 pub fn text(lock: &Lock) -> String {
     let mut entries = lock.entries.clone();
     entries.sort_by_key(|e| e.number);
     let mut out = String::from(
-        "; SYSTEM.LOCK: every published function number, written by mtdisk gen.\n\
+        "; The lock: every published function number, written by mtdisk gen.\n\
          ; Keep it in version control; do not edit.\n",
     );
     for e in entries {
@@ -243,7 +255,7 @@ mod tests {
         let l = locked("ED_INSERT ED_DELETE");
         assert_eq!(
             text(&l),
-            "; SYSTEM.LOCK: every published function number, written by mtdisk gen.\n\
+            "; The lock: every published function number, written by mtdisk gen.\n\
                               ; Keep it in version control; do not edit.\n\
                               ED_INSERT 0C00h\nED_DELETE 0C01h\n"
         );
@@ -255,6 +267,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(more.by_name("ED_FIND").map(|e| e.number), Some(0x0C02));
+    }
+
+    #[test]
+    fn the_lock_is_named_after_the_definition() {
+        assert_eq!(
+            default_path(Path::new("x/SYSTEM.DEF")),
+            Path::new("x/SYSTEM.LOCK")
+        );
+        assert_eq!(
+            default_path(Path::new("segdemo.def")),
+            Path::new("segdemo.lock")
+        );
     }
 
     #[test]

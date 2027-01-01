@@ -1,53 +1,55 @@
-; SEG1.M18: segment 1 of the bank demo, in bank 1 at 8000. Absolute code (ORG mode),
-; assembled on its own: it reaches the Monitor through the jump table and other
-; segments through FCALL, and knows no bank number. The image starts with its function
-; table (design 3.13); the loader copies the table to common memory.
+; SEG1.M18: segment 1 of the bank demo, in bank 1. A relocatable segment (design.md
+; stage 2): mtdisk link puts FT_SEG1 (its header and function table) first and END_SEG1
+; last, so this PROC's addresses are relocated wherever the loader puts it. It reaches
+; the Monitor through the jump table and other segments through FCALL, and knows no
+; bank number.
 ;
             INCLUDE "mtdefs.inc"
+            INCLUDE "FARDEFS.INC"
             INCLUDE "segdefs.inc"
 ;
-            ORG 0x8000
+            PUBLIC S1_ADD_E
+            PUBLIC S1_CHAIN_E
+            PUBLIC S1_TASK_E
 ;
-            DB 0x00                 ; bank: the loader writes it into the copy
-            DB 3                    ; functions
-            DW S1ADDF, S1CHAINF, S1TASKF
-SIG:        DB SIG1                 ; at SEGSIG: which bank is in the window
+            PROC S1CODE
+SIG:        DB SIG1                 ; which bank is in the window (SEGSIG at 8000)
 ;
-; S1ADDF (S1_ADD): add one.
+; S1_ADD_E (S1_ADD): add one.
 ; Entry:  D = a byte
-; Exit:   D = D + 1, R8 -> SEGSIG, R8.0 = this segment's signature
+; Exit:   D = D + 1, R8 -> SIG, R8.0 = this segment's signature
 ; Uses:   R8, M(R2)
 ;
-S1ADDF:     D+1:(R2)
-            SEGSIG:R8
+S1_ADD_E:   D+1:(R2)
+            SIG:R8
             (R8):R8.0
             (R2):D
             RETN
 ;
-; S1CHAINF (S1_CHAIN): a nested far call. Reads this segment's signature after it, so
-; a far call that did not restore bank 1 shows here.
+; S1_CHAIN_E (S1_CHAIN): a nested far call. Reads this segment's signature after it,
+; so a far call that did not restore bank 1 shows here.
 ; Entry:  D = a byte
 ; Exit:   D = D XOR 5AH (from S2_XOR), R9.0 = segment 2's signature, R8.1 = this
 ;         segment's signature after the call
 ; Uses:   R8, R9, M(R2)
 ;
-S1CHAINF:   FCALL S2_XOR
+S1_CHAIN_E: FCALL S2_XOR
             D:(R2)
-            SEGSIG:R8
+            SIG:R8
             (R8):R8.1
             (R2):D
             RETN
 ;
-; S1TASKF (S1_TASK): a task started with MTSTARTF. Each pass checks the window shows
+; S1_TASK_E (S1_TASK): a task started with MTSTARTF. Each pass checks the window shows
 ; bank 1, far-calls segment 2, and checks again. The clock switches it out (slice 0)
 ; between and inside passes, to and from tasks in other banks.
 ; Entry:  R8 -> its record: errors, passes (high, low), done
 ; Exit:   done := 1, to MTEXIT
 ; Uses:   R7, RD, RF
 ;
-S1TASKF:    R8:RF
+S1_TASK_E:  R8:RF
             TASKPASSES:RD
-S1LOOP:     SEGSIG:R7
+S1LOOP:     SIG:R7
             (R7):D
             D<>SIG1? //{
                 (RF)+1:(RF)         ; the wrong bank
@@ -57,7 +59,7 @@ S1LOOP:     SEGSIG:R7
             D<>#4A? //{
                 (RF)+1:(RF)         ; a wrong result
             }
-            SEGSIG:R7
+            SIG:R7
             (R7):D
             D<>SIG1? //{
                 (RF)+1:(RF)         ; bank 1 not restored
@@ -73,3 +75,4 @@ S1LOOP:     SEGSIG:R7
             RF+=3
             1:(RF)                  ; done
             RETN
+            ENDP

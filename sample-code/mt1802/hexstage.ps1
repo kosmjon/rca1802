@@ -1,56 +1,45 @@
-# hexstage.ps1: merge segment images into a Monitor image, at their staging slots.
+# hexstage.ps1: merge segment files into a Monitor image, at their staging slots.
 #
-# A segment is assembled for the bank window (8000 up), but the boot PROM or the
-# emulator loads one HEX file into common RAM. This moves each segment's data records
-# from Base to its staging address and appends them to the main image; STAGELOAD
-# (mtstage.m18) copies them into their banks at run time. Stage 2 replaces this with
-# images on the CompactFlash card.
+# The boot PROM or the emulator loads one HEX file into common RAM. This appends each
+# segment's .seg file (mtdisk link: a relocatable image and its fixups) to the main
+# image as data records at its staging address; STAGELOAD (mtstage.m18) loads them into
+# their banks at run time. The program disk (CF) replaces this.
 #
-#   powershell -File hexstage.ps1 -Out out.hex -Main main.hex -Seg a.hex,b.hex -At 2000,3000
+#   powershell -File hexstage.ps1 -Out out.hex -Main main.hex -Seg a.seg,b.seg -At 6000,6800
 #
-# -Seg and -At are comma-separated lists of the same length; -At is hex.
+# -Seg and -At are comma-separated lists of the same length; -At and -Slot are hex.
+# Each file must fit in its slot (-Slot bytes, 800 by default).
 param(
     [Parameter(Mandatory)][string]$Out,
     [Parameter(Mandatory)][string]$Main,
     [Parameter(Mandatory)][string]$Seg,
     [Parameter(Mandatory)][string]$At,
-    [string]$Base = '8000'
+    [string]$Slot = '800'
 )
 $ErrorActionPreference = 'Stop'
-
-function Read-Data([string]$path) {
-    # The data records (type 00) of an Intel HEX file: address and bytes.
-    foreach ($line in Get-Content $path) {
-        $l = $line.Trim()
-        if (-not $l.StartsWith(':')) { continue }
-        $n = [Convert]::ToInt32($l.Substring(1, 2), 16)
-        $type = [Convert]::ToInt32($l.Substring(7, 2), 16)
-        if ($type -ne 0) { continue }
-        $addr = [Convert]::ToInt32($l.Substring(3, 4), 16)
-        $bytes = for ($i = 0; $i -lt $n; $i++) { [Convert]::ToByte($l.Substring(9 + 2 * $i, 2), 16) }
-        [pscustomobject]@{ Addr = $addr; Bytes = [byte[]]@($bytes) }
-    }
-}
-
 function Format-Record([int]$addr, [byte[]]$bytes) {
     $sum = $bytes.Count + ($addr -shr 8) + ($addr -band 0xFF)
     foreach ($b in $bytes) { $sum += $b }
     $check = (0x100 - ($sum -band 0xFF)) -band 0xFF
     ':{0:X2}{1:X4}00{2}{3:X2}' -f $bytes.Count, $addr, (($bytes | ForEach-Object { '{0:X2}' -f $_ }) -join ''), $check
 }
-
 $segs = $Seg -split ','
 $ats = $At -split ','
 if ($segs.Count -ne $ats.Count) { throw "-Seg and -At must list the same number of items" }
-$window = [Convert]::ToInt32($Base, 16)
-
+$max = [Convert]::ToInt32($Slot, 16)
 $records = [System.Collections.Generic.List[string]]::new()
-foreach ($r in Read-Data $Main) { $records.Add((Format-Record $r.Addr $r.Bytes)) }
+foreach ($line in Get-Content $Main) {
+    $l = $line.Trim()
+    # Keep the data records; the end record goes after the segments.
+    if ($l.StartsWith(':') -and $l.Substring(7, 2) -eq '00') { $records.Add($l) }
+}
 for ($k = 0; $k -lt $segs.Count; $k++) {
     $stage = [Convert]::ToInt32($ats[$k], 16)
-    foreach ($r in Read-Data $segs[$k]) {
-        if ($r.Addr -lt $window) { throw "$($segs[$k]): data at $('{0:X4}' -f $r.Addr) is below the window ($Base)" }
-        $records.Add((Format-Record ($r.Addr - $window + $stage) $r.Bytes))
+    $data = [IO.File]::ReadAllBytes((Resolve-Path $segs[$k]))
+    if ($data.Length -gt $max) { throw "$($segs[$k]): $($data.Length) bytes do not fit a $Slot-byte slot" }
+    for ($i = 0; $i -lt $data.Length; $i += 16) {
+        $n = [Math]::Min(16, $data.Length - $i)
+        $records.Add((Format-Record ($stage + $i) ([byte[]]$data[$i..($i + $n - 1)])))
     }
 }
 $records.Add(':00000001FF')

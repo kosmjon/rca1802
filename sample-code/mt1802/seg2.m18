@@ -1,35 +1,36 @@
-; SEG2.M18: segment 2 of the bank demo, in bank 2 at 8000: the same addresses as
-; segment 1, in another bank. See seg1.m18.
+; SEG2.M18: segment 2 of the bank demo, in bank 2: loaded at the same window address
+; as segment 1, in another bank. See seg1.m18.
 ;
             INCLUDE "mtdefs.inc"
+            INCLUDE "FARDEFS.INC"
             INCLUDE "segdefs.inc"
 ;
-            ORG 0x8000
+            PUBLIC S2_XOR_E
+            PUBLIC S2_TASK_E
+            PUBLIC S2_NOP_E
 ;
-            DB 0x00                 ; bank: the loader writes it into the copy
-            DB 3                    ; functions
-            DW S2XORF, S2TASKF, S2NOPF
-SIG:        DB SIG2                 ; at SEGSIG
+            PROC S2CODE
+SIG:        DB SIG2                 ; which bank is in the window (SEGSIG at 8000)
 ;
-; S2XORF (S2_XOR): XOR with 5AH.
+; S2_XOR_E (S2_XOR): XOR with 5AH.
 ; Entry:  D = a byte
-; Exit:   D = D XOR 5AH, R9 -> SEGSIG, R9.0 = this segment's signature
+; Exit:   D = D XOR 5AH, R9 -> SIG, R9.0 = this segment's signature
 ; Uses:   R9, M(R2)
 ;
-S2XORF:     D^#5A:(R2)
-            SEGSIG:R9
+S2_XOR_E:   D^#5A:(R2)
+            SIG:R9
             (R9):R9.0
             (R2):D
             RETN
 ;
-; S2TASKF (S2_TASK): as S1_TASK, checking bank 2 and far-calling S1_ADD.
+; S2_TASK_E (S2_TASK): as S1_TASK, checking bank 2 and far-calling S1_ADD.
 ; Entry:  R8 -> its record: errors, passes (high, low), done
 ; Exit:   done := 1, to MTEXIT
 ; Uses:   R7, R8, RD, RF
 ;
-S2TASKF:    R8:RF
+S2_TASK_E:  R8:RF
             TASKPASSES:RD
-S2LOOP:     SEGSIG:R7
+S2LOOP:     SIG:R7
             (R7):D
             D<>SIG2? //{
                 (RF)+1:(RF)         ; the wrong bank
@@ -39,7 +40,7 @@ S2LOOP:     SEGSIG:R7
             D<>#42? //{
                 (RF)+1:(RF)         ; a wrong result
             }
-            SEGSIG:R7
+            SIG:R7
             (R7):D
             D<>SIG2? //{
                 (RF)+1:(RF)         ; bank 2 not restored
@@ -56,5 +57,10 @@ S2LOOP:     SEGSIG:R7
             1:(RF)                  ; done
             RETN
 ;
-; S2NOPF (S2_NOP): returns at once.
-S2NOPF:     RETN
+; S2_NOP_E (S2_NOP): returns at once.
+; Entry:  -
+; Exit:   -
+; Uses:   -
+;
+S2_NOP_E:   RETN
+            ENDP

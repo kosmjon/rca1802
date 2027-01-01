@@ -102,7 +102,7 @@ An image on the disk, after `mtdisk link`, all values big-endian:
 +2   1   format version, 1
 +3   1   segment number
 +4   2   size: bytes of code and data (Link/02 -m writes this field)
-+6   2   reserved, 0
++6   2   stored length: the bytes on the disk (mtdisk link writes it, after the check)
 +8   ... function table (DESIGN 3.3): bank 0, n, n entry addresses (0 = empty slot)
 ...      code and data, up to +size
 ```
@@ -190,7 +190,12 @@ covers trailing `DS` space: stage 0.3):
    difference of addresses, an address split other than high and low byte), or a link
    whose layout changed with the base.
 
-The `.seg` file: the header and image (stored length) followed by the fixup list.
+The `.seg` file: the header and image (stored length) followed by the fixup list. Link/02
+lists fixups in the order it resolved them; `mtdisk` sorts them. The stored length goes in
+the header at +6, so a loader reading a `.seg` file (the staging loader, a RAM source)
+finds the fixup list without the catalog. An absolute (ORG) module in a segment fails the
+check link, because it does not move with the PROCs; asm1802 already refuses arithmetic on
+an address's high or low byte in object mode.
 
 ### Disk layout (`image`)
 

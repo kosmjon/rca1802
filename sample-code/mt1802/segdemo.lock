@@ -1,0 +1,9 @@
+; The lock: every published function number, written by mtdisk gen.
+; Keep it in version control; do not edit.
+S1_ADD 0100h
+S1_CHAIN 0101h
+S1_TASK 0102h
+S2_XOR 0200h
+S2_TASK 0201h
+S2_NOP 0202h
+SEG5_ANY 0500h

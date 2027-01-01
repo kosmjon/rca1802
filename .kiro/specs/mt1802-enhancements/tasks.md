@@ -50,15 +50,21 @@ message.
     change. Test that the generated modules assemble with mol1802. (S)
     - _Requirements: 2.1, 2.2, 3.2_
 
-- [ ] 3. Segment images (stages 2-3)
-  - [ ] 3.1 `link`: the `-m` link (image, size, fixups), the one-page-higher check link
+- [x] 3. Segment images (stages 2-3)
+  - [x] 3.1 `link`: the `-m` link (image, size, fixups), the one-page-higher check link
     (same length; differing bytes exactly the fixups, each by 1), the END PROC, stored
     length. Test with a three-module segment with trailing `DS` (Link/02 present; skipped
     otherwise), and that a computed address difference is refused. (M)
     - _Requirements: 2.1, 2.2, 2.3, 2.4_
-  - [ ] 3.2 Convert `seg1.m18`/`seg2.m18` to relocatable segments (PROCs, `_E` entry
+    - Done: the stored length is also written in the header at +6. asm1802 refuses
+      arithmetic on an address byte itself; the check link's test is an ORG module
+      inside a segment.
+  - [x] 3.2 Convert `seg1.m18`/`seg2.m18` to relocatable segments (PROCs, `_E` entry
     labels) built by `mtdisk link`. (S)
     - _Requirements: 2.1_
+    - Done: `segdemo.def` and `segdemo.lock`. STAGELOAD now loads `.seg` files
+      (header check, zero fill, relocation), and the emulator test builds them with the
+      mtdisk library.
 
 - [ ] 4. CF driver (stage 4)
   - [ ] 4.1 `mtcf.m18`: MTSECRD with DMA and PIO, DMALOCK, MTYIELD waits, timeouts,

@@ -4,15 +4,19 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use mtdisk::{def, gen, lock, DefError};
+use mtdisk::{def, gen, link, lock, DefError};
 
 const USAGE: &str = "\
 usage:
   mtdisk gen  SYSTEM.DEF [-o DIR] [--lock FILE] [--force]
       check SYSTEM.DEF and its lock; write FARDEFS.INC, FT_<seg>.m18 and
       END_<seg>.m18 into DIR (default: the current folder), each only if it changed,
-      and add new functions to the lock (default: SYSTEM.LOCK beside SYSTEM.DEF).
+      and add new functions to the lock (default: SYSTEM.DEF's name with .LOCK).
       --force accepts changed and missing numbers and rewrites the lock.
+  mtdisk link SYSTEM.DEF [-b BUILDDIR]
+      link each present segment with Link/02 (FT_<seg>.obj and END_<seg>.obj from
+      BUILDDIR, default the current folder), check its fixups by a second link one
+      page higher, and write BUILDDIR\\<seg>.seg
   mtdisk list SYSTEM.DEF
       every segment and function with its number";
 
@@ -64,7 +68,7 @@ fn run_gen(a: GenArgs) -> ExitCode {
         Ok(d) => d,
         Err(e) => return fail(&e),
     };
-    let lock_path = a.lock.unwrap_or_else(|| sys.dir.join("SYSTEM.LOCK"));
+    let lock_path = a.lock.unwrap_or_else(|| lock::default_path(&a.def));
     let lock_name = lock_path.display().to_string();
     let old = match std::fs::read_to_string(&lock_path) {
         Ok(t) => match lock::parse(&lock_name, &t) {
@@ -99,6 +103,59 @@ fn run_gen(a: GenArgs) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn run_link(args: &[String]) -> ExitCode {
+    let mut def_path = None;
+    let mut build = PathBuf::from(".");
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-b" => match it.next() {
+                Some(b) => build = b.into(),
+                None => return usage("-b needs a folder"),
+            },
+            s if s.starts_with('-') => return usage(&format!("unknown option `{s}`")),
+            s if def_path.is_none() => def_path = Some(PathBuf::from(s)),
+            s => return usage(&format!("unexpected `{s}`")),
+        }
+    }
+    let Some(def_path) = def_path else {
+        return usage("link needs SYSTEM.DEF");
+    };
+    let sys = match def::load(&def_path) {
+        Ok(d) => d,
+        Err(e) => return fail(&e),
+    };
+    let link02 = link::find_link02(&sys);
+    let mut errors = Vec::new();
+    for seg in sys.present() {
+        match link::link_segment(&sys, seg, &build, &link02) {
+            Ok(img) => {
+                let out = build.join(format!("{}.seg", seg.name));
+                match gen::write_if_changed_bytes(&out, &img.seg_file()) {
+                    Ok(_) => println!(
+                        "{}: {:04X}h bytes, {:04X}h stored, {} fixups -> {}",
+                        seg.name,
+                        img.size(),
+                        img.stored,
+                        img.fixups.len(),
+                        out.display()
+                    ),
+                    Err(e) => {
+                        eprintln!("{}: {e}", out.display());
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            Err(e) => errors.extend(e),
+        }
+    }
+    if errors.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        fail(&errors)
+    }
+}
+
 fn run_list(args: &[String]) -> ExitCode {
     let [path] = args else {
         return usage("list needs SYSTEM.DEF");
@@ -119,6 +176,7 @@ fn main() -> ExitCode {
             Ok(a) => run_gen(a),
             Err(m) => usage(&m),
         },
+        Some("link") => run_link(&args[1..]),
         Some("list") => run_list(&args[1..]),
         Some("-h" | "--help") => {
             println!("{USAGE}");
