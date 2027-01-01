@@ -426,6 +426,27 @@ then `MTLOAD`, `MTDROP`, `MTSEGINFO`, `MTPUTC` (D = a character; waits for the 1
 system resource bytes in the globals; a task that wants whole lines on the console takes
 `CONLOCK` around them (as the demo does today).
 
+## One bank: the Expander-RTC card's RAM (added after stage 7)
+
+The kit may have no bank card. One image serves both machines: BOOT finds the window's
+memory and sets `MTMEM` and `LDBANKS`.
+
+1. Clear `LDMAP` and `SEGPG` (3000-30FF): RAM holds anything after power-up.
+2. Bank card: enable it (port 1, write-once), write 55H in bank 1 and AAH in bank 2 at
+   8000, read both back. If both hold: `MEM_BANKCARD`, `LDBANKS` = FEH.
+3. Otherwise the Expander RAM: group 1, `OUT P_RTC` 81H (MEMWR on), group 0; test 8000.
+   If it is RAM: `MEM_EXPANDER`, `LDBANKS` = 02H (bank 1; the latch writes to port 1
+   reach nothing, so port 1 stays free). Then every window page that is not RAM is
+   marked used in bank 1's map.
+4. Otherwise MEMWR off, `MEM_NONE`, `LDBANKS` = 0: no segment loads.
+5. Bank 0 in the window.
+
+Jumpers: high half, disabled at reset (the ROM must be visible to boot), split 4K from
+the top with the RAM over the split (RAM 8000-EFFF). The split is required by the
+Mini/ROM: its RAM probe enables this memory and tests pages from 4000 up until one is
+not RAM, and with 64K of RAM it never ends. Presets `mini-exp.json` and
+`mini-exp-rom.json`.
+
 ## Testing (R9)
 
 | Test | Where |

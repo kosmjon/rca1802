@@ -526,8 +526,8 @@ LDFORBID:   @LDISIN
 LFBNONE:    RETN
 ;
 ; LDPLACE: choose a bank and the lowest run of free pages, and mark them (first fit).
-; The banks are LDBANKS (0: banks 1-7), never bank 0; the hint's bank only, if the
-; entry has one; none in LDFORB.
+; The banks are LDBANKS, never bank 0; the hint's bank only, if the entry has one;
+; none in LDFORB.
 ; Entry:  MINE = the entry, LDFORB
 ; Exit:   DF = 0: LDBANK, LDSTART, LDPAGES, the pages marked. DF = 1: D = LD_NOROOM
 ; Uses:   R7, R8, RA, RB, RC
@@ -547,10 +547,8 @@ LPWHOLE:    GLO RB
             GLO RB
             STR RA
             LDBANKS:RA
-            LDN RA
-            LBNZ LPSET
-            LDI 0xFE                ; banks 1-7
-LPSET:      ANI 0xFE
+            LDN RA                  ; the banks BOOT found (or the application set)
+            ANI 0xFE                ; never bank 0
             PHI RB                  ; RB.1 = the banks allowed
             MFLAGS:RA
             LDN RA

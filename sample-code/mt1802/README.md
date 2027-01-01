@@ -21,7 +21,7 @@ Each `.m18` file is one Link/02 module. Link order is the makefile's.
 | `mtserv.m18` | PROC MTSERV | MTSTART, MTSTARTF, MTWAIT, MTPUTC, MTPUTS, MTTRAP |
 | `mtcf.m18` | PROC MTCF | MTSECRD: read a CF sector by DMA (or PIO when `CFPIO` is set), serialized by `DMALOCK`, waiting with MTYIELD |
 | `mtload.m18` | PROC LOADER | the segment loader: MTLOAD, MTDROP, MTSEGINFO, MTBOOTLD; CF and RAM sources |
-| `mtboot.m18` | PROC BOOT | start-up: SCRT, bank card on (bank 0), SEGFT cleared, pool, first task, 1854, RTC tick, interrupts on, the boot disk's segments (MTBOOTLD on `BOOTSRC`), then `APPMAIN` |
+| `mtboot.m18` | PROC BOOT | start-up: SCRT, loader map cleared, the window's memory found (bank card, Expander RAM or none; bank 0 in the window), SEGFT cleared, pool, first task, 1854, RTC tick, interrupts on, the boot disk's segments (MTBOOTLD on `BOOTSRC`), then `APPMAIN` |
 | `mtboot0.m18` | ORG 0100 and PROC BOOT0, linked alone | the program disk's boot sector (LBA 0): catalog and system image with the ROM's `f_ideread`, then into BOOT |
 | `demo.m18` | PROC APPMAIN | the design's acceptance demo (writers sharing the console under `CONLOCK`, a beeper on Q) |
 | `stress.m18` | PROC APPMAIN | preemption stress test (two never-yielding tasks checking their registers) |
@@ -73,7 +73,16 @@ boot tests also need `reference/mini/mini.bin`) and `cargo test -p mtdisk`.
 - Segments are relocatable and live on the program disk. BOOT loads the "boot" ones,
   largest first; a program loads the others with `MTLOAD` (R9 = `BOOTSRC`, the boot
   disk) and drops them with `MTDROP`. The loader places each in the first bank with
-  room (`LDBANKS`, default banks 1-7), honouring `bank` and `apart` hints.
+  room (`LDBANKS`: BOOT sets banks 1-7 with the bank card, bank 1 alone with the
+  Expander card's RAM), honouring `bank` and `apart` hints.
+- **Without the bank card** the same image runs with one bank, the Expander-RTC card's
+  32K RAM (BOOT finds which, and sets `MTMEM`). Jumper that RAM to the high half,
+  disabled at reset, split 4K from the top with the RAM over the split: RAM 8000-EFFF,
+  the ROM's F000-FFFF still there. The split is needed because the Mini/ROM's RAM probe
+  runs up from 4000 until a page is not RAM; with RAM in all 64K it never ends and the
+  banner stops after the `RTC:` line. BOOT marks the window pages that are not RAM as
+  used, so segments go in 8000-EFFF. Keep port 1 free: the far calls still write the
+  bank latch there. Presets: `mini-exp.json`, `mini-exp-rom.json`.
 - Tasks that want whole lines on the console take `CONLOCK` around them; `MTPUTC` and
   `MTPUTS` do not take it themselves.
 

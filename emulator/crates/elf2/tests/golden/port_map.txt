@@ -94,6 +94,38 @@ OUT 5: -
 OUT 6: -
 OUT 7: -
 
+# config/mini-exp-rom.json
+INP 1: ret=69
+INP 2: ret=6A
+INP 3: ret=00
+INP 4: ret=6C
+INP 5: ret=60
+INP 6: ret=00
+INP 7: ret=D0
+OUT 1: -
+OUT 2: -
+OUT 3: -
+OUT 4: -
+OUT 5: -
+OUT 6: -
+OUT 7: -
+
+# config/mini-exp.json
+INP 1: ret=69
+INP 2: ret=6A
+INP 3: ret=00
+INP 4: ret=6C
+INP 5: ret=60
+INP 6: ret=00
+INP 7: ret=D0
+OUT 1: -
+OUT 2: -
+OUT 3: -
+OUT 4: -
+OUT 5: -
+OUT 6: -
+OUT 7: -
+
 # config/mini-rom.json
 INP 1: ret=69
 INP 2: ret=6A

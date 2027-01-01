@@ -145,3 +145,10 @@ message.
   - [x] 8.3 `PROGRAM-DISK.md` (formats, SYSTEM.DEF, the tool, writing a real card) and the
     README. (S)
     - _Requirements: 9.3_
+
+- [x] 9. One bank: the Expander-RTC card's RAM instead of the bank card (design "One bank")
+  - Done: BOOT clears LDMAP/SEGPG, finds the bank card, the Expander RAM or neither
+    (MTMEM, LDBANKS), and marks non-RAM window pages used. Presets mini-exp.json and
+    mini-exp-rom.json (high half, disabled at reset, split 4K from the top, RAM over).
+    Tests: the_expander_ram_is_one_bank, the_rom_boots_the_expander_configuration,
+    with_no_ram_in_the_window_no_segment_loads, the_demo_runs_on_the_expander_configuration.

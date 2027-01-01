@@ -240,11 +240,26 @@ fn symbol(img: &Image, name: &str) -> u16 {
 }
 
 fn machine(img: &Image) -> Machine {
-    let json = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/mini.json"),
+    machine_on(img, "mini.json")
+}
+
+/// A preset's JSON (emulator/config).
+fn preset(file: &str) -> String {
+    std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../config")
+            .join(file),
     )
-    .unwrap();
-    let mut m = Machine::new(Config::from_json(&json).unwrap()).unwrap();
+    .unwrap()
+}
+
+/// The image loaded on a preset (emulator/config), run from 0000.
+fn machine_on(img: &Image, file: &str) -> Machine {
+    machine_json(img, &preset(file))
+}
+
+fn machine_json(img: &Image, json: &str) -> Machine {
+    let mut m = Machine::new(Config::from_json(json).unwrap()).unwrap();
     m.load_hex(&img.hex).unwrap();
     m.set_switch(Switch::Run, true);
     m
@@ -559,6 +574,8 @@ const LDMAP: u16 = 0x3000;
 const SEGPG: u16 = 0x3080;
 const LOADLOCK: u16 = 0x0557;
 const BOOTSRC: u16 = 0x0559;
+const LDBANKS: u16 = 0x0558;
+const MTMEM: u16 = 0x0562;
 /// ldtest.m18's RAMDISK.
 const RAMDISK: u16 = 0x4000;
 
@@ -753,12 +770,127 @@ fn a_direct_load_boot_loads_the_boot_segments() {
         vec![0; 5],
         "BOOTSRC: the CF card from LBA 0"
     );
+    assert_eq!(m.peek(MTMEM, 1)[0], 1, "MTMEM: the bank card");
+    assert_eq!(m.peek(LDBANKS, 1)[0], 0xFE, "LDBANKS: banks 1-7");
+}
+
+/// The one-bank tests' disk: two boot segments, no hints (the Expander RAM is one bank).
+const ONE_BANK_DEF: &str = "\
+segment 01h SEG1 boot
+  objects build\\seg1.obj
+  functions S1_ADD S1_CHAIN S1_TASK
+segment 02h SEG2 boot
+  objects build\\seg2.obj
+  functions S2_XOR S2_TASK S2_NOP
+";
+
+/// After a one-bank boot: both segments in bank 1, SEG1 (the larger) at page 0 and SEG2
+/// at page 1, and bltest's far calls answered.
+fn check_one_bank(m: &Machine, console: &str) {
+    let r = m.peek(APPDATA, 7);
+    assert_eq!(r[6], 0xA5, "bltest finished: {r:02X?}\nconsole:\n{console}");
+    assert_eq!(m.peek(MTMEM, 1)[0], 2, "MTMEM: the Expander RAM");
+    assert_eq!(&r[2..4], [0x42, 0xB1], "S1_ADD in SEG1");
+    assert_eq!(&r[4..6], [0x4A, 0xB2], "S2_XOR in SEG2");
+    assert_eq!(m.peek(FTAREA, 1)[0], 0x81, "SEG1 in bank 1");
+    assert_eq!(m.peek(FTAREA + 8, 1)[0], 0x81, "SEG2 in bank 1 too");
+    assert_eq!(
+        m.peek(SEGPG + 1, 2),
+        vec![0, 1],
+        "SEG1 at page 0, SEG2 at page 1"
+    );
+    // The Expander RAM holds them: SEG2's header at 8100.
+    assert_eq!(m.peek(0x8100, 4), b"SG\x01\x02".to_vec());
+    // The split leaves F000-FFFF to the HI socket: pages 70-7F of bank 1 are used,
+    // 08-6F free.
+    let map = m.peek(LDMAP + 16, 16);
+    assert_eq!(&map[1..14], [0; 13], "bank 1 map: {map:02X?}");
+    assert_eq!(&map[14..], [0xFF, 0xFF], "bank 1 map: {map:02X?}");
+}
+
+#[test]
+fn the_expander_ram_is_one_bank() {
+    let Some(img) = build_mods(&["bltest"], Some(ONE_BANK_DEF), "exp1") else {
+        return;
+    };
+    let mut m = machine_on(&img, "mini-exp.json");
+    attach_disk(&mut m, &img.disk);
+    // RAM after power-up holds anything: BOOT must clear the map and SEGPG.
+    assert_eq!(m.poke(LDMAP, &[0xFF; 256]), 256);
+    let console = run_until(&mut m, APPDATA + 6, 0xA5, 4 * CPS);
+    check_one_bank(&m, &console);
+    assert_eq!(
+        m.peek(LDBANKS, 1)[0],
+        0x06,
+        "bltest's own LDBANKS (set after BOOT)"
+    );
+}
+
+#[test]
+fn the_rom_boots_the_expander_configuration() {
+    let Some(img) = build_mods(&["bltest"], Some(ONE_BANK_DEF), "exp2") else {
+        return;
+    };
+    let Some(mut m) = rom_machine_on(&img.disk, "mini-exp-rom.json") else {
+        return;
+    };
+    let console = run_until(&mut m, APPDATA + 6, 0xA5, 20 * CPS);
+    // The ROM's RAM probe stops at the first page that is not RAM, so it needs the
+    // split: without one it never ends and the banner stops after the RTC line.
+    assert!(console.contains("RAM:"), "console:\n{console}");
+    check_one_bank(&m, &console);
+}
+
+#[test]
+fn with_no_ram_in_the_window_no_segment_loads() {
+    // mini.json without the bank card: nothing answers at 8000.
+    let json = preset("mini.json").replace(
+        "\"bank\": { \"port\": 1, \"group\": \"all\", \"bank_bits\": 3, \"ram_kib\": 256, \"enable_bit\": 7, \"write_once\": true, \"readback\": false }",
+        "\"bank\": null",
+    );
+    assert!(json.contains("\"bank\": null"), "the preset changed shape");
+    let Some(img) = build_mods(&["bltest"], Some(ONE_BANK_DEF), "exp3") else {
+        return;
+    };
+    let mut m = machine_json(&img, &json);
+    attach_disk(&mut m, &img.disk);
+    let console = run(&mut m, 3 * CPS);
+    assert_eq!(
+        console, "SEG 01: error 06\r\n",
+        "no room for the larger one"
+    );
+    assert_eq!(m.peek(MTMEM, 1)[0], 0, "MTMEM: none");
+    assert_eq!(m.peek(APPDATA + 6, 1)[0], 0, "the boot stopped");
+}
+
+#[test]
+fn the_demo_runs_on_the_expander_configuration() {
+    let Some(img) = build("demo", "exp4") else {
+        return;
+    };
+    let mut m = machine_on(&img, "mini-exp.json");
+    let console = run(&mut m, 6 * CPS);
+    assert!(
+        console.ends_with("ALL TASKS ENDED.\r\n"),
+        "console:\n{console}"
+    );
+    assert_eq!(m.peek(APPDATA + 4, 1)[0], 0xA5, "the demo finished");
+    assert_eq!(
+        m.peek(MTMEM, 1)[0],
+        2,
+        "MTMEM: the Expander RAM, found without a disk"
+    );
 }
 
 /// The `mini-rom.json` machine (the Mini/ROM in the HI socket, booting from the CF card)
 /// with `disk` on the card, or None with a message when `reference/mini/mini.bin` (or
 /// `$MINI_ROM`) is not there.
 fn rom_machine(disk: &[u8]) -> Option<Machine> {
+    rom_machine_on(disk, "mini-rom.json")
+}
+
+/// As [`rom_machine`], on another ROM preset.
+fn rom_machine_on(disk: &[u8], file: &str) -> Option<Machine> {
     let path = std::env::var_os("MINI_ROM").map_or_else(
         || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reference/mini/mini.bin"),
         PathBuf::from,
@@ -770,11 +902,7 @@ fn rom_machine(disk: &[u8]) -> Option<Machine> {
         );
         return None;
     };
-    let json = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/mini-rom.json"),
-    )
-    .unwrap();
-    let mut m = Machine::new(Config::from_json(&json).unwrap()).unwrap();
+    let mut m = Machine::new(Config::from_json(&preset(file)).unwrap()).unwrap();
     m.load_rom("mini", (0x10000 - rom.len()) as u16, &rom)
         .unwrap();
     attach_disk(&mut m, disk);

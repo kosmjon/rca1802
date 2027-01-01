@@ -56,7 +56,7 @@ groups 1 and 2). S
 |---|---|
 | 0000-7FFF | Processor card LO socket: RAM (`ram_size` 32K). After /CLEAR, reads come from the HI socket instead while the reset mirror is on. |
 | 8000-FFFF | the bank card while it is enabled; otherwise the Processor card HI socket: ROM images loaded at 8000 and above (`roms`) |
-| either half | the Expander card's 32K RAM, when fitted and enabled (`expander.memory`; not fitted in the presets) |
+| either half | the Expander card's 32K RAM, when fitted and enabled (`expander.memory`; fitted only in the `mini-exp` presets) |
 
 A card that decodes an address pulls MEN low, and the Processor card then deselects its
 sockets for that access. So the bank card and the Expander memory take precedence over
@@ -168,11 +168,19 @@ register 9 and testing that bits 1-3 are 0.
 
 See "Groups".
 
-### Expansion memory (not fitted in the presets)
+### Expansion memory (not fitted in `mini.json` and `mini-rom.json`)
 
 32K of RAM in the low or high half (`half`), optionally split (`split`, a power of
 two from 256 to 16384, measured from the `top` or `bottom` of the half; the RAM is
 `under` or `over` the split). It claims its addresses while enabled (MEMWR above).
+
+The `mini-exp.json` and `mini-exp-rom.json` presets are the machine without the bank
+card: this memory in the high half, disabled at reset, split 4K from the top with the
+RAM over the split (RAM 8000-EFFF while enabled; F000-FFFF stays the HI socket). The
+Mini/ROM (V4.8.2) sizes RAM by enabling this memory and testing pages from 4000 up
+until one is not RAM. With RAM in all 64K that loop never ends, and the banner stops
+after the `RTC:` line, so the ROM needs a split that leaves part of the high half to
+the HI socket.
 
 ## CDP1854 serial card (ports 6 and 7, group 0)
 

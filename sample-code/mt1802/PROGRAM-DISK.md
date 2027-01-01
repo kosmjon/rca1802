@@ -3,8 +3,11 @@
 A program disk is a raw CF card image that holds everything an MT1802 system needs: a
 boot sector, a catalog, the system image (the Monitor and the application's code in
 common memory), and the segments, which load into the bank card's window (8000-FFFF)
-in any bank and at any page. `mtdisk` (in `emulator/crates/mtdisk`) builds it from one
-definition file. The design is `.kiro/specs/mt1802-enhancements/design.md`.
+in any bank and at any page. Without the bank card the window is the Expander-RTC
+card's RAM, one bank (bank 1) of 8000-EFFF (see README.md), so a disk for that machine
+must fit its boot segments there (`minimum banks 1`; `mtdisk check` counts 32K per bank,
+so it does not see the 4K the ROM keeps). `mtdisk` (in `emulator/crates/mtdisk`) builds
+it from one definition file. The design is `.kiro/specs/mt1802-enhancements/design.md`.
 
 ## Writing a segment
 

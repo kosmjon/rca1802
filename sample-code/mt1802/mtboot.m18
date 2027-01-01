@@ -49,6 +49,15 @@ BOOT3:      MTDATA:R7
                 RB.0-1:RB.0
             } while //D<>0?
 ;
+; The loader's page map and SEGPG (LDMAP to LDMAP+FF): every page free, no segment
+; loaded. RAM holds anything after power-up.
+            LDMAP:R7
+            0:RB.0
+            do //{                  ; 256 bytes
+                0:(R7++)
+                RB.0-1:RB.0
+            } while //D<>0?
+;
 ; The boot disk's source block: the CF card (SRC_CF is 0, and the clear made the rest
 ; 0) from the base LBA.
             BOOTSRC:R7
@@ -57,12 +66,113 @@ BOOT3:      MTDATA:R7
             RD.1:(R7++)
             RD.0:(R7)
 ;
-; The bank card on, showing its bank 0 (the enable is write-once: the HI socket ROM is
-; gone until reset). MTBANKNO first, then the port.
+; The window's memory. First the bank card: on (the enable is write-once: the HI socket
+; ROM is gone until reset), MTBANKNO first, then the port. If 8000 keeps a different
+; value in banks 1 and 2, it is there.
             MTBANKNO:R7
             BANKON:(R7)
             SEX R7
             OUT P_BANK
+            0x8000:R8
+            SEX R3
+            OUT P_BANK
+            DB BANKON+1
+            SEX R2
+            #55:(R8)
+            SEX R3
+            OUT P_BANK
+            DB BANKON+2
+            SEX R2
+            #AA:(R8)
+            SEX R3
+            OUT P_BANK
+            DB BANKON+1
+            SEX R2
+            LDN R8
+            XRI 0x55
+            LBNZ NOBANK             ; bank 1 did not keep it
+            SEX R3
+            OUT P_BANK
+            DB BANKON+2
+            SEX R2
+            LDN R8
+            XRI 0xAA
+            LBNZ NOBANK
+            MTMEM:R7
+            MEM_BANKCARD:(R7)
+            LDBANKS:R7
+            #FE:(R7)                ; banks 1-7
+            LBR MEMDONE
+;
+; No bank card: the Expander card's RAM, jumpered to the high half, switched on
+; (MEMWR, on the RTC port in group 1). If 8000 is RAM now, it is one bank, bank 1.
+NOBANK:     SEX R3
+            OUT P_GROUP
+            DB 0x01
+            OUT P_RTC
+            DB MEMON
+            OUT P_GROUP
+            DB 0x00
+            SEX R2
+            #55:(R8)
+            LDN R8
+            XRI 0x55
+            LBNZ NOMEM
+            #AA:(R8)
+            LDN R8
+            XRI 0xAA
+            LBNZ NOMEM
+            MTMEM:R7
+            MEM_EXPANDER:(R7)
+            LDBANKS:R7
+            #02:(R7)                ; bank 1 only
+;
+; The split jumpers may leave part of the window to the HI socket (the Mini/ROM needs
+; its top, where its RAM probe stops). Every window page that is not RAM is used in
+; bank 1's map, so no segment is placed there. R8 = 8000.
+            LDMAP+16:RA             ; bank 1's map: page n is bit n&7 of byte n/8
+            1:RB.0                  ; RB.0 = the page's bit
+EXPAGE:     #55:(R8)
+            LDN R8
+            XRI 0x55
+            LBNZ EXROM
+            #AA:(R8)
+            LDN R8
+            XRI 0xAA
+            LBZ EXSTEP              ; RAM
+EXROM:      GLO RB
+            SEX RA
+            OR
+            STR RA                  ; used
+            SEX R2
+EXSTEP:     GLO RB
+            SHL
+            PLO RB
+            LBNZ EXNEXT
+            INC RA                  ; the next byte of the map
+            LDI 0x01
+            PLO RB
+EXNEXT:     GHI R8
+            ADI 0x01
+            PHI R8
+            LBNZ EXPAGE             ; up to FF00
+            LBR MEMDONE
+;
+; Neither: no RAM in the window, so no bank for segments (MTMEM and LDBANKS stay 0).
+; The Expander memory goes off again, in case it is fitted in the low half.
+NOMEM:      SEX R3
+            OUT P_GROUP
+            DB 0x01
+            OUT P_RTC
+            DB MEMOFF
+            OUT P_GROUP
+            DB 0x00
+            SEX R2
+;
+; Bank 0 in the window again (MTBANKNO is already BANKON).
+MEMDONE:    SEX R3
+            OUT P_BANK
+            DB BANKON
             SEX R2
 ;
 ; Every segment absent, and the function-table area empty.

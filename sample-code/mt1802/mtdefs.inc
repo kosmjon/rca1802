@@ -79,10 +79,25 @@ TRAPSEG     EQU MTDATA+20           ; segment of the last bad far call or MTSTAR
 DMALOCK     EQU MTDATA+21           ; resource byte: R0 and DMA (the CF card, the 1861)
 CFPIO       EQU MTDATA+22           ; not 0: MTSECRD reads with PIO instead of DMA
 LOADLOCK    EQU MTDATA+23           ; resource byte: one MTLOAD or MTDROP at a time
-LDBANKS     EQU MTDATA+24           ; banks the loader may use: bit n = bank n (0: 1-7)
+LDBANKS     EQU MTDATA+24           ; banks the loader may use: bit n = bank n. BOOT sets
+;                                   ; it from the hardware: FEH (1-7), 02H (1) or 0
 BOOTSRC     EQU MTDATA+25           ; 8 bytes: the source block of the boot disk (BOOT sets it)
 CONLOCK     EQU MTDATA+33           ; resource byte: the console. A task that wants whole
 ;                                   ; lines takes it around them; MTPUTC and MTPUTS do not
+MTMEM       EQU MTDATA+34           ; the window's memory, found by BOOT: MEM_NONE,
+;                                   ; MEM_BANKCARD or MEM_EXPANDER
+;
+; The window's memory (MTMEM). With the bank card, banks 1-7. With the Expander card's
+; 32K RAM jumpered to the high half (and no bank card), one bank: BOOT switches it on,
+; and it is bank 1 for the loader and the far calls (the bank latch writes to port 1
+; then reach nothing, so port 1 must stay free). The Mini/ROM's RAM probe needs a split
+; that leaves the top of the ROM visible (4K from the top: RAM 8000-EFFF); BOOT marks
+; the window pages that are not RAM as used. With neither, no segments load.
+MEM_NONE    EQU 0
+MEM_BANKCARD EQU 1
+MEM_EXPANDER EQU 2
+MEMON       EQU 0x81                ; RTC port (group 1): MEMWR, bit 0 = 1: the Expander RAM on
+MEMOFF      EQU 0x80                ; and off
 APPDATA     EQU 0x0580              ; application globals
 MTDATAEND   EQU 0x0600              ; boot clears MTDATA to here
 ;
