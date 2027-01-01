@@ -13,10 +13,10 @@
 ;
 NTASK       EQU 3
 ;
-; Application globals (cleared at boot).
+; Application globals (cleared at boot). The console's resource byte is the Monitor's
+; CONLOCK.
 DONE        EQU APPDATA             ; 3 bytes: one end flag per task (no shared counter)
 DONE3       EQU DONE+2
-CONLOCK     EQU APPDATA+3           ; the console's resource byte
 ALLDONE     EQU APPDATA+4           ; A5H when the demo has finished
 ;
             PROC APPMAIN
@@ -47,8 +47,8 @@ MAINW:      @V_MTYIELD              ; wait for all three to end
             CONLOCK:R8
             RES_TAKE:D
             @V_MTRESOURCE
-            MSG3:RB
-            @PUTS
+            MSG3:RF
+            @V_MTPUTS
             CONLOCK:R8
             RES_FREE:D
             @V_MTRESOURCE
@@ -62,7 +62,7 @@ MAINW:      @V_MTYIELD              ; wait for all three to end
 ; WRITER: print a block of text a line at a time. Lines end with 0AH, 0 ends the text.
 ; Entry:  R8 -> a block: DW the address of this task's end flag, then the text
 ; Exit:   its end flag set, to MTEXIT
-; Uses:   R8, RB, RC, RD
+; Uses:   R8, RB, RD
 ;
 WRITER:     (R8++):RD               ; RD -> the end flag
             R8:RB                   ; RB -> the text
@@ -71,9 +71,8 @@ WRITER:     (R8++):RD               ; RD -> the end flag
                 RES_TAKE:D
                 @V_MTRESOURCE       ; the console is ours for one line
                 do //{
-                    (RB++):RC.0
-                    @PUTC
-                    RC.0:D
+                    (RB++):D
+                    @V_MTPUTC           ; keeps D
                 } while //D<>#0A?
                 CONLOCK:R8
                 RES_FREE:D
@@ -81,36 +80,6 @@ WRITER:     (R8++):RD               ; RD -> the end flag
                 @V_MTYIELD          ; so the other writer gets the next line
             }
             1:(RD)
-            RETN
-;
-; PUTS: print the text at RB up to a 0 byte.
-; Entry:  RB -> the text
-; Exit:   RB -> past the 0
-; Uses:   D
-;
-PUTS:       while //{
-                (RB++):D
-                D=0? //break
-                @PUTC
-            }
-            RETN
-;
-; PUTC: send D to the console, waiting (and letting the others run) until the 1854's
-; transmitter is ready.
-; Entry:  D = the character
-; Exit:   registers kept
-; Uses:   D
-;
-PUTC:       D:STK
-            while //{
-                INP P_UARTC         ; the status lands in the free byte too
-                D&#80:D             ; THRE
-                D<>0? //break
-                @V_MTYIELD
-            }
-            STK++
-            OUT P_UARTD             ; sends M(R2). R2 moves up one
-            R2--
             RETN
 ;
 TEXT1:      DW DONE

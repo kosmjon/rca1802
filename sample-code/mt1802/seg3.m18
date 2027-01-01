@@ -1,0 +1,29 @@
+; SEG3.M18: segment 3 of the demo disk, loaded on demand (MTLOAD) wherever the loader
+; finds room. Relocatable, like seg1.m18: its text's address below is relocated too.
+;
+            INCLUDE "mtdefs.inc"
+            INCLUDE "FARDEFS.INC"
+            INCLUDE "segdefs.inc"
+;
+            PUBLIC S3_HELLO_E
+;
+            PROC S3CODE
+;
+; S3_HELLO_E (S3_HELLO): print a line on the console, a whole line under CONLOCK.
+; Entry:  -
+; Exit:   D = SIG3
+; Uses:   R8, RF
+;
+S3_HELLO_E: CONLOCK:R8
+            RES_TAKE:D
+            @V_MTRESOURCE
+            HELLO:RF                ; in this segment: MTPUTS reads it in the window
+            @V_MTPUTS
+            CONLOCK:R8
+            RES_FREE:D
+            @V_MTRESOURCE
+            SIG3:D
+            RETN
+;
+HELLO:      DB 'HELLO FROM SEGMENT 3, LOADED ON DEMAND', 0x0D, 0x0A, 0
+            ENDP

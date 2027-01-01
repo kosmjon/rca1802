@@ -126,14 +126,22 @@ message.
       boots. Tests: `the_boot_rom_boots_the_program_disk`,
       `the_boot_sector_reports_a_damaged_catalog`. `nmake` puts it on segdemo.img.
 
-- [ ] 8. Services, demo and documentation (stage 7)
-  - [ ] 8.1 New jump-table slots (MTLOAD, MTDROP, MTSECRD, MTSEGINFO, MTPUTC, MTPUTS);
+- [x] 8. Services, demo and documentation (stage 7)
+  - [x] 8.1 New jump-table slots (MTLOAD, MTDROP, MTSECRD, MTSEGINFO, MTPUTC, MTPUTS);
     CONLOCK. The demo's writers use MTPUTS. (S)
     - _Requirements: 8.1, 8.2, 8.3_
-  - [ ] 8.2 A demo program disk: three segments (two at boot, one on demand), built by
+    - Done: the slots came with tasks 4 and 6 (JT+36 to JT+51). `CONLOCK` is a global
+      (MTDATA+33); MTPUTC and MTPUTS do not take it, a task takes it around whole lines.
+      The demo's writers use MTPUTC (they print a line a character at a time) and
+      MTPUTS; their own PUTC and PUTS are gone.
+  - [x] 8.2 A demo program disk: three segments (two at boot, one on demand), built by
     `nmake` into `build\CARD.IMG`, and run in the emulator test. Retire `hexstage.ps1`
     and the staging-slot STAGELOAD (or keep STAGELOAD as the RAM source). (M)
     - _Requirements: 9.2_
-  - [ ] 8.3 `PROGRAM-DISK.md` (formats, SYSTEM.DEF, the tool, writing a real card) and the
+    - Done: `segdemo.def` (SEG1, SEG2 at boot; SEG3 on demand, `seg3.m18`, prints a
+      line). `mtstage.m18` and `hexstage.ps1` are gone (the loader's RAM source replaces
+      them). Tests: `the_demo_disk_runs_after_a_direct_load`,
+      `the_demo_disk_boots_from_the_rom`.
+  - [x] 8.3 `PROGRAM-DISK.md` (formats, SYSTEM.DEF, the tool, writing a real card) and the
     README. (S)
     - _Requirements: 9.3_

@@ -10,10 +10,10 @@
 //!   go back to the pool.
 //! * `stress_tasks_are_preempted_without_losing_registers`: design 2.11 step 3. Two
 //!   tasks with slice 0 that never yield, checking D, DF and R7-RD on every pass.
-//! * `far_calls_and_tasks_reach_segments_in_their_banks`: design Part 3, stage 1, with
-//!   the relocatable segments of the program-disk spec (mtdisk gen and link). Two
-//!   segments at 8000 in banks 1 and 2, loaded and relocated by STAGELOAD from staging
-//!   slots; far calls (nested, absent, bad) and MTSTARTF tasks under preemption.
+//! * `the_demo_disk_runs_after_a_direct_load` and `the_demo_disk_boots_from_the_rom`:
+//!   the demo program disk (segdemo.def, build\CARD.IMG). BOOT loads segments 1 and 2
+//!   (at 8000 in banks 1 and 2); far calls (nested, absent, bad) and MTSTARTF tasks
+//!   under preemption; segment 3 loaded on demand, called and dropped.
 //! * `cf_sectors_are_read_by_dma_and_pio_while_a_task_runs` and
 //!   `cf_without_a_card_reports_no_card`: the CF driver (MTSECRD, program-disk spec
 //!   stage 4) in `cftest.m18`, with a card image whose sectors start with their LBA, and
@@ -86,8 +86,6 @@ struct Image {
     hex: String,
     /// Link/02's .sym file: `NAME  hexaddr` per line.
     sym: String,
-    /// Segment bytes at their staging addresses in common RAM.
-    staged: Vec<(u16, Vec<u8>)>,
     /// The program disk, when asked for.
     disk: Vec<u8>,
 }
@@ -95,7 +93,7 @@ struct Image {
 /// Build the Monitor and the application `app`, or None without Link/02.
 /// `tag` names the scratch folder, so tests running in parallel never share one.
 fn build(app: &str, tag: &str) -> Option<Image> {
-    build_mods(&[app], &[], None, tag)
+    build_mods(&[app], None, tag)
 }
 
 /// Transpile and assemble `m.m18` in `dir` to `m.obj`, as the makefile does.
@@ -111,14 +109,14 @@ fn object(dir: &Path, m: &str) -> PathBuf {
 }
 
 /// Build the Monitor with the application modules `apps` (linked after it, in order),
-/// and, with `segs`, the bank demo's segments: `mtdisk gen` and `link` on segdemo.def
-/// (its lock checked, not changed), each segment's `.seg` file at its staging address
-/// (`segs`: segment name, address), as the makefile and hexstage.ps1 do. The sources
-/// are copied to a scratch folder first, so the generated files never touch the tree.
+/// as the makefile does: `mtdisk gen` on segdemo.def first (its lock checked, not
+/// changed), so FARDEFS.INC is there. The sources are copied to a scratch folder
+/// first, so the generated files never touch the tree.
 ///
-/// With `disk` (a SYSTEM.DEF's text, its objects the same sources), also a program disk
-/// of its segments, in `Image::disk`.
-fn build_mods(apps: &[&str], segs: &[(&str, u16)], disk: Option<&str>, tag: &str) -> Option<Image> {
+/// With `disk` (a SYSTEM.DEF's text, or the name of a `.def` file in the sources), also
+/// a program disk in `Image::disk`: its segments linked by mtdisk, the boot sector, and
+/// this system image entered at BOOT.
+fn build_mods(apps: &[&str], disk: Option<&str>, tag: &str) -> Option<Image> {
     let Some(link) = link02() else {
         eprintln!("skipped: Link/02 not found (set LINK02 or put link02 on PATH)");
         return None;
@@ -180,35 +178,17 @@ fn build_mods(apps: &[&str], segs: &[(&str, u16)], disk: Option<&str>, tag: &str
     let mut image = Image {
         hex: std::fs::read_to_string(&hex).unwrap(),
         sym: std::fs::read_to_string(dir.join("image.sym")).unwrap(),
-        staged: Vec::new(),
         disk: Vec::new(),
     };
-    for &(name, stage) in segs {
-        let seg = sys.segment(name).unwrap();
-        let build = dir.join("build");
-        for m in [format!("FT_{name}"), format!("END_{name}")] {
-            let obj = object(&dir, &m);
-            std::fs::rename(&obj, build.join(obj.file_name().unwrap())).unwrap();
-        }
-        for o in &seg.objects {
-            let stem = o.file_stem().unwrap().to_str().unwrap();
-            let obj = object(&dir, stem);
-            std::fs::rename(&obj, sys.resolve(o)).unwrap();
-        }
-        let img = mtdisk::link::link_segment(&sys, seg, &build, &link)
-            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
-        let file = img.seg_file();
-        assert!(
-            file.len() <= 0x800,
-            "{name}: {} bytes, more than its slot",
-            file.len()
-        );
-        image.staged.push((stage, file));
-    }
-    if let Some(text) = disk {
+    if let Some(def) = disk {
         // The program disk: every present segment linked by mtdisk, then laid out by
-        // mtdisk's image code. The loader never reads the system image: one byte.
-        let mut ddef = mtdisk::def::parse("DISK.DEF", text).unwrap();
+        // mtdisk's image code with the boot sector and this system image.
+        let text = if def.ends_with(".def") && !def.contains('\n') {
+            std::fs::read_to_string(dir.join(def)).unwrap()
+        } else {
+            def.to_string()
+        };
+        let mut ddef = mtdisk::def::parse("DISK.DEF", &text).unwrap();
         ddef.dir = dir.clone();
         let build = dir.join("build");
         let mut images = Vec::new();
@@ -266,9 +246,6 @@ fn machine(img: &Image) -> Machine {
     .unwrap();
     let mut m = Machine::new(Config::from_json(&json).unwrap()).unwrap();
     m.load_hex(&img.hex).unwrap();
-    for (addr, bytes) in &img.staged {
-        assert_eq!(m.poke(*addr, bytes), bytes.len());
-    }
     m.set_switch(Switch::Run, true);
     m
 }
@@ -403,18 +380,36 @@ fn stress_tasks_are_preempted_without_losing_registers() {
     assert_eq!(m.cpu().r[0], 0xD0A0, "R0 (stress.m18's R0MARK)");
 }
 
+/// The demo disk's results (segdemo.m18, segdefs.inc), the same after a direct load or
+/// a boot from the ROM.
+fn check_demo_disk(m: &Machine, img: &Image, console: &str) {
+    let r = m.peek(APPDATA, 22);
+    assert_eq!(
+        r[16], 0xA5,
+        "the demo finished: {r:02X?}\nconsole:\n{console}"
+    );
+    // Segment 3, on demand: loaded where there was room (bank 1, after SEG1), called
+    // (it printed its line), dropped.
+    assert_eq!(&r[17..19], [0x81, 0], "MTLOAD 3: bank 1");
+    assert_eq!(r[19], 0xB3, "S3_HELLO ran");
+    assert_eq!(&r[20..22], [0, 0], "MTDROP 3");
+    assert!(
+        console.contains("HELLO FROM SEGMENT 3, LOADED ON DEMAND\r\n"),
+        "console:\n{console}"
+    );
+    let seg3 = u16::from(m.peek(SEGFT + 3, 1)[0]) << 8 | u16::from(m.peek(SEGFT + 0x83, 1)[0]);
+    assert_eq!(seg3, symbol(img, "DROPFT"), "SEG3 dropped");
+}
+
 #[test]
-fn far_calls_and_tasks_reach_segments_in_their_banks() {
-    let Some(img) = build_mods(
-        &["mtstage", "segdemo"],
-        &[("SEG1", 0x6000), ("SEG2", 0x6800)],
-        None,
-        "segs",
-    ) else {
+fn the_demo_disk_runs_after_a_direct_load() {
+    let Some(img) = build_mods(&["segdemo"], Some("segdemo.def"), "segs") else {
         return;
     };
     let mut m = machine(&img);
-    run(&mut m, 6 * CPS);
+    attach_disk(&mut m, &img.disk);
+    let console = run(&mut m, 6 * CPS);
+    check_demo_disk(&m, &img, &console);
     let r = m.peek(APPDATA, 17);
     // Far calls from common memory, nested, and to an absent segment (segdefs.inc).
     assert_eq!(r[0], 0x42, "S1_ADD of 41H");
@@ -441,7 +436,7 @@ fn far_calls_and_tasks_reach_segments_in_their_banks() {
     let site = word(&m, TRAPADR);
     let app = symbol(&img, "APPMAIN");
     assert!(
-        site > app && site < app + 0x100,
+        site > app && site < app + 0x200,
         "TRAPADR {site:04X} (APPMAIN {app:04X})"
     );
     assert_eq!(
@@ -454,6 +449,18 @@ fn far_calls_and_tasks_reach_segments_in_their_banks() {
     // Segments 1 and 2 sit at the same addresses, in their own banks.
     assert_eq!(m.peek_bank(1, 0x8010, 1)[0], 0xB1);
     assert_eq!(m.peek_bank(2, 0x8010, 1)[0], 0xB2);
+}
+
+#[test]
+fn the_demo_disk_boots_from_the_rom() {
+    let Some(img) = build_mods(&["segdemo"], Some("segdemo.def"), "segr") else {
+        return;
+    };
+    let Some(mut m) = rom_machine(&img.disk) else {
+        return;
+    };
+    let console = run_until(&mut m, APPDATA + 16, 0xA5, 20 * CPS);
+    check_demo_disk(&m, &img, &console);
 }
 
 /// Sectors on the test card: 010006H, so LBA 010005H is the last (cftest.m18).
@@ -563,7 +570,7 @@ fn attach_disk(m: &mut Machine, disk: &[u8]) {
 
 #[test]
 fn the_loader_places_relocates_drops_and_reports() {
-    let Some(img) = build_mods(&["ldtest"], &[], Some(LOADER_DEF), "loader") else {
+    let Some(img) = build_mods(&["ldtest"], Some(LOADER_DEF), "loader") else {
         return;
     };
     let cat = mtdisk::image::Catalog::decode(&img.disk[512..]).unwrap();
@@ -667,7 +674,7 @@ segment 02h SEG2 boot apart SEG1
 
 #[test]
 fn boot_segments_load_largest_first() {
-    let Some(img) = build_mods(&["bltest"], &[], Some(BOOT_DEF), "boot") else {
+    let Some(img) = build_mods(&["bltest"], Some(BOOT_DEF), "boot") else {
         return;
     };
     let mut m = machine(&img);
@@ -698,7 +705,7 @@ fn a_boot_segment_that_cannot_load_stops_the_boot() {
     // SEG2 must go in bank 0, which the loader never uses.
     let def = BOOT_DEF.replace("boot apart SEG1", "boot bank 0");
     // A short tag: Link/02 drops the .sym file when its path is a few characters longer.
-    let Some(img) = build_mods(&["bltest"], &[], Some(&def), "bfail") else {
+    let Some(img) = build_mods(&["bltest"], Some(&def), "bfail") else {
         return;
     };
     let mut m = machine(&img);
@@ -721,7 +728,7 @@ fn a_boot_segment_that_cannot_load_stops_the_boot() {
 fn a_direct_load_boot_loads_the_boot_segments() {
     // Two boot segments on the card: BOOT loads them before APPMAIN runs (bltest's own
     // MTBOOTLD then finds nothing left to do).
-    let Some(img) = build_mods(&["bltest"], &[], Some(BOOT_DEF), "dboot") else {
+    let Some(img) = build_mods(&["bltest"], Some(BOOT_DEF), "dboot") else {
         return;
     };
     let mut m = machine(&img);
@@ -791,7 +798,7 @@ fn run_until(m: &mut Machine, addr: u16, value: u8, cycles: u64) -> String {
 
 #[test]
 fn the_boot_rom_boots_the_program_disk() {
-    let Some(img) = build_mods(&["bltest"], &[], Some(BOOT_DEF), "rboot") else {
+    let Some(img) = build_mods(&["bltest"], Some(BOOT_DEF), "rboot") else {
         return;
     };
     let Some(mut m) = rom_machine(&img.disk) else {
@@ -815,7 +822,7 @@ fn the_boot_rom_boots_the_program_disk() {
 
 #[test]
 fn the_boot_sector_reports_a_damaged_catalog() {
-    let Some(img) = build_mods(&["bltest"], &[], Some(BOOT_DEF), "rbad") else {
+    let Some(img) = build_mods(&["bltest"], Some(BOOT_DEF), "rbad") else {
         return;
     };
     let mut disk = img.disk.clone();

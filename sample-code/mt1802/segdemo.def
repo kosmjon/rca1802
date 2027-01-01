@@ -1,16 +1,18 @@
-; SEGDEMO.DEF: the segments of the bank demo (segdemo.m18, seg1.m18, seg2.m18).
+; SEGDEMO.DEF: the demo program disk (segdemo.m18, seg1.m18, seg2.m18, seg3.m18).
 ; mtdisk gen writes FARDEFS.INC, FT_<seg>.m18 and END_<seg>.m18 from it and keeps
-; segdemo.lock; mtdisk link builds build\SEG1.seg and build\SEG2.seg; mtdisk image
-; writes build\segdemo.img (no boot sector yet: that is task 8).
+; segdemo.lock; mtdisk link builds build\<seg>.seg; mtdisk image writes build\CARD.IMG.
 ;
-segment 01h SEG1 boot bank 1
+segment 01h SEG1 boot bank 1                ; loaded by BOOT, in bank 1
   objects build\seg1.obj
   functions S1_ADD S1_CHAIN S1_TASK
-segment 02h SEG2 boot bank 2
+segment 02h SEG2 boot bank 2                ; at the same address, in bank 2
   objects build\seg2.obj
   functions S2_XOR S2_TASK S2_NOP
-absent  05h SEG5 SEG5_ANY                   ; not loaded: a far call is a NOP
+segment 03h SEG3 demand                     ; loaded by segdemo with MTLOAD
+  objects build\seg3.obj
+  functions S3_HELLO
+absent  05h SEG5 SEG5_ANY                   ; not on the disk: a far call is a NOP
 ;
-; The program disk (mtdisk image): the Monitor and segdemo, entered at BOOT.
-system  build\segmain.hex
+; The system image: the Monitor and segdemo, entered at BOOT.
+system  build\segdemo.hex
 minimum banks 2

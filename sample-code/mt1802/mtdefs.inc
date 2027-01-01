@@ -1,8 +1,9 @@
 ; MTDEFS.INC: equates shared by the MT1802 modules.
 ;
 ; MT1802 is the 1802 port of the CPT Multitasking Monitor (design: ../mt/DESIGN.md,
-; Part 2). Flat RAM, no bank card. Target: the 1802/Mini at 4 MHz (emulator preset
-; emulator/config/mini.json), loaded into RAM by the boot PROM.
+; Parts 2 and 3). Target: the 1802/Mini at 4 MHz with the bank card, booted from a
+; program disk on the CF card (PROGRAM-DISK.md), or loaded straight into RAM (emulator
+; presets emulator/config/mini-rom.json and mini.json).
 ;
 ; Memory map (everything below 8000H is RAM; .kiro/specs/mt1802-enhancements/design.md,
 ; stage 1). Every address below is defined here; no module hardcodes one.
@@ -80,6 +81,8 @@ CFPIO       EQU MTDATA+22           ; not 0: MTSECRD reads with PIO instead of D
 LOADLOCK    EQU MTDATA+23           ; resource byte: one MTLOAD or MTDROP at a time
 LDBANKS     EQU MTDATA+24           ; banks the loader may use: bit n = bank n (0: 1-7)
 BOOTSRC     EQU MTDATA+25           ; 8 bytes: the source block of the boot disk (BOOT sets it)
+CONLOCK     EQU MTDATA+33           ; resource byte: the console. A task that wants whole
+;                                   ; lines takes it around them; MTPUTC and MTPUTS do not
 APPDATA     EQU 0x0580              ; application globals
 MTDATAEND   EQU 0x0600              ; boot clears MTDATA to here
 ;

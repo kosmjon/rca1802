@@ -1,18 +1,18 @@
-; SEGDEMO.M18: the bank and far-call demo (stage 1 of design Part 3). Loads segments 1
-; and 2 (relocatable images from mtdisk link, both at 8000 in banks 1 and 2) from their
-; staging slots, then:
+; SEGDEMO.M18: the program disk demo (the application of segdemo.def, build\CARD.IMG).
+; BOOT has loaded segments 1 and 2 from the disk (their "boot" entries: both at 8000,
+; in banks 1 and 2). Then:
 ;   - far calls from common memory, a nested far call (segment 1 calls segment 2), and
 ;     a far call to an absent segment (a NOP), recording what each returned;
 ;   - two tasks started with MTSTARTF, one in each bank, that far-call each other's
 ;     segment while the clock switches them (slice 0), checking which bank is mapped;
-;   - a task that makes a bad far call and traps (the others go on).
+;   - a task that makes a bad far call and traps (the others go on);
+;   - segment 3 on demand: MTLOAD from the boot disk (BOOTSRC), a far call (it prints a
+;     line), MTDROP.
 ; Results are at APPDATA (segdefs.inc); R_DONE is A5H at the end.
 ;
             INCLUDE "mtdefs.inc"
             INCLUDE "FARDEFS.INC"
             INCLUDE "segdefs.inc"
-;
-            EXTRN STAGELOAD
 ;
             PUBLIC APPMAIN
 REC1D       EQU REC1+3
@@ -20,9 +20,7 @@ REC2D       EQU REC2+3
 ;
             PROC APPMAIN
 ;
-; APPMAIN: the first task, reached from BOOT (bank 0 selected).
-            SEGLIST:R8
-            @STAGELOAD
+; APPMAIN: the first task, reached from BOOT (bank 0 selected, segments 1 and 2 loaded).
             SEGSIG:R8
             #C0:(R8)                ; a mark in bank 0's window
 ;
@@ -67,20 +65,43 @@ WAITT:      @V_MTYIELD              ; wait for both bank tasks to end
             (R7)=0? //WAITT
             REC2D:R7
             (R7)=0? //WAITT
+;
+; Segment 3, on demand, from the disk BOOT booted from.
+            BOOTSRC:R9
+            SEG_SEG3:D
+            @V_MTLOAD
+            PLO RD                  ; D, before RF is loaded (through D)
+            R_LOAD3:RF
+            @KEEP
+            FCALL S3_HELLO          ; it prints a line
+            D:(R2)
+            R_HELLO:R7
+            (R2):(R7)
+            SEG_SEG3:D
+            @V_MTDROP
+            PLO RD
+            R_DROP3:RF
+            @KEEP
+;
             R_DONE:R7
             #A5:(R7)
             while //{               ; idle
                 @V_MTYIELD
             }
 ;
+; KEEP: store a service's result, D and DF.
+; Entry:  RD.0 = its D (saved before RF was loaded, which goes through D), DF = its DF,
+;         RF -> two bytes
+; Exit:   (RF) = D, (RF+1) = DF
+; Uses:   D, RF
+;
+KEEP:       RD.0:(RF++)
+            LDI 0x00
+            SHLC
+            D:(RF)
+            RETN
+;
 ; BADTASK: a far call to a function segment 1 does not have. FARCALL traps the task.
 BADTASK:    FCALL S1_BAD
             RETN
-;
-; The load list (mtstage.m18): segment, bank, window page; staging address.
-SEGLIST:    DB SEG_SEG1, BANKON+1, 0x80
-            DW STAGE1
-            DB SEG_SEG2, BANKON+2, 0x80
-            DW STAGE2
-            DB 0xFF
             ENDP
