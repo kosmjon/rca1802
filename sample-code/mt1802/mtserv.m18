@@ -14,6 +14,8 @@
             PUBLIC MTSTARTF
             PUBLIC MTWAIT
             PUBLIC MTTRAP
+            PUBLIC MTPUTC
+            PUBLIC MTPUTS
             PROC MTSERV
 ;
 ; MTSTART: start a task. The stack top is the first byte above its stack area. The TCB
@@ -157,6 +159,37 @@ WNCHK:      RA.0:(R2)
             //WNCHK
 WNOK:       RA.0:(R2)
             R9.0+(RX):RA.0
+            RETN
+;
+; MTPUTC: send a character to the console (the 1854), letting the other tasks run until
+; its transmitter is ready.
+; Entry:  D = the character
+; Exit:   D kept. R7-RD and RF kept
+; Uses:   M(R2)
+;
+MTPUTC:     D:STK
+            while //{
+                INP P_UARTC         ; the status lands in the free byte too
+                D&#80:D             ; THRE
+                D<>0? //break
+                @MTYIELD
+            }
+            STK++
+            OUT P_UARTD             ; sends M(R2). R2 moves up one
+            R2--
+            LDN R2                  ; D = the character again
+            RETN
+;
+; MTPUTS: send a 0-terminated string to the console.
+; Entry:  RF -> the string
+; Exit:   RF -> past its 0, D = 0. R7-RD kept
+; Uses:   D
+;
+MTPUTS:     while //{
+                (RF++):D
+                D=0? //break
+                @MTPUTC
+            }
             RETN
 ;
 ; MTTRAP: stop the calling task. Records the caller's address. The other tasks go on:

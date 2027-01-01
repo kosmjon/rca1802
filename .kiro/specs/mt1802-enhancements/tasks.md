@@ -87,19 +87,24 @@ message.
     - _Requirements: 4.3_
     - Done: `image::place`, with `apart` both ways round.
 
-- [ ] 6. Loader (stage 5)
-  - [ ] 6.1 Sources (CF and RAM blocks); catalog lookup and checks; LOADLOCK. (S)
+- [x] 6. Loader (stage 5)
+  - [x] 6.1 Sources (CF and RAM blocks); catalog lookup and checks; LOADLOCK. (S)
     - _Requirements: 6.1, 6.6_
-  - [ ] 6.2 MTLOAD: placement in LDMAP (first fit, hints, `apart`), reading through the
+  - [x] 6.2 MTLOAD: placement in LDMAP (first fit, hints, `apart`), reading through the
     window and SECBUF, zero fill, relocation, header check, MTPUBLISH (core). Emulator
     tests: the same segment at several pages and banks; hints; no room; damaged image. (L)
     - _Requirements: 6.1, 6.2, 6.4, 6.5_
-  - [ ] 6.3 MTDROP with DROPFT and FTAREA compaction (core); MTSEGINFO. Test: load, call,
+  - [x] 6.3 MTDROP with DROPFT and FTAREA compaction (core); MTSEGINFO. Test: load, call,
     drop, the call traps, load again elsewhere, call. (M)
     - _Requirements: 6.3, 8.1_
-  - [ ] 6.4 Boot loading: the "boot" segments in decreasing size order; a failure printed
+  - [x] 6.4 Boot loading: the "boot" segments in decreasing size order; a failure printed
     and the boot stopped. (S)
     - _Requirements: 5.2, 6.2, 6.5_
+    - Done: `mtload.m18`, `MTPUBLISH`/`MTUNPUB`/`DROPFT` in `mtcore.m18`, `MTPUTC` and
+      `MTPUTS` in `mtserv.m18`; tests `ldtest.m18` and `bltest.m18` (three tests in
+      `mt1802.rs`, the disks built with the mtdisk library). MTBOOTLD returns the error;
+      stopping the boot is BOOT's part (task 7). The memory map's fixed areas moved to
+      3000 (design.md stage 1), and the tests check that each image ends below them.
 
 - [ ] 7. Boot (stage 6)
   - [ ] 7.1 Direct-load boot (`mini.json`, tests): BOOT reads the catalog with MTSECRD. (S)

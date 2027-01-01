@@ -29,6 +29,9 @@
             PUBLIC MTRESOURCE
             PUBLIC MTALLOC
             PUBLIC MTPOOL
+            PUBLIC MTPUBLISH
+            PUBLIC MTUNPUB
+            PUBLIC DROPFT
 ;
             PROCALIGN page
             PROC CORE0
@@ -419,6 +422,187 @@ MTBANK:     D:RE.1                  ; the new bank (a push would change D)
             SEX R2
             STK:R7
             RE.0:D
+            RETN
+;
+; DROPFT: the function table of a dropped segment: bank 0, no functions. A far call to
+; it traps as a bad function, with TRAPSEG = the segment (design.md stage 5).
+DROPFT:     DB 0x00, 0x00
+;
+; MTPUBLISH: copy a loaded segment's function table to FTAREA and make the segment
+; present (the SEGFT low byte, then the high byte). Core code, so no task runs FARCALL
+; or MTUNPUB's compaction while the table goes in.
+; Entry:  D = the segment, R8 -> its table in the window (bank byte, n, n entries), the
+;         segment's bank selected, R9.0 = the bank latch value for the copy
+; Exit:   DF = 0: published. DF = 1: FTAREA is full; nothing changed
+; Uses:   D, R7, R8, R9, RA, RB, RE.1
+;
+MTPUBLISH:  D:RE.1                  ; the segment
+            FTNEXT:RA
+            (RA++):R7.1
+            (RA):R7.0               ; R7 = the copy
+            INC R8
+            LDN R8                  ; n
+            DEC R8
+            SHL
+            ADI 0x02
+            PLO RB
+            LDI 0x00
+            ADCI 0x00
+            PHI RB                  ; RB = the table's length, 2 + 2n
+            GLO R7
+            STR R2
+            GLO RB
+            ADD
+            PLO RA
+            GHI R7
+            STR R2
+            GHI RB
+            ADC
+            PHI RA                  ; RA = the end of the copy
+            GLO RA
+            STR R2
+            LDI LOW(FTAREAEND)
+            SM
+            GHI RA
+            STR R2
+            LDI HIGH(FTAREAEND)
+            SMB                     ; FTAREAEND - end: a borrow if it does not fit
+            LBNF MPFULL
+            GLO R9
+            STR R7                  ; the copy's bank
+            R7:R9                   ; R9 = the copy
+            INC R7
+            INC R8
+            DEC RB
+MPCOPY:     LDA R8                  ; n and the entries
+            STR R7
+            INC R7
+            DEC RB
+            GLO RB
+            LBNZ MPCOPY
+            GHI RB
+            LBNZ MPCOPY
+            FTNEXT:R8
+            RA.1:(R8++)
+            RA.0:(R8)               ; FTNEXT := the end of the copy
+            HIGH(SEGFT):R8.1
+            RE.1|#80:R8.0
+            R9.0:(R8)               ; SEGFT+80H+s := the low byte,
+            RE.1:R8.0
+            R9.1:(R8)               ; then SEGFT+s := the high byte: present
+            LDI 0x00
+            SHR                     ; DF = 0
+            RETN
+MPFULL:     LDI 0x01
+            SHR                     ; DF = 1
+            RETN
+;
+; MTUNPUB: take a segment out of FTAREA. Its SEGFT entry points at DROPFT, the later
+; tables move down over its table, and their SEGFT entries move with them. Core code:
+; no task runs FARCALL while the tables move.
+; Entry:  D = the segment (present, not dropped)
+; Exit:   -
+; Uses:   D, DF, R7, R8, R9, RA, RB, RC, RE.1
+;
+MTUNPUB:    D:RE.1                  ; the segment
+            HIGH(SEGFT):R8.1
+            RE.1:R8.0
+            (R8):R7.1
+            RE.1|#80:R8.0
+            (R8):R7.0               ; R7 = its table. R8 -> SEGFT+80H+s
+            R7:R9                   ; R9 = the same, kept
+            INC R7
+            LDN R7                  ; n
+            DEC R7
+            SHL
+            ADI 0x02
+            PLO RB
+            LDI 0x00
+            ADCI 0x00
+            PHI RB                  ; RB = its length, 2 + 2n
+            DROPFT:RA
+            RA.0:(R8)               ; SEGFT+80H+s := DROPFT
+            RE.1:R8.0
+            RA.1:(R8)
+            GLO R7
+            STR R2
+            GLO RB
+            ADD
+            PLO RA
+            GHI R7
+            STR R2
+            GHI RB
+            ADC
+            PHI RA                  ; RA = the table after it
+            FTNEXT:R8
+            (R8++):RC.1
+            (R8):RC.0               ; RC = FTNEXT. R8 -> its low byte
+            GLO RB
+            STR R2
+            GLO RC
+            SM
+            STR R8
+            DEC R8
+            GHI RB
+            STR R2
+            GHI RC
+            SMB
+            STR R8                  ; FTNEXT := FTNEXT - length
+            GLO RA
+            STR R2
+            GLO RC
+            SM
+            PLO RC
+            GHI RA
+            STR R2
+            GHI RC
+            SMB
+            PHI RC                  ; RC = the bytes after it
+MUCOPY:     GLO RC
+            LBNZ MUMOVE
+            GHI RC
+            LBZ MUFIX
+MUMOVE:     LDA RA                  ; move them down over it
+            STR R7
+            INC R7
+            DEC RC
+            LBR MUCOPY
+;
+; Every SEGFT entry past the table moves down by its length (DROPFT is below FTAREA).
+MUFIX:      0:RC.0                  ; RC.0 = a segment
+            HIGH(SEGFT):R8.1
+MUFLOOP:    RC.0:R8.0
+            LDN R8
+            LBZ MUNEXT              ; absent
+            PHI RA
+            RC.0|#80:R8.0
+            (R8):RA.0               ; RA = its table. R8 -> SEGFT+80H+u
+            GLO R9
+            STR R2
+            GLO RA
+            SM
+            GHI R9
+            STR R2
+            GHI RA
+            SMB                     ; a borrow: below the dropped table
+            LBNF MUNEXT
+            GLO RB
+            STR R2
+            GLO RA
+            SM
+            PLO RA
+            GHI RB
+            STR R2
+            GHI RA
+            SMB
+            PHI RA                  ; RA = its new place
+            RA.0:(R8)
+            RC.0:R8.0
+            RA.1:(R8)
+MUNEXT:     INC RC
+            GLO RC
+            XRI 0x80
+            LBNZ MUFLOOP
             RETN
             ENDP
 ;

@@ -18,6 +18,9 @@
 //!   `cf_without_a_card_reports_no_card`: the CF driver (MTSECRD, program-disk spec
 //!   stage 4) in `cftest.m18`, with a card image whose sectors start with their LBA, and
 //!   with no card.
+//! * `the_loader_places_relocates_drops_and_reports`, `boot_segments_load_largest_first`
+//!   and `a_boot_segment_that_cannot_load_is_reported`: the loader (program-disk spec
+//!   stage 5) in `ldtest.m18` and `bltest.m18`, with disks built by the mtdisk library.
 //! * `core_region_is_whole_pages_after_relaxation`: the clock handler's core test needs
 //!   CORE0 and COREEND page-aligned, whatever the linker's branch shortening did.
 use elf2::{Config, Event, Machine, Switch};
@@ -32,13 +35,17 @@ const TRAPADR: u16 = 0x054F;
 const TRAPSEG: u16 = 0x0554;
 const DMALOCK: u16 = 0x0555;
 const APPDATA: u16 = 0x0580;
-/// Pages in the pool (POOLBASE 2200, POOLLEN 5600 in mtdefs.inc): the map takes
-/// 2200-2255, so the pages are 23-77.
-const POOL_PAGES: u8 = 0x77 - 0x23 + 1;
+/// Pages in the pool (POOLBASE 3700, POOLLEN 4100 in mtdefs.inc): the map takes
+/// 3700-3740, so the pages are 38-77.
+const POOL_PAGES: u8 = 0x77 - 0x38 + 1;
+/// The linked code ends below this (LDMAP in mtdefs.inc, the first fixed area).
+const CODE_END: u16 = 0x3000;
 /// Machine cycles per second at 4 MHz.
 const CPS: u64 = 500_000;
 /// The Monitor's modules, in link order (as in the makefile).
-const MONITOR: [&str; 6] = ["mtvec", "mtsys", "mtcore", "mtserv", "mtcf", "mtboot"];
+const MONITOR: [&str; 7] = [
+    "mtvec", "mtsys", "mtcore", "mtserv", "mtcf", "mtload", "mtboot",
+];
 
 fn link02() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("LINK02") {
@@ -77,12 +84,14 @@ struct Image {
     sym: String,
     /// Segment bytes at their staging addresses in common RAM.
     staged: Vec<(u16, Vec<u8>)>,
+    /// The program disk, when asked for.
+    disk: Vec<u8>,
 }
 
 /// Build the Monitor and the application `app`, or None without Link/02.
 /// `tag` names the scratch folder, so tests running in parallel never share one.
 fn build(app: &str, tag: &str) -> Option<Image> {
-    build_mods(&[app], &[], tag)
+    build_mods(&[app], &[], None, tag)
 }
 
 /// Transpile and assemble `m.m18` in `dir` to `m.obj`, as the makefile does.
@@ -102,11 +111,18 @@ fn object(dir: &Path, m: &str) -> PathBuf {
 /// (its lock checked, not changed), each segment's `.seg` file at its staging address
 /// (`segs`: segment name, address), as the makefile and hexstage.ps1 do. The sources
 /// are copied to a scratch folder first, so the generated files never touch the tree.
-fn build_mods(apps: &[&str], segs: &[(&str, u16)], tag: &str) -> Option<Image> {
+///
+/// With `disk` (a SYSTEM.DEF's text, its objects the same sources), also a program disk
+/// of its segments, in `Image::disk`.
+fn build_mods(apps: &[&str], segs: &[(&str, u16)], disk: Option<&str>, tag: &str) -> Option<Image> {
     let Some(link) = link02() else {
         eprintln!("skipped: Link/02 not found (set LINK02 or put link02 on PATH)");
         return None;
     };
+    // One build at a time, to be safe: Link/02's relaxation passes can keep temporary
+    // files of fixed names (its RLX_KEEP_TEMP option), so links are not run at once.
+    static BUILD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = BUILD.lock().unwrap_or_else(|e| e.into_inner());
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../sample-code/mt1802");
     let dir = std::env::temp_dir().join(format!("mt1802-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -146,10 +162,22 @@ fn build_mods(apps: &[&str], segs: &[(&str, u16)], tag: &str) -> Option<Image> {
             .arg(&hex)
             .args(&objs),
     );
+    let text = std::fs::read_to_string(&hex).unwrap();
+    let top = mtdisk::image::hex_bytes(&text)
+        .unwrap()
+        .iter()
+        .map(|(a, _)| *a)
+        .max()
+        .unwrap();
+    assert!(
+        top < CODE_END,
+        "the linked image reaches {top:04X}, into the fixed areas at {CODE_END:04X}"
+    );
     let mut image = Image {
         hex: std::fs::read_to_string(&hex).unwrap(),
         sym: std::fs::read_to_string(dir.join("image.sym")).unwrap(),
         staged: Vec::new(),
+        disk: Vec::new(),
     };
     for &(name, stage) in segs {
         let seg = sys.segment(name).unwrap();
@@ -172,6 +200,32 @@ fn build_mods(apps: &[&str], segs: &[(&str, u16)], tag: &str) -> Option<Image> {
             file.len()
         );
         image.staged.push((stage, file));
+    }
+    if let Some(text) = disk {
+        // The program disk: every present segment linked by mtdisk, then laid out by
+        // mtdisk's image code. The loader never reads the system image: one byte.
+        let mut ddef = mtdisk::def::parse("DISK.DEF", text).unwrap();
+        ddef.dir = dir.clone();
+        let build = dir.join("build");
+        let mut images = Vec::new();
+        for seg in ddef.present() {
+            for m in [format!("FT_{}", seg.name), format!("END_{}", seg.name)] {
+                let obj = object(&dir, &m);
+                std::fs::rename(&obj, build.join(obj.file_name().unwrap())).unwrap();
+            }
+            for o in &seg.objects {
+                let stem = o.file_stem().unwrap().to_str().unwrap();
+                let obj = object(&dir, stem);
+                std::fs::rename(&obj, ddef.resolve(o)).unwrap();
+            }
+            let img = mtdisk::link::link_segment(&ddef, seg, &build, &link)
+                .unwrap_or_else(|e| panic!("{}: {e:?}", seg.name));
+            images.push((seg, img));
+        }
+        let d = mtdisk::image::assemble(&ddef, &[0], 0x0500, &images, None)
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        mtdisk::image::check(&d.bytes).unwrap_or_else(|e| panic!("{e:?}"));
+        image.disk = d.bytes;
     }
     let _ = std::fs::remove_dir_all(&dir);
     Some(image)
@@ -336,6 +390,7 @@ fn far_calls_and_tasks_reach_segments_in_their_banks() {
     let Some(img) = build_mods(
         &["mtstage", "segdemo"],
         &[("SEG1", 0x6000), ("SEG2", 0x6800)],
+        None,
         "segs",
     ) else {
         return;
@@ -461,6 +516,180 @@ fn cf_without_a_card_reports_no_card() {
     assert_eq!(done, 0xA5, "the test finished");
     assert_eq!(codes, [1, 1, 1, 1], "CF_NOCARD for every read");
     assert_eq!(m.peek(DMALOCK, 1)[0], 0, "DMALOCK is free again");
+}
+
+/// The loader tests' disk: segments 1 and 2 of the bank demo, SEG2 apart SEG1.
+const LOADER_DEF: &str = "\
+segment 01h SEG1 demand
+  objects build\\seg1.obj
+  functions S1_ADD S1_CHAIN S1_TASK
+segment 02h SEG2 demand apart SEG1
+  objects build\\seg2.obj
+  functions S2_XOR S2_TASK S2_NOP
+";
+const SEGFT: u16 = 0x3100;
+const FTAREA: u16 = 0x3200;
+const FTNEXT: u16 = 0x0552;
+const LDMAP: u16 = 0x3000;
+const SEGPG: u16 = 0x3080;
+const LOADLOCK: u16 = 0x0557;
+/// ldtest.m18's RAMDISK.
+const RAMDISK: u16 = 0x6000;
+
+/// A CF card holding `disk`, padded to whole sectors.
+fn attach_disk(m: &mut Machine, disk: &[u8]) {
+    m.attach_ide(Box::new(elf2::MemStore::new(disk.to_vec()).unwrap()))
+        .unwrap();
+}
+
+#[test]
+fn the_loader_places_relocates_drops_and_reports() {
+    let Some(img) = build_mods(&["ldtest"], &[], Some(LOADER_DEF), "loader") else {
+        return;
+    };
+    let cat = mtdisk::image::Catalog::decode(&img.disk[512..]).unwrap();
+    let mut m = machine(&img);
+    attach_disk(&mut m, &img.disk);
+    // The RAM copy at 3000 (ldtest's RAMDISK), with SEG2's magic damaged.
+    let mut ram = img.disk.clone();
+    let seg2 = cat.entries.iter().find(|e| e.number == 2).unwrap();
+    ram[seg2.lba as usize * 512] = b'X';
+    assert_eq!(m.poke(RAMDISK, &ram), ram.len());
+    run(&mut m, 4 * CPS);
+    let r = m.peek(APPDATA, 47);
+    assert_eq!(r[46], 0xA5, "the test finished: {r:02X?}");
+    let pair = |at: usize| (r[at], r[at + 1]);
+    assert_eq!(pair(0), (0x81, 0), "MTLOAD 1: bank 1");
+    assert_eq!(pair(2), (0x42, 0xB1), "S1_ADD in the loaded segment");
+    assert_eq!(pair(4), (0x82, 0), "MTLOAD 2: apart from SEG1, bank 2");
+    assert_eq!(r[6], 0x4A, "S1_CHAIN through both segments");
+    assert_eq!(pair(8), (0x81, 0), "MTLOAD 1 again: loaded already");
+    assert_eq!(
+        &r[10..15],
+        [0x80, 0x00, 0x81, 1, 0],
+        "MTSEGINFO 1: 8000, bank 1, 1 page"
+    );
+    assert_eq!(pair(15), (0, 0), "MTDROP 1");
+    assert_eq!(
+        m.peek(TRAPSEG, 1)[0],
+        0x01,
+        "a far call to the dropped segment traps"
+    );
+    assert_eq!(pair(17), (0, 1), "MTSEGINFO 1 after the drop: not loaded");
+    assert_eq!(
+        pair(19),
+        (6, 1),
+        "bank 2 only, where SEG2 keeps SEG1 out: LD_NOROOM"
+    );
+    assert_eq!(
+        pair(21),
+        (0x83, 0),
+        "banks 2-3, bank 3 pages 0-4 taken: bank 3"
+    );
+    assert_eq!(
+        &r[23..28],
+        [0x85, 0x00, 0x83, 1, 0],
+        "MTSEGINFO 1: 8500, bank 3"
+    );
+    assert_eq!(pair(28), (0x42, 0xB1), "S1_ADD relocated to 8500 in bank 3");
+    assert_eq!(pair(30), (0, 0), "MTDROP 2");
+    assert_eq!(pair(32), (7, 1), "a damaged image: LD_BAD");
+    // Its page in bank 2 was freed again: the RAM load below gets bank 2, page 0.
+    assert_eq!(pair(34), (0, 0), "MTDROP 1");
+    assert_eq!(
+        pair(36),
+        (0x82, 0),
+        "MTLOAD 1 from RAM: bank 2, the first room"
+    );
+    assert_eq!(pair(38), (0x42, 0xB1), "S1_ADD after the RAM load");
+    assert_eq!(pair(40), (5, 1), "segment 5: LD_NOTIN");
+    assert_eq!(pair(42), (8, 1), "segment 90H: LD_SEGNUM");
+    assert_eq!(pair(44), (4, 1), "no catalog at LBA 1: LD_NOCAT");
+    // The tables: SEG1's alone at the bottom of FTAREA, SEG2's entry on DROPFT.
+    assert_eq!(
+        word(&m, FTNEXT),
+        FTAREA + 8,
+        "one table of 3 functions in FTAREA"
+    );
+    let seg1 = u16::from(m.peek(SEGFT + 1, 1)[0]) << 8 | u16::from(m.peek(SEGFT + 0x81, 1)[0]);
+    assert_eq!(seg1, FTAREA, "SEG1's table moved down");
+    assert_eq!(
+        m.peek(FTAREA, 2),
+        vec![0x82, 3],
+        "its copy: bank 2, 3 functions"
+    );
+    let seg2 = u16::from(m.peek(SEGFT + 2, 1)[0]) << 8 | u16::from(m.peek(SEGFT + 0x82, 1)[0]);
+    assert_eq!(seg2, symbol(&img, "DROPFT"), "SEG2 is dropped");
+    assert_eq!(m.peek(SEGPG + 1, 1)[0], 0, "SEG1 at page 0");
+    assert_eq!(m.peek(LDMAP + 32, 1)[0], 0x01, "bank 2: SEG1's page");
+    assert_eq!(
+        m.peek(LDMAP + 48, 1)[0],
+        0x1F,
+        "bank 3: only ldtest's pages"
+    );
+    assert_eq!(m.peek(LDMAP + 16, 1)[0], 0x00, "bank 1: nothing");
+    assert_eq!(m.peek(LOADLOCK, 1)[0], 0, "LOADLOCK is free");
+}
+
+/// The boot loading tests' disk: both segments load at boot, SEG2 apart SEG1.
+const BOOT_DEF: &str = "\
+segment 01h SEG1 boot
+  objects build\\seg1.obj
+  functions S1_ADD S1_CHAIN S1_TASK
+segment 02h SEG2 boot apart SEG1
+  objects build\\seg2.obj
+  functions S2_XOR S2_TASK S2_NOP
+";
+
+#[test]
+fn boot_segments_load_largest_first() {
+    let Some(img) = build_mods(&["bltest"], &[], Some(BOOT_DEF), "boot") else {
+        return;
+    };
+    let mut m = machine(&img);
+    attach_disk(&mut m, &img.disk);
+    let console = run(&mut m, 3 * CPS);
+    let r = m.peek(APPDATA, 7);
+    assert_eq!(r[6], 0xA5, "the test finished: {r:02X?}");
+    assert_eq!(&r[0..2], [0, 0], "MTBOOTLD loaded them all");
+    assert_eq!(&r[2..4], [0x42, 0xB1], "S1_ADD in SEG1");
+    assert_eq!(&r[4..6], [0x4A, 0xB2], "S2_XOR in SEG2");
+    assert_eq!(console, "", "no error printed");
+    // SEG1 (86H bytes) is larger than SEG2 (77H): its table went in first.
+    let table = |s: u16| {
+        u16::from(m.peek(SEGFT + s, 1)[0]) << 8 | u16::from(m.peek(SEGFT + 0x80 + s, 1)[0])
+    };
+    assert_eq!(table(1), FTAREA, "SEG1 first");
+    assert_eq!(table(2), FTAREA + 8, "SEG2 second");
+    assert_eq!(m.peek(FTAREA, 1)[0], 0x81, "SEG1 in bank 1");
+    assert_eq!(
+        m.peek(FTAREA + 8, 1)[0],
+        0x82,
+        "SEG2 apart from it, in bank 2"
+    );
+}
+
+#[test]
+fn a_boot_segment_that_cannot_load_is_reported() {
+    // SEG2 must go in bank 5, outside the banks bltest allows (1 and 2).
+    let def = BOOT_DEF.replace("boot apart SEG1", "boot bank 5");
+    // A short tag: Link/02 drops the .sym file when its path is a few characters longer.
+    let Some(img) = build_mods(&["bltest"], &[], Some(&def), "bfail") else {
+        return;
+    };
+    let mut m = machine(&img);
+    attach_disk(&mut m, &img.disk);
+    let console = run(&mut m, 3 * CPS);
+    let r = m.peek(APPDATA, 7);
+    assert_eq!(r[6], 0xA5, "the test finished: {r:02X?}");
+    assert_eq!(&r[0..2], [6, 1], "MTBOOTLD: LD_NOROOM");
+    assert_eq!(console, "SEG 02: error 06\r\n");
+    assert_eq!(m.peek(SEGFT + 2, 1)[0], 0, "SEG2 stays absent");
+    assert_ne!(
+        m.peek(SEGFT + 1, 1)[0],
+        0,
+        "SEG1, the larger, was loaded first"
+    );
 }
 
 #[test]

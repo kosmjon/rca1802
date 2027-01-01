@@ -1,0 +1,1203 @@
+; MTLOAD.M18: the segment loader (design.md stage 5). Task code: it waits for the card
+; (MTSECRD) and for other loads (LOADLOCK), and the other tasks run meanwhile. Only the
+; table changes are core code (MTPUBLISH, MTUNPUB in mtcore.m18).
+;
+; A source is an 8-byte block (mtdefs.inc, SRC_*): the CF card from a base LBA, or a
+; disk image in common RAM. Sector numbers are the disk's (the catalog's LBAs).
+;
+; The catalog and the fixups are read as a byte stream through SECBUF (GETB), so a
+; catalog of several sectors and entries that cross sectors need nothing special, and
+; the checksum is summed on the way. Placement is first fit in LDMAP (one bit per page,
+; 16 bytes per bank), over the banks in LDBANKS, lowest page first; SEGPG keeps each
+; loaded segment's first page, and its size is in its header in the window.
+;
+; Register use inside: R9 = the source, RC and STHI = the stream's next sector, RD = the
+; stream's place in SECBUF (SECBUF+512: empty). The services keep R7-RD and RF for
+; their callers.
+;
+            INCLUDE "mtdefs.inc"
+;
+            EXTRN MTRESOURCE
+            EXTRN MTBANK
+            EXTRN MTSECRD
+            EXTRN MTPUBLISH
+            EXTRN MTUNPUB
+            EXTRN MTPUTC
+            EXTRN MTPUTS
+            EXTRN DROPFT
+;
+            PUBLIC MTLOAD
+            PUBLIC MTDROP
+            PUBLIC MTSEGINFO
+            PUBLIC MTBOOTLD
+            PUBLIC LDSEG                    ; the work area, for the tests and the debugger
+;
+            PROC LOADER
+;
+; The work area is at the end of this PROC (used only while LOADLOCK is held).
+SECEND      EQU SECBUF+512          ; SECBUF is page-aligned: its end is a page too
+HDTABLE     EQU 8                   ; the function table, in a segment image
+;
+; MTLOAD: load a segment from a source, unless it is loaded already.
+; Entry:  D = the segment, R9 -> the source block
+; Exit:   DF = 0: D = its bank latch value. DF = 1: D = an error code (MTSECRD's, or
+;         LD_NOCAT, LD_NOTIN, LD_NOROOM, LD_BAD, LD_SEGNUM); the segment stays as it was
+; Uses:   D, DF. R7-RD and RF kept
+;
+MTLOAD:     STR R2                  ; the segment, in the result's byte
+            R2--
+            R2--                    ; and the flag's byte
+            R7,R8,R9,RA,RB,RC,RD,RF:STK
+            @LDLOCK
+            @LDLOAD
+            LBR LDRET
+;
+; MTDROP: remove a segment. A far call to it traps (TRAPSEG = the segment) until it is
+; loaded again; its pages and its FTAREA space are free.
+; Entry:  D = the segment
+; Exit:   DF = 0: dropped, or it was not loaded. DF = 1: D = LD_SEGNUM
+; Uses:   D, DF. R7-RD and RF kept
+;
+MTDROP:     STR R2
+            R2--
+            R2--
+            R7,R8,R9,RA,RB,RC,RD,RF:STK
+            @LDLOCK
+            LDSEG:RA
+            LDN RA
+            ANI 0x80
+            LBNZ LDSEGNUM
+            LDN RA
+            @LDISIN                 ; R8 -> its table
+            LBNF LDOK               ; not loaded
+            @LDWHERE                ; LDBANK, LDSTART, LDPAGES
+            LDSEG:RA
+            LDN RA
+            @MTUNPUB
+            LDI 0x00
+            @LDMARK                 ; free its pages
+LDOK:       LDI 0x00
+            SHR                     ; DF = 0, D = 0
+            LBR LDRET
+;
+LDSEGNUM:   LDI LD_SEGNUM
+            SMI 0x00                ; DF = 1
+            LBR LDRET
+;
+; MTSEGINFO: where a segment is.
+; Entry:  D = the segment
+; Exit:   DF = 0: R8 = its base address, R9.0 = its bank latch value, R9.1 = its pages.
+;         DF = 1: not loaded (D = 0), or D = LD_SEGNUM
+; Uses:   D, DF, and R8 and R9 on success. R7, RA-RD and RF kept
+;
+MTSEGINFO:  STR R2
+            R2--
+            R2--
+            R7,R8,R9,RA,RB,RC,RD,RF:STK
+            @LDLOCK
+            LDSEG:RA
+            LDN RA
+            ANI 0x80
+            LBNZ LDSEGNUM
+            LDN RA
+            @LDISIN
+            LBNF LSINONE
+            @LDWHERE
+            R2:RA
+            RA+=11                  ; RA -> the caller's R9.0, then R9.1, R8.0, R8.1
+            LDBANK:R7
+            LDN R7
+            ORI BANKON
+            STR RA                  ; R9.0 := the bank latch value
+            INC RA
+            LDPAGES:R7
+            LDN R7
+            STR RA                  ; R9.1 := its pages
+            INC RA
+            LDI 0x00
+            STR RA                  ; R8.0 := 00
+            INC RA
+            LDSTART:R7
+            LDN R7
+            ADI 0x80
+            STR RA                  ; R8.1 := its page in the window
+            LDI 0x00
+            SHR
+            LBR LDRET
+LSINONE:    LDI 0x01
+            SHR                     ; DF = 1, D = 0
+            LBR LDRET
+;
+; MTBOOTLD: load a disk's "boot" segments, largest first (ties in catalog order). A
+; failure is printed on the console ("SEG nn: error ee", nn = FF for the catalog) and
+; ends the loading.
+; Entry:  R9 -> the source block
+; Exit:   DF = 0: all loaded. DF = 1: D = the error code
+; Uses:   D, DF. R7-RD and RF kept
+;
+MTBOOTLD:   R2--
+            R2--
+            R7,R8,R9,RA,RB,RC,RD,RF:STK
+            LOADLOCK:R8
+            RES_TAKE:D
+            @MTRESOURCE
+MBLOOP:     LDMODE:RA
+            LDI 0x01
+            STR RA                  ; find the largest boot segment not loaded
+            LDSEG:RA
+            LDI 0xFF
+            STR RA
+            @LDSCAN
+            LBDF MBFAIL
+            LDFOUND:RA
+            LDN RA
+            LBZ LDOK                ; none left
+            @LDLOAD
+            LBNF MBLOOP
+MBFAIL:     PLO RC                  ; RC.0 = the code
+            MBMSG1:RF
+            @MTPUTS
+            LDSEG:RA
+            LDN RA
+            @LDHEX
+            MBMSG2:RF
+            @MTPUTS
+            GLO RC
+            @LDHEX
+            MBMSG3:RF
+            @MTPUTS
+            GLO RC
+            SMI 0x00                ; DF = 1, D = the code
+            LBR LDRET
+;
+MBMSG1:     DB 'SEG ', 0
+MBMSG2:     DB 0x3A, ' error ', 0
+MBMSG3:     DB 0x0D, 0x0A, 0
+;
+; LDRET: the common end of the services (reached by LBR, with their frame on the
+; stack): free LOADLOCK, put the registers back, return D with DF.
+; Entry:  D = the result, DF = the flag
+;
+LDRET:      PLO RB                  ; RB.0 = the result
+            LDI 0x00
+            SHLC
+            PHI RB                  ; RB.1 = the flag
+            LOADLOCK:RA
+            0:(RA)                  ; free the loader
+            R2:RA
+            RA+=17                  ; RA -> the flag's byte, then the result's
+            RB.1:(RA++)
+            RB.0:(RA)
+            STK:RF,RD,RC,RB,RA,R9,R8,R7
+            IRX
+            LDXA                    ; the flag
+            SHR                     ; DF = the flag
+            LDX                     ; D = the result
+            RETN
+;
+; LDLOCK: take LOADLOCK and keep the caller's segment (the byte its service put in the
+; result's place) in LDSEG.
+; Entry:  the service's frame on the stack (the segment 20 above R2 here)
+; Exit:   LDSEG = the segment
+; Uses:   D, R8, RA
+;
+LDLOCK:     LOADLOCK:R8
+            RES_TAKE:D
+            @MTRESOURCE
+            R2:RA
+            RA+=20                  ; past this call's return and the 18 bytes
+            LDN RA
+            PLO R8
+            LDSEG:RA
+            GLO R8
+            STR RA
+            RETN
+;
+; LDLOAD: load LDSEG from the source (LOADLOCK held).
+; Entry:  LDSEG = the segment, R9 -> the source
+; Exit:   as MTLOAD
+; Uses:   everything but R9
+;
+LDLOAD:     LDMODE:RA
+            LDI 0x00
+            STR RA
+            LDSEG:RA
+            LDN RA
+            ANI 0x80
+            LBNZ LLSEG
+            LDN RA
+            @LDISIN
+            LBNF LLNEW
+            LDN R8                  ; loaded already: its bank
+            PLO R7
+            LDI 0x00
+            SHR
+            GLO R7
+            RETN
+LLSEG:      LDI LD_SEGNUM
+            SMI 0x00
+            RETN
+LLNEW:      @LDSCAN                 ; its entry (MINE) and the banks kept apart
+            LBDF LLRET
+            @LDPLACE                ; LDBANK, LDSTART, LDPAGES, marked in LDMAP
+            LBDF LLRET
+            @LDREAD                 ; its bank selected, the image in, zero-filled
+            LBDF LLUNDO
+            @LDFIX                  ; relocated
+            LBDF LLUNDO
+            R9:STK
+            LDBANK:RA
+            LDN RA
+            ORI BANKON
+            PLO R9                  ; R9.0 = the latch value for the copy
+            LDSTART:RA
+            LDN RA
+            ADI 0x80
+            PHI R8
+            LDI HDTABLE
+            PLO R8                  ; R8 -> the table in the window
+            LDSEG:RA
+            LDN RA
+            @MTPUBLISH
+            STK:R9
+            LBNF LLPUB
+            LDI LD_NOROOM           ; FTAREA is full
+            LBR LLUNDO
+LLPUB:      LDSEG:RA
+            LDN RA
+            ADI LOW(SEGPG)
+            PLO RA
+            LDI HIGH(SEGPG)
+            ADCI 0x00
+            PHI RA                  ; RA -> SEGPG+s
+            LDSTART:R7
+            LDN R7
+            STR RA
+            LDOLDBK:RA
+            LDN RA
+            @MTBANK                 ; the caller's bank again
+            LDBANK:RA
+            LDN RA
+            ORI BANKON
+            PLO R7
+            LDI 0x00
+            SHR
+            GLO R7                  ; DF = 0, D = the bank
+LLRET:      RETN
+;
+; A failure after the pages were taken: the caller's bank again, the pages free.
+LLUNDO:     PLO R7
+            LDERR:RA
+            GLO R7
+            STR RA                  ; keep the code
+            LDOLDBK:RA
+            LDN RA
+            @MTBANK
+            LDI 0x00
+            @LDMARK
+            LDERR:RA
+            LDN RA
+            SMI 0x00                ; DF = 1, D = the code
+            RETN
+;
+; LDSCAN: read the whole catalog, checking its magic, version and checksum.
+;   LDMODE 0: find LDSEG's entry (MINE), and the banks it must keep out of (LDFORB):
+;             the bank of its `apart` segment, and of every loaded segment whose
+;             `apart` is LDSEG.
+;   LDMODE 1: find the largest boot entry that is not loaded: LDSEG, LDFOUND.
+; Entry:  R9 -> the source, LDMODE, LDSEG (mode 0)
+; Exit:   DF = 0: done (mode 1: LDFOUND = 0 if there was none). DF = 1: D = a read
+;         error, LD_NOCAT, or LD_NOTIN (mode 0)
+; Uses:   R7, R8, RA, RB, RC, RD, RF, STHI
+;
+LDSCAN:     1:RC                    ; the catalog starts at sector 1
+            STHI:RA
+            LDI 0x00
+            STR RA
+            SECEND:RD               ; empty
+            LDERR:RA
+            LDI 0x07
+            PLO RB
+LSZERO:     LDI 0x00                ; LDERR, LDFOUND, LDFORB, LDBEST, CKSUM := 0
+            STR RA
+            INC RA
+            DEC RB
+            GLO RB
+            LBNZ LSZERO
+            HDR:RA
+            LDI 32
+            PLO RB
+LSHDR:      @GETB                   ; the header
+            STR RA
+            INC RA
+            DEC RB
+            GLO RB
+            LBNZ LSHDR
+            LDERR:RA
+            LDN RA
+            LBNZ LSERR
+            HDR:RA
+            LDA RA
+            XRI 0x4D                ; "MTCD", version 1
+            LBNZ LSCAT
+            LDA RA
+            XRI 0x54
+            LBNZ LSCAT
+            LDA RA
+            XRI 0x43
+            LBNZ LSCAT
+            LDA RA
+            XRI 0x44
+            LBNZ LSCAT
+            LDN RA
+            XRI 0x01
+            LBNZ LSCAT
+            HDK:RA
+            LDN RA
+            PHI RB                  ; RB.1 = the entries
+LSENT:      GHI RB
+            LBZ LSEND
+            ENT:RA
+            LDI 24
+            PLO RB
+LSENT1:     @GETB
+            STR RA
+            INC RA
+            DEC RB
+            GLO RB
+            LBNZ LSENT1
+            @LSHOOK
+            GHI RB
+            SMI 0x01
+            PHI RB
+            LBR LSENT
+LSEND:      CKSUM:RA
+            LDA RA
+            PHI RF
+            LDN RA
+            PLO RF                  ; RF = the sum of everything before the checksum
+            @GETB
+            PHI RA
+            @GETB
+            PLO RA                  ; RA = the checksum
+            LDERR:R8
+            LDN R8
+            LBNZ LSERR
+            GLO RA
+            STR R2
+            GLO RF
+            XOR
+            LBNZ LSCAT
+            GHI RA
+            STR R2
+            GHI RF
+            XOR
+            LBNZ LSCAT
+            LDMODE:RA
+            LDN RA
+            LBNZ LSOK               ; mode 1: LDFOUND says
+            LDFOUND:RA
+            LDN RA
+            LBZ LSNOT
+            MFLAGS:RA
+            LDN RA
+            ANI 0x04
+            LBZ LSOK
+            MAPART:RA
+            LDN RA
+            @LDFORBID               ; its apart segment's bank
+LSOK:       LDI 0x00
+            SHR
+            RETN
+LSERR:      SMI 0x00                ; D = the read error
+            RETN
+LSCAT:      LDI LD_NOCAT
+            SMI 0x00
+            RETN
+LSNOT:      LDI LD_NOTIN
+            SMI 0x00
+            RETN
+;
+; LSHOOK: one catalog entry (ENT), as LDSCAN's mode says.
+; Entry:  ENT = the entry
+; Exit:   MINE, LDFOUND, LDFORB, LDBEST and LDSEG as LDSCAN says
+; Uses:   R7, R8, RF
+;
+LSHOOK:     LDMODE:R7
+            LDN R7
+            LBNZ LSHBOOT
+            ENT:R7
+            LDN R7
+            STR R2
+            LDSEG:R8
+            LDN R8
+            XOR
+            LBNZ LSHAPART
+            ENT:R7                  ; this segment's entry: keep it
+            MINE:R8
+            LDI 24
+            PLO RF
+LSHCOPY:    LDA R7
+            STR R8
+            INC R8
+            DEC RF
+            GLO RF
+            LBNZ LSHCOPY
+            LDFOUND:R7
+            LDI 0x01
+            STR R7
+LSHAPART:   EFLAGS:R7               ; is this one kept apart from LDSEG?
+            LDN R7
+            ANI 0x04
+            LBZ LSHRET
+            EAPART:R7
+            LDN R7
+            STR R2
+            LDSEG:R8
+            LDN R8
+            XOR
+            LBNZ LSHRET
+            ENT:R7
+            LDN R7
+            @LDFORBID
+LSHRET:     RETN
+LSHBOOT:    EFLAGS:R7               ; mode 1: a boot entry,
+            LDN R7
+            ANI 0x01
+            LBZ LSHRET
+            ENT:R7
+            LDN R7
+            @LDISIN                 ; not loaded,
+            LBDF LSHRET
+            ESIZE:R7                ; and larger than the best so far?
+            LDBEST:R8
+            INC R7
+            INC R8
+            SEX R7
+            LDN R8
+            SM
+            DEC R7
+            DEC R8
+            LDN R8
+            SMB                     ; LDBEST - size: a borrow if it is larger
+            SEX R2
+            LBDF LSHRET
+            LDA R7
+            STR R8
+            INC R8
+            LDN R7
+            STR R8                  ; LDBEST := its size
+            ENT:R7
+            LDN R7
+            PLO RF
+            LDSEG:R8
+            GLO RF
+            STR R8                  ; LDSEG := its number
+            LDFOUND:R7
+            LDI 0x01
+            STR R7
+            RETN
+;
+; LDFORBID: keep the loading segment out of another segment's bank, if that one is
+; loaded.
+; Entry:  D = the other segment
+; Exit:   LDFORB has its bank's bit
+; Uses:   R7, R8
+;
+LDFORBID:   @LDISIN
+            LBNF LFBNONE
+            LDN R8                  ; its bank latch value
+            @LDBIT
+            STR R2
+            LDFORB:R8
+            LDN R8
+            OR
+            STR R8
+LFBNONE:    RETN
+;
+; LDPLACE: choose a bank and the lowest run of free pages, and mark them (first fit).
+; The banks are LDBANKS (0: banks 1-7), never bank 0; the hint's bank only, if the
+; entry has one; none in LDFORB.
+; Entry:  MINE = the entry, LDFORB
+; Exit:   DF = 0: LDBANK, LDSTART, LDPAGES, the pages marked. DF = 1: D = LD_NOROOM
+; Uses:   R7, R8, RA, RB, RC
+;
+LDPLACE:    MSIZE:RA
+            LDA RA
+            PLO RB                  ; pages = the high byte,
+            LDN RA
+            LBZ LPWHOLE
+            GLO RB
+            ADI 0x01
+            PLO RB                  ; plus one for a part page
+LPWHOLE:    GLO RB
+            SMI 129
+            LBDF LPFAIL             ; more than the window
+            LDPAGES:RA
+            GLO RB
+            STR RA
+            LDBANKS:RA
+            LDN RA
+            LBNZ LPSET
+            LDI 0xFE                ; banks 1-7
+LPSET:      ANI 0xFE
+            PHI RB                  ; RB.1 = the banks allowed
+            MFLAGS:RA
+            LDN RA
+            ANI 0x02
+            LBZ LPNOHINT
+            MBANK:RA
+            LDN RA
+            @LDBIT
+            STR R2
+            GHI RB
+            AND
+            PHI RB                  ; only the hint's bank
+LPNOHINT:   LDFORB:RA
+            LDN RA
+            XRI 0xFF
+            STR R2
+            GHI RB
+            AND
+            PHI RB                  ; none kept apart
+            1:RC.0                  ; RC.0 = a bank
+LPBANK:     GLO RC
+            @LDBIT
+            STR R2
+            GHI RB
+            AND
+            LBZ LPNEXT
+            @LDRUN
+            LBNF LPFOUND
+LPNEXT:     INC RC
+            GLO RC
+            XRI 0x08
+            LBNZ LPBANK
+LPFAIL:     LDI LD_NOROOM
+            SMI 0x00
+            RETN
+LPFOUND:    PLO R8
+            LDSTART:RA
+            GLO R8
+            STR RA
+            LDBANK:RA
+            GLO RC
+            STR RA
+            LDI 0x01
+            @LDMARK
+            LDI 0x00
+            SHR
+            RETN
+;
+; LDRUN: the lowest run of RB.0 free pages in a bank's map.
+; Entry:  RC.0 = the bank, RB.0 = the pages (1-128)
+; Exit:   DF = 0: D = the first page. DF = 1: none
+; Uses:   R7, R8, RA
+;
+LDRUN:      GLO RC
+            SHL
+            SHL
+            SHL
+            SHL
+            PLO RA
+            LDI HIGH(LDMAP)
+            PHI RA                  ; RA -> the bank's map (LDMAP is page-aligned)
+            0:R7                    ; R7.0 = the page, R7.1 = the free run so far
+            1:R8.0                  ; R8.0 = the page's bit
+LRLOOP:     LDN RA
+            STR R2
+            GLO R8
+            AND
+            LBZ LRFREE
+            LDI 0x00
+            PHI R7                  ; used: the run starts again
+            LBR LRSTEP
+LRFREE:     GHI R7
+            ADI 0x01
+            PHI R7
+            STR R2
+            GLO RB
+            XOR
+            LBNZ LRSTEP
+            GLO RB                  ; found: first = page + 1 - pages
+            STR R2
+            GLO R7
+            ADI 0x01
+            SM
+            PLO R8
+            LDI 0x00
+            SHR                     ; DF = 0
+            GLO R8
+            RETN
+LRSTEP:     GLO R8
+            SHL
+            PLO R8
+            LBNZ LRNEXT
+            INC RA                  ; the next byte of the map
+            LDI 0x01
+            PLO R8
+LRNEXT:     INC R7
+            GLO R7
+            XRI 128
+            LBNZ LRLOOP
+            LDI 0x01
+            SHR                     ; DF = 1
+            RETN
+;
+; LDMARK: mark (D = 1) or free (D = 0) LDPAGES pages from LDSTART in LDBANK's map.
+; Entry:  D = 1 or 0, LDBANK, LDSTART, LDPAGES
+; Exit:   -
+; Uses:   D, R7, R8, RA, RB.1
+;
+LDMARK:     PHI RB                  ; RB.1 = mark or free
+            LDSTART:RA
+            LDN RA
+            PLO R7                  ; R7.0 = the page
+            LDPAGES:RA
+            LDN RA
+            PHI R7                  ; R7.1 = the pages
+            LDBANK:RA
+            LDN RA
+            SHL
+            SHL
+            SHL
+            SHL
+            PLO RA
+            GLO R7
+            SHR
+            SHR
+            SHR
+            STR R2
+            GLO RA
+            ADD
+            PLO RA
+            LDI HIGH(LDMAP)
+            PHI RA                  ; RA -> the map byte of the first page
+            GLO R7
+            @LDBIT
+            PLO R8                  ; R8.0 = its bit
+LMLOOP:     GHI RB
+            LBZ LMFREE
+            LDN RA
+            STR R2
+            GLO R8
+            OR
+            STR RA
+            LBR LMSTEP
+LMFREE:     GLO R8
+            XRI 0xFF
+            STR R2
+            LDN RA
+            AND
+            STR RA
+LMSTEP:     GLO R8
+            SHL
+            PLO R8
+            LBNZ LMNEXT
+            INC RA
+            LDI 0x01
+            PLO R8
+LMNEXT:     GHI R7
+            SMI 0x01
+            PHI R7
+            LBNZ LMLOOP
+            RETN
+;
+; LDREAD: select the segment's bank and read its image into the window: every sector
+; but the last straight in, the last through SECBUF (only the stored bytes are copied,
+; so nothing past its pages is written). Then check the header and zero-fill up to the
+; size.
+; Entry:  MINE, LDBANK, LDSTART, R9 -> the source
+; Exit:   DF = 0: read, LDOLDBK = the caller's bank. DF = 1: D = the error
+; Uses:   R7, R8, RA, RB, RC, RD, RF
+;
+LDREAD:     LDBANK:RA
+            LDN RA
+            ORI BANKON
+            @MTBANK
+            PLO R7
+            LDOLDBK:RA
+            GLO R7
+            STR RA                  ; the caller's bank, for later
+            LDSTART:RA
+            LDN RA
+            ADI 0x80
+            PHI RF
+            LDI 0x00
+            PLO RF                  ; RF = the base in the window
+            MLBA:RA
+            LDA RA
+            PLO RD                  ; RD.0:RC = the sector
+            LDA RA
+            PHI RC
+            LDA RA
+            PLO RC
+            LDN RA
+            PLO RB                  ; RB.0 = the image sectors
+LRDLOOP:    GLO RB
+            SMI 0x01
+            LBZ LRDLAST
+            RC:R7
+            RD.0:R8.0
+            @SRCREAD                ; a whole sector, into the window
+            LBDF LRDRET
+            GHI RF
+            ADI 0x02
+            PHI RF                  ; RF += 512
+            INC RC
+            GLO RC
+            LBNZ LRDNEXT
+            GHI RC
+            LBNZ LRDNEXT
+            INC RD
+LRDNEXT:    DEC RB
+            LBR LRDLOOP
+LRDLAST:    RF:RA                   ; RA = where the last sector goes
+            SECBUF:RF
+            RC:R7
+            RD.0:R8.0
+            @SRCREAD
+            LBDF LRDRET
+            MSTORED:R8
+            LDA R8
+            ANI 0x01
+            PHI R7
+            LDN R8
+            PLO R7                  ; R7 = the stored length mod 512,
+            GLO R7
+            LBNZ LRDPART
+            GHI R7
+            LBNZ LRDPART
+            LDI 0x02
+            PHI R7                  ; or 512
+LRDPART:    SECBUF:R8
+LRDCOPY:    LDA R8
+            STR RA
+            INC RA
+            DEC R7
+            GLO R7
+            LBNZ LRDCOPY
+            GHI R7
+            LBNZ LRDCOPY
+            @LDHDR
+            LBDF LRDRET
+            MSIZE:R8                ; zeros from the stored length to the size
+            LDA R8
+            PHI R7
+            LDN R8
+            PLO R7                  ; R7 = the size
+            MSTORED:R8
+            INC R8
+            SEX R8
+            GLO R7
+            SM
+            PLO R7
+            DEC R8
+            GHI R7
+            SMB
+            PHI R7                  ; R7 = the size - the stored length
+            SEX R2
+LRDZERO:    GLO R7
+            LBNZ LRDZ1
+            GHI R7
+            LBZ LRDOK
+LRDZ1:      LDI 0x00
+            STR RA
+            INC RA
+            DEC R7
+            LBR LRDZERO
+LRDOK:      LDI 0x00
+            SHR
+LRDRET:     RETN
+;
+; LDHDR: check the image's header in the window against the catalog entry: "SG",
+; version 1, the segment, the size and the stored length.
+; Entry:  LDSTART, LDSEG, MINE, the bank selected
+; Exit:   DF = 0: good. DF = 1: D = LD_BAD
+; Uses:   R7, R8, RB.0
+;
+LDHDR:      LDSTART:R8
+            LDN R8
+            ADI 0x80
+            PHI R7
+            LDI 0x00
+            PLO R7                  ; R7 -> the header
+            LDA R7
+            XRI 0x53
+            LBNZ LHBAD
+            LDA R7
+            XRI 0x47
+            LBNZ LHBAD
+            LDA R7
+            XRI 0x01
+            LBNZ LHBAD
+            LDSEG:R8
+            LDN R8
+            STR R2
+            LDA R7
+            XOR
+            LBNZ LHBAD
+            MSIZE:R8                ; the size and the stored length, 4 bytes
+            LDI 0x04
+            PLO RB
+LHCMP:      LDA R8
+            STR R2
+            LDA R7
+            XOR
+            LBNZ LHBAD
+            DEC RB
+            GLO RB
+            LBNZ LHCMP
+            LDI 0x00
+            SHR
+            RETN
+LHBAD:      LDI LD_BAD
+            SMI 0x00
+            RETN
+;
+; LDFIX: relocate the image: read its fixups (the count, then the offsets) from the
+; sector after its image, and add its base page to each byte they name.
+; Entry:  MINE, LDSTART, the bank selected, R9 -> the source
+; Exit:   DF = 0: done. DF = 1: D = a read error, or LD_BAD (an offset past the size)
+; Uses:   R7, R8, RA, RB, RC, RD, STHI
+;
+LDFIX:      MLBA:RA                 ; the stream starts after the image's sectors
+            LDA RA
+            PHI RB                  ; RB.1 = LBA 23:16
+            LDA RA
+            PHI RC
+            LDA RA
+            PLO RC
+            LDN RA                  ; the image sectors
+            STR R2
+            GLO RC
+            ADD
+            PLO RC
+            GHI RC
+            ADCI 0x00
+            PHI RC
+            GHI RB
+            ADCI 0x00
+            PLO R7
+            STHI:RA
+            GLO R7
+            STR RA
+            SECEND:RD               ; empty
+            LDERR:RA
+            LDI 0x00
+            STR RA
+            @GETB
+            PHI RB
+            @GETB
+            PLO RB                  ; RB = the fixups
+LFLOOP:     GLO RB
+            LBNZ LFONE
+            GHI RB
+            LBZ LFEND
+LFONE:      @GETB
+            PHI RA
+            @GETB
+            PLO RA                  ; RA = an offset
+            MSIZE:R8
+            INC R8
+            SEX R8
+            GLO RA
+            SM
+            DEC R8
+            GHI RA
+            SMB                     ; offset - size: no borrow if past the image
+            SEX R2
+            LBDF LFBAD
+            LDSTART:R8
+            LDN R8
+            ADI 0x80
+            STR R2                  ; M(R2) = the base page
+            GHI RA
+            ADD
+            PHI RA                  ; RA -> the byte in the window
+            LDN RA
+            ADD
+            STR RA                  ; relocated
+            DEC RB
+            LBR LFLOOP
+LFEND:      LDERR:R8
+            LDN R8
+            LBZ LFOK
+            SMI 0x00                ; a read error
+            RETN
+LFOK:       LDI 0x00
+            SHR
+            RETN
+LFBAD:      LDI LD_BAD
+            SMI 0x00
+            RETN
+;
+; LDWHERE: where a loaded segment is.
+; Entry:  LDSEG, R8 -> its table (LDISIN)
+; Exit:   LDBANK, LDSTART, LDPAGES
+; Uses:   R7, R8, RA, RB.0
+;
+LDWHERE:    LDN R8                  ; the copy's bank latch value
+            ANI 0x07
+            PLO R7
+            LDBANK:RA
+            GLO R7
+            STR RA
+            LDSEG:RA
+            LDN RA
+            ADI LOW(SEGPG)
+            PLO RA
+            LDI HIGH(SEGPG)
+            ADCI 0x00
+            PHI RA
+            LDN RA                  ; SEGPG+s
+            PLO R7
+            LDSTART:RA
+            GLO R7
+            STR RA
+            LDBANK:RA               ; its size, from its header in the window
+            LDN RA
+            ORI BANKON
+            @MTBANK
+            PLO RB                  ; RB.0 = the caller's bank
+            LDSTART:RA
+            LDN RA
+            ADI 0x80
+            PHI RA
+            LDI 0x04
+            PLO RA                  ; RA -> the size
+            LDA RA
+            PHI R7
+            LDN RA
+            LBZ LWWHOLE
+            GHI R7
+            ADI 0x01
+            PHI R7                  ; a part page
+LWWHOLE:    GLO RB
+            @MTBANK
+            LDPAGES:RA
+            GHI R7
+            STR RA
+            RETN
+;
+; LDISIN: is a segment loaded (its SEGFT entry neither 0 nor DROPFT)?
+; Entry:  D = the segment (0-127)
+; Exit:   DF = 1: loaded, R8 -> its table. DF = 0: not
+; Uses:   D, R7, R8
+;
+LDISIN:     PLO R8
+            LDI HIGH(SEGFT)
+            PHI R8
+            LDN R8
+            LBZ LINO                ; absent
+            STR R2
+            GLO R8
+            ORI 0x80
+            PLO R8
+            LDN R8
+            PLO R8
+            LDN R2
+            PHI R8                  ; R8 -> its table
+            DROPW:R7
+            LDA R7
+            STR R2
+            GHI R8
+            XOR
+            LBNZ LIYES
+            LDN R7
+            STR R2
+            GLO R8
+            XOR
+            LBNZ LIYES
+LINO:       LDI 0x00                ; dropped, or absent
+            SHR
+            RETN
+LIYES:      LDI 0x01
+            SHR
+            RETN
+DROPW:      DW DROPFT
+;
+; LDBIT: a bank's bit.
+; Entry:  D = a bank, or its latch value (bits 0-2 are used)
+; Exit:   D = 1 << bank
+; Uses:   R8
+;
+LDBIT:      ANI 0x07
+            STR R2
+            LDI LOW(BITTAB)
+            ADD
+            PLO R8
+            LDI HIGH(BITTAB)
+            ADCI 0x00
+            PHI R8
+            LDN R8
+            RETN
+BITTAB:     DB 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80
+;
+; GETB: the next byte of the stream, added to CKSUM. A read error is kept in LDERR
+; (the first one) and the stream goes on with what SECBUF holds.
+; Entry:  RD -> the next byte (SECEND: read the next sector), RC and STHI = that sector,
+;         R9 -> the source
+; Exit:   D = the byte
+; Uses:   R7, R8
+;
+GETB:       GHI RD
+            XRI HIGH(SECEND)
+            LBNZ GBHAVE
+            RF:STK
+            SECBUF:RF
+            RC:R7
+            STHI:R8
+            LDN R8
+            PLO R8                  ; R8.0:R7 = the sector
+            @SRCREAD
+            LBNF GBREAD
+            PLO R7                  ; the error, unless there was one already
+            LDERR:R8
+            LDN R8
+            LBNZ GBREAD
+            GLO R7
+            STR R8
+GBREAD:     INC RC                  ; the next sector
+            GLO RC
+            LBNZ GBNEXT
+            GHI RC
+            LBNZ GBNEXT
+            STHI:R8
+            LDN R8
+            ADI 0x01
+            STR R8
+GBNEXT:     STK:RF
+            SECBUF:RD
+GBHAVE:     LDA RD
+            PLO R7                  ; R7.0 = the byte
+            CKSUM:R8
+            INC R8
+            SEX R8
+            GLO R7
+            ADD
+            STR R8
+            DEC R8
+            LDI 0x00
+            ADC
+            STR R8                  ; CKSUM += the byte
+            SEX R2
+            GLO R7
+            RETN
+;
+; SRCREAD: read a sector of a source.
+; Entry:  R9 -> the source block, R8.0:R7 = the sector, RF = the buffer
+; Exit:   DF = 0: read. DF = 1: D = MTSECRD's code. RF kept
+; Uses:   D, R7, R8
+;
+SRCREAD:    RA:STK
+            R9:RA
+            LDN RA                  ; SRC_KIND
+            LBNZ SRRAM
+            RA+=4                   ; SRC_BASE+2: the base LBA's low byte
+            SEX RA
+            GLO R7
+            ADD
+            PLO R7
+            DEC RA
+            GHI R7
+            ADC
+            PHI R7
+            DEC RA
+            GLO R8
+            ADC
+            PLO R8                  ; the LBA = the base + the sector
+            SEX R2
+            LDI 0x00
+            PHI R8                  ; LBA 27:24
+            @MTSECRD
+            PLO R7                  ; keep D over the pop
+            STK:RA
+            GLO R7
+            RETN
+SRRAM:      RA+=2                   ; SRC_BASE: the image's address
+            LDA RA
+            STR R2
+            GLO R7
+            SHL
+            ADD
+            PHI R8
+            LDN RA
+            PLO R8                  ; R8 = the base + 512 * the sector
+            RF:RA
+            0:R7.0
+            2:R7.1                  ; 512 bytes
+SRRCOPY:    LDA R8
+            STR RA
+            INC RA
+            DEC R7
+            GLO R7
+            LBNZ SRRCOPY
+            GHI R7
+            LBNZ SRRCOPY
+            STK:RA
+            LDI 0x00
+            SHR
+            RETN
+;
+; LDHEX: print D as two hex digits.
+; Entry:  D = a byte
+; Exit:   -
+; Uses:   D, R7.0
+;
+LDHEX:      PLO R7
+            SHR
+            SHR
+            SHR
+            SHR
+            @LDNIB
+            GLO R7
+            ANI 0x0F
+            @LDNIB
+            RETN
+LDNIB:      SMI 0x0A
+            LBDF LNLETTER
+            ADI 0x3A                ; 0-9: '0' + d
+            LBR LNPUT
+LNLETTER:   ADI 0x41                ; A-F: 'A' + d - 10
+LNPUT:      @MTPUTC
+            RETN
+;
+; The work area. LDERR to CKSUM are cleared together by LDSCAN: keep them in order.
+; Every field used has its own label: an address computed into the middle of a DS
+; (LABEL+n, in an EQU) did not follow Link/02's branch relaxation, and read the wrong
+; bytes.
+LDSEG:      DS 1                    ; the segment
+LDMODE:     DS 1                    ; LDSCAN's mode
+LDERR:      DS 1                    ; the first read error of the stream, or a code
+LDFOUND:    DS 1                    ; LDSCAN found its entry
+LDFORB:     DS 1                    ; banks the segment must keep out of
+LDBEST:     DS 2                    ; mode 1: the largest size so far
+CKSUM:      DS 2                    ; the stream's sum
+STHI:       DS 1                    ; the stream's next sector, bits 23:16
+LDBANK:     DS 1                    ; the chosen bank (1-7)
+LDSTART:    DS 1                    ; its first page (0-127)
+LDPAGES:    DS 1                    ; its pages
+LDOLDBK:    DS 1                    ; the caller's bank latch value
+;
+; The catalog header, the entry being read and the loading segment's entry.
+HDR:        DS 6                    ; the catalog header: magic, version, sectors,
+HDK:        DS 1                    ; entries,
+            DS 25                   ; the rest
+ENT:        DS 1                    ; the entry being read: segment,
+EFLAGS:     DS 1                    ; flags,
+            DS 1
+EAPART:     DS 1                    ; apart,
+            DS 6
+ESIZE:      DS 2                    ; size,
+            DS 12
+MINE:       DS 1                    ; the loading segment's entry: segment,
+MFLAGS:     DS 1                    ; flags,
+MBANK:      DS 1                    ; bank hint,
+MAPART:     DS 1                    ; apart,
+MLBA:       DS 3                    ; first LBA, then image sectors, fixup sectors,
+            DS 3
+MSIZE:      DS 2                    ; size,
+MSTORED:    DS 2                    ; stored length,
+            DS 10
+            ENDP

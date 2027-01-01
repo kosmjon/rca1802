@@ -474,13 +474,30 @@ pub fn build(def: &SystemDef, build: &Path, boot: Option<&[u8]>) -> Result<Disk,
     if !errs.is_empty() {
         return Err(errs);
     }
-    // Lay it out.
+    assemble(def, &system, entry, &images, boot)
+}
+
+/// Lay out a disk from its pieces (what [`build`] reads from files): the system image
+/// (loaded at 0500), its entry, each present segment with its checked image, in
+/// catalog order, and the boot sector.
+pub fn assemble(
+    def: &SystemDef,
+    system: &[u8],
+    entry: u16,
+    images: &[(&crate::def::Segment, Image)],
+    boot: Option<&[u8]>,
+) -> Result<Disk, Vec<DefError>> {
+    let err = |line: usize, m: String| DefError {
+        file: def.file.clone(),
+        line,
+        message: m,
+    };
     let mut entries = Vec::new();
     let c = sectors(CATALOG_HEADER + ENTRY_LEN * images.len() + 2);
     let sys_lba = 1 + c;
     let mut lba = sys_lba + sectors(system.len());
     let number = |name: &str| def.segment(name).map_or(0, |s| s.number);
-    for (s, img) in &images {
+    for (s, img) in images {
         let fixup_bytes = 2 + 2 * img.fixups.len();
         let (is, fs) = (sectors(img.stored), sectors(fixup_bytes));
         if is > 255 || fs > 255 {
@@ -534,7 +551,7 @@ pub fn build(def: &SystemDef, build: &Path, boot: Option<&[u8]>) -> Result<Disk,
         bytes[..b.len()].copy_from_slice(b);
     }
     bytes[SECTOR..SECTOR * (1 + c)].copy_from_slice(&catalog.encode());
-    bytes[sys_lba * SECTOR..][..system.len()].copy_from_slice(&system);
+    bytes[sys_lba * SECTOR..][..system.len()].copy_from_slice(system);
     for ((_, img), e) in images.iter().zip(&catalog.entries) {
         let at = e.lba as usize * SECTOR;
         bytes[at..at + img.stored].copy_from_slice(&img.bytes[..img.stored]);

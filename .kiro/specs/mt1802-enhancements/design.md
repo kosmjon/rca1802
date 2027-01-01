@@ -56,6 +56,11 @@ on them.
    by 512), D = 0, DF = 0. Bytes 0100-0105 are not checked. `f_ideread` (FF3C) takes
    R8.1 = E0h + drive, R8.0:R7 = LBA, RF = buffer; it returns DF = 1 on an error and RF
    past the sector. The ROM printed its banner and found the CF card first.
+6. **Addresses into the middle of a DS** (found in stage 5). In a PROC that Link/02's
+   relaxation shortens, `FIELD EQU AREA+10` pointing into a `DS` read the wrong bytes;
+   plain labels were right. Every field the code uses gets its own label.
+7. **Long paths** (found in stage 5). Link/02 did not write the `.sym` file for an output
+   path of about 58 characters, with no error; the test scratch folders keep short names.
 5. **CF DMA count.** The emulator moves exactly 512 bytes per sector
    (`docs/mini-hardware.md`); a real card can move a 513th on a fast machine, so the
    driver keeps mbios's guard (stage 4).
@@ -72,17 +77,21 @@ on them.
 | 0500-053F | MT1802 jump table (21 slots of 3 bytes) | |
 | 0540-057F | MT1802 globals | |
 | 0580-05FF | application globals | |
-| 0600-1AFF | the system image: MT1802 PROCs (MTSYS, CORE0, COREEND, ...), loader, CF driver, the application's common code | |
-| 1B00-1B7F | LDMAP: page map, 16 bytes per bank (128 pages of 8000-FFFF) | |
-| 1B80-1BFF | loader state, the current segment's header | |
-| 1C00-1CFF | SEGFT (DESIGN 3.3) | |
-| 1D00-1EFF | FTAREA (function tables) | |
-| 1F00-1FFF | the first task's stack | |
-| 2000-21FF | SECBUF: one sector for the catalog and fixups (the loader's) | |
-| 2200-77FF | page pool (task stacks) | |
+| 0600-2FFF | the system image: MT1802 PROCs (MTSYS, CORE0, COREEND, ...), loader, CF driver, the application's common code | |
+| 3000-307F | LDMAP: page map, 16 bytes per bank (128 pages of 8000-FFFF) | |
+| 3080-30FF | loader state: SEGPG, each loaded segment's first page | |
+| 3100-31FF | SEGFT (DESIGN 3.3) | |
+| 3200-33FF | FTAREA (function tables) | |
+| 3400-34FF | the first task's stack | |
+| 3500-36FF | SECBUF: one sector for the catalog and fixups (the loader's) | |
+| 3700-77FF | page pool (task stacks) | |
 | 7800-7FFF | reserved: the RAM copy of mbios (later spec) | |
 | 8000-FFFF | the bank window: segments | |
 
+- **Moved with stage 5.** The fixed areas were at 1B00-21FF; with the loader (about 1.2K)
+  the Monitor and a test application ran past 1B00, and LDMAP writes changed the
+  application's code. They moved to 3000, the pool now starts at 3700 (65 pages), and
+  the Rust tests check that every linked image ends below LDMAP.
 - `mtdefs.inc` defines every row (R1.3). The jump table and globals keep their order and
   offsets inside their blocks, so only the base equates move. The `V_` slot equates move
   with `JT`; existing slot numbers are kept and the new ones are added at the end (R8.1).
@@ -348,6 +357,28 @@ A segment dropped and loaded again gets a new place; callers do not notice.
 
 `D` = segment number; returns DF = 0 and R8 = base address, R9.0 = bank, R9.1 = pages if
 loaded, DF = 1 if not.
+
+### As built (`mtload.m18`, core routines in `mtcore.m18`)
+
+- **Sources** are 8-byte blocks with a kind byte (`SRC_KIND`: 0 = CF from a base LBA,
+  1 = a disk image in RAM) instead of a read-routine address. A new kind is a new case
+  in `SRCREAD`. The RAM source reads sectors 0-127.
+- **The catalog and the fixups** are read as a byte stream through SECBUF (`GETB`), so
+  catalogs of several sectors and entries that cross sectors need nothing special, and
+  the checksum is summed on the way. Every MTLOAD reads and checks the whole catalog;
+  the "checked once" flag is not used.
+- **Placement** honours `LDBANKS` (a global, bit n = bank n; 0 means banks 1-7), the bank
+  hint, and `apart` both ways round. Codes: 1-3 from MTSECRD, `LD_NOCAT` 4, `LD_NOTIN` 5,
+  `LD_NOROOM` 6 (no bank, a hint that cannot be met, or FTAREA full), `LD_BAD` 7 (header,
+  or a fixup past the size), `LD_SEGNUM` 8.
+- **SEGLOC** is `SEGPG` (3080, one byte per segment: its first page). The bank is the
+  FTAREA copy's bank byte and the page count comes from the header in the window, so
+  128 bytes are enough.
+- **Boot loading** is `MTBOOTLD` (R9 = the source): it scans the catalog for the largest
+  boot segment that is not loaded, loads it, and repeats. A failure prints
+  `SEG nn: error ee` (nn = FF for the catalog) through the new `MTPUTC`/`MTPUTS`.
+- Slots: `V_MTLOAD` JT+39, `V_MTDROP` JT+42, `V_MTSEGINFO` JT+45, `V_MTPUTC` JT+48,
+  `V_MTPUTS` JT+51 (`CONLOCK` comes with stage 7).
 
 ## Stage 6: boot (R5)
 

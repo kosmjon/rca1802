@@ -17,6 +17,11 @@
             EXTRN MTSTARTF
             EXTRN MTBANK
             EXTRN MTSECRD
+            EXTRN MTLOAD
+            EXTRN MTDROP
+            EXTRN MTSEGINFO
+            EXTRN MTPUTC
+            EXTRN MTPUTS
 ;
 ; ---- Reset entry. IE is 1 and X = P = 0 at reset: DIS loads X,P from the next byte.
             ORG 0x0000
@@ -39,3 +44,8 @@ RESET:      DIS
             LBR MTSTARTF
             LBR MTBANK
             LBR MTSECRD
+            LBR MTLOAD
+            LBR MTDROP
+            LBR MTSEGINFO
+            LBR MTPUTC
+            LBR MTPUTS

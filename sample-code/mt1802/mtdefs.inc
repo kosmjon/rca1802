@@ -18,13 +18,14 @@
 ;   0600-      the linked PROCs, in link order: MTSYS (SCRT, interrupt handler, switch),
 ;              CORE0 (the core region, page-aligned), COREEND (page-aligned marker),
 ;              MTSERV, BOOT, the application's modules
-;   1B00-1B7F  LDMAP: the loader's page map, 16 bytes per bank
-;   1B80-1BFF  the loader's state
-;   1C00-1CFF  segment table SEGFT (cleared at boot)
-;   1D00-1EFF  function tables FTAREA
-;   1F00-1FFF  the first task's stack
-;   2000-21FF  SECBUF: the loader's sector buffer
-;   2200-77FF  page pool (task stacks)
+;              up to 2FFF (the tests check the linked image ends below LDMAP)
+;   3000-307F  LDMAP: the loader's page map, 16 bytes per bank
+;   3080-30FF  the loader's state: SEGPG
+;   3100-31FF  segment table SEGFT (cleared at boot)
+;   3200-33FF  function tables FTAREA
+;   3400-34FF  the first task's stack
+;   3500-36FF  SECBUF: the loader's sector buffer
+;   3700-77FF  page pool (task stacks)
 ;   7800-7FFF  reserved: the RAM copy of mbios (a later spec)
 ;   8000-FFFF  the bank card's window (segments)
 ;
@@ -76,16 +77,19 @@ FTNEXT      EQU MTDATA+18           ; 2 bytes: next free byte of FTAREA
 TRAPSEG     EQU MTDATA+20           ; segment of the last bad far call or MTSTARTF
 DMALOCK     EQU MTDATA+21           ; resource byte: R0 and DMA (the CF card, the 1861)
 CFPIO       EQU MTDATA+22           ; not 0: MTSECRD reads with PIO instead of DMA
+LOADLOCK    EQU MTDATA+23           ; resource byte: one MTLOAD or MTDROP at a time
+LDBANKS     EQU MTDATA+24           ; banks the loader may use: bit n = bank n (0: 1-7)
 APPDATA     EQU 0x0580              ; application globals
 MTDATAEND   EQU 0x0600              ; boot clears MTDATA to here
 ;
 ; Memory areas (see the map above).
-LDMAP       EQU 0x1B00              ; the loader's page map
-LDSTATE     EQU 0x1B80              ; the loader's state
-STACKTOP    EQU 0x1FFF              ; the first task's stack (its free byte)
-SECBUF      EQU 0x2000              ; the loader's sector buffer (512 bytes)
-POOLBASE    EQU 0x2200              ; page pool: 2200-77FF
-POOLLEN     EQU 0x5600
+LDMAP       EQU 0x3000              ; the loader's page map (page-aligned); code ends below
+LDSTATE     EQU 0x3080              ; the loader's state
+SEGPG       EQU LDSTATE             ; a loaded segment's first page in the window, by segment
+STACKTOP    EQU 0x34FF              ; the first task's stack (its free byte)
+SECBUF      EQU 0x3500              ; the loader's sector buffer (512 bytes, page-aligned)
+POOLBASE    EQU 0x3700              ; page pool: 3700-77FF
+POOLLEN     EQU 0x4100
 ;
 ; Jump table (design 2.7). Programs call the Monitor through these slots. Slot numbers
 ; never change: new slots are added at the end (21 fit before MTDATA).
@@ -103,6 +107,11 @@ V_FARCALL   EQU JT+27               ; far call: SEP R4, DW V_FARCALL, DW seg.fun
 V_MTSTARTF  EQU JT+30               ; MTSTART with R9 = seg.func
 V_MTBANK    EQU JT+33               ; D = bank latch value; returns the old one
 V_MTSECRD   EQU JT+36               ; read a CF sector: R8.1:R8.0:R7 = LBA, RF = buffer
+V_MTLOAD    EQU JT+39               ; D = segment, R9 = source block; DF = 0: D = bank
+V_MTDROP    EQU JT+42               ; D = segment
+V_MTSEGINFO EQU JT+45               ; D = segment; DF = 0: R8 = base, R9.0 bank, R9.1 pages
+V_MTPUTC    EQU JT+48               ; D = a character for the console
+V_MTPUTS    EQU JT+51               ; RF = a 0-terminated string for the console
 ;
 ; ---- Banks, segments and far calls (design Part 3).
 ;
@@ -116,10 +125,10 @@ BANKON      EQU 0x80                ; enable bit: bank n is BANKON+n
 ;
 ; Segment table (design 3.3): one page. SEGFT+s holds the high byte of segment s's
 ; function table, SEGFT+80H+s the low byte. High byte 0 = absent.
-SEGFT       EQU 0x1C00
+SEGFT       EQU 0x3100
 ; Function tables, filled from the bottom up by the loader: bank, n, n entry words.
-FTAREA      EQU 0x1D00
-FTAREAEND   EQU 0x1F00
+FTAREA      EQU 0x3200
+FTAREAEND   EQU 0x3400
 ;
 ; FCALL fn: a far call to function fn (high byte segment, low byte function number).
 ; Preserves D, R7-RD and RF; changes DF and RE.
@@ -158,3 +167,18 @@ CF_NOCARD   EQU 1                   ; no card, or it never became ready
 CF_TIMEOUT  EQU 2                   ; busy, or no data, for CFTICKS ticks
 CF_DRIVE    EQU 3                   ; the drive reported an error (ERR)
 CFTICKS     EQU 192                 ; 3 s
+;
+; The loader (design.md stage 5). A source is an 8-byte block: SRC_KIND (SRC_CF: the
+; CF card, SRC_BASE = the disk's first LBA, 3 bytes; SRC_RAM: a disk image in common
+; RAM, SRC_BASE = its address, 2 bytes), then SRC_BASE.
+SRC_KIND    EQU 0
+SRC_BASE    EQU 2
+SRC_LEN     EQU 8
+SRC_CF      EQU 0
+SRC_RAM     EQU 1
+; MTLOAD, MTDROP and MTBOOTLD error codes (DF = 1), after MTSECRD's 1-3.
+LD_NOCAT    EQU 4                   ; no catalog: magic, version or checksum wrong
+LD_NOTIN    EQU 5                   ; the segment is not in the catalog
+LD_NOROOM   EQU 6                   ; no room: no bank with the pages (hints, apart), or FTAREA
+LD_BAD      EQU 7                   ; a damaged image: header, or a fixup past its size
+LD_SEGNUM   EQU 8                   ; a segment number of 128 or more

@@ -1,0 +1,217 @@
+; LDTEST.M18: the loader test (design.md stage 5). crates/mol1802/tests/mt1802.rs
+; builds a disk with segments 1 and 2 (seg1.m18, seg2.m18; SEG2 apart SEG1), puts it on
+; the CF card and a copy at RAMDISK (with SEG2's header damaged), and checks the
+; results at APPDATA:
+;   load from CF, far calls, load again (already loaded), MTSEGINFO, drop (a far call
+;   to it traps), no room (apart), load elsewhere (bank 3, page 5), a damaged image,
+;   a load from RAM, not in the catalog, a bad segment number, a bad catalog.
+; Each result is two bytes: D, then DF. T_DONE is A5H at the end.
+;
+            INCLUDE "mtdefs.inc"
+            INCLUDE "FARDEFS.INC"
+;
+            PUBLIC APPMAIN
+;
+RAMDISK     EQU 0x6000              ; the disk copy (the Rust test puts it there)
+T_LOAD1     EQU APPDATA+0           ; MTLOAD 1 (CF): 81H, 0
+T_ADD       EQU APPDATA+2           ; S1_ADD of 41H: 42H, its signature B1H
+T_LOAD2     EQU APPDATA+4           ; MTLOAD 2 (CF, apart SEG1): 82H, 0
+T_CHAIN     EQU APPDATA+6           ; S1_CHAIN of 10H: 4AH, 0
+T_AGAIN     EQU APPDATA+8           ; MTLOAD 1 again: 81H, 0
+T_INFO      EQU APPDATA+10          ; MTSEGINFO 1: R8 (8000H), R9.0 (81H), R9.1 (1), DF
+T_DROP      EQU APPDATA+15          ; MTDROP 1: 0, 0
+T_INFO2     EQU APPDATA+17          ; MTSEGINFO 1 after the drop: 0, 1
+T_APART     EQU APPDATA+19          ; MTLOAD 1, bank 2 only (SEG2 is there): LD_NOROOM, 1
+T_MOVED     EQU APPDATA+21          ; MTLOAD 1, banks 2-3, bank 3 pages 0-4 used: 83H, 0
+T_INFO3     EQU APPDATA+23          ; MTSEGINFO 1: 8500H, 83H, 1, 0
+T_ADD2      EQU APPDATA+28          ; S1_ADD of 41H from there: 42H, B1H
+T_DROP2     EQU APPDATA+30          ; MTDROP 2: 0, 0
+T_DAMAGED   EQU APPDATA+32          ; MTLOAD 2 from RAMDISK (damaged): LD_BAD, 1
+T_DROP3     EQU APPDATA+34          ; MTDROP 1: 0, 0
+T_RAM       EQU APPDATA+36          ; MTLOAD 1 from RAMDISK: a bank, 0
+T_ADD3      EQU APPDATA+38          ; S1_ADD of 41H: 42H, B1H
+T_NOTIN     EQU APPDATA+40          ; MTLOAD 5: LD_NOTIN, 1
+T_SEGNUM    EQU APPDATA+42          ; MTLOAD 90H: LD_SEGNUM, 1
+T_NOCAT     EQU APPDATA+44          ; MTLOAD 2 from CF at LBA 1: LD_NOCAT, 1
+T_DONE      EQU APPDATA+46          ; A5H when the test has finished
+;
+            PROC APPMAIN
+;
+; APPMAIN: the first task, reached from BOOT.
+            CFSRC:R9
+            #01:D
+            @V_MTLOAD
+            @KEEP
+            DW T_LOAD1
+            #41:D
+            FCALL S1_ADD
+            @KEEPR8
+            DW T_ADD
+            CFSRC:R9
+            #02:D
+            @V_MTLOAD
+            @KEEP
+            DW T_LOAD2
+            #10:D
+            FCALL S1_CHAIN
+            @KEEP
+            DW T_CHAIN
+            CFSRC:R9
+            #01:D
+            @V_MTLOAD
+            @KEEP
+            DW T_AGAIN
+            #01:D
+            @V_MTSEGINFO
+            @INFO
+            DW T_INFO
+;
+; Drop segment 1: a far call to it now traps (BADTASK), MTSEGINFO says not loaded.
+            #01:D
+            @V_MTDROP
+            @KEEP
+            DW T_DROP
+            0:RA
+            BADTASK:R9
+            0:D
+            @V_MTSTART
+            @V_MTYIELD              ; let it trap
+            @V_MTYIELD
+            #01:D
+            @V_MTSEGINFO
+            @KEEP
+            DW T_INFO2
+;
+; Bank 2 only: SEG2 is there and keeps SEG1 out. Then banks 2-3 with bank 3's pages
+; 0-4 taken: SEG1 goes to bank 3, page 5.
+            LDBANKS:R7
+            #04:(R7)
+            CFSRC:R9
+            #01:D
+            @V_MTLOAD
+            @KEEP
+            DW T_APART
+            LDBANKS:R7
+            #0C:(R7)
+            BANK3MAP:R7
+            #1F:(R7)
+            CFSRC:R9
+            #01:D
+            @V_MTLOAD
+            @KEEP
+            DW T_MOVED
+            #01:D
+            @V_MTSEGINFO
+            @INFO
+            DW T_INFO3
+            #41:D
+            FCALL S1_ADD
+            @KEEPR8
+            DW T_ADD2
+;
+; A damaged image (RAMDISK's SEG2): refused, and its pages free again.
+            #02:D
+            @V_MTDROP
+            @KEEP
+            DW T_DROP2
+            RAMSRC:R9
+            #02:D
+            @V_MTLOAD
+            @KEEP
+            DW T_DAMAGED
+;
+; Segment 1 from RAMDISK, in the first room there is.
+            #01:D
+            @V_MTDROP
+            @KEEP
+            DW T_DROP3
+            RAMSRC:R9
+            #01:D
+            @V_MTLOAD
+            @KEEP
+            DW T_RAM
+            #41:D
+            FCALL S1_ADD
+            @KEEPR8
+            DW T_ADD3
+;
+; Errors: not in the catalog, a bad number, no catalog.
+            CFSRC:R9
+            #05:D
+            @V_MTLOAD
+            @KEEP
+            DW T_NOTIN
+            CFSRC:R9
+            #90:D
+            @V_MTLOAD
+            @KEEP
+            DW T_SEGNUM
+            BADSRC:R9
+            #02:D                   ; not loaded, so the catalog is read
+            @V_MTLOAD
+            @KEEP
+            DW T_NOCAT
+;
+            T_DONE:R7
+            #A5:(R7)
+            while //{               ; idle
+                @V_MTYIELD
+            }
+;
+; KEEP: store a service's result. The address of two result bytes is the inline word
+; after the call, so nothing between the service and here changes D or DF.
+; Entry:  D, DF = the result, R6 -> the inline word
+; Exit:   (word) = D, (word+1) = DF. Returns past the word
+; Uses:   D, RD, RF
+;
+KEEP:       PLO RD                  ; RD.0 = D
+            LDI 0x00
+            SHLC
+            PHI RD                  ; RD.1 = DF
+            (R6++):RF.1
+            (R6++):RF.0             ; RF = the word
+            RD.0:(RF++)
+            RD.1:(RF)
+            RETN
+;
+; KEEPR8: store a far call's D and R8.0 (its signature), as KEEP.
+; Entry:  D, R8.0, R6 -> the inline word
+; Exit:   (word) = D, (word+1) = R8.0. Returns past the word
+; Uses:   D, RD, RF
+;
+KEEPR8:     PLO RD
+            (R6++):RF.1
+            (R6++):RF.0
+            RD.0:(RF++)
+            R8.0:(RF)
+            RETN
+;
+; INFO: store MTSEGINFO's result, as KEEP.
+; Entry:  DF, R8, R9 = its result, R6 -> the inline word
+; Exit:   (word) = R8 (2 bytes), R9.0, R9.1, DF. Returns past the word
+; Uses:   D, RD, RF
+;
+INFO:       LDI 0x00
+            SHLC
+            PLO RD                  ; RD.0 = DF
+            (R6++):RF.1
+            (R6++):RF.0
+            R8.1:(RF++)
+            R8.0:(RF++)
+            R9.0:(RF++)
+            R9.1:(RF++)
+            RD.0:(RF)
+            RETN
+;
+; BADTASK: a far call to the dropped segment 1. FARCALL traps the task.
+BADTASK:    FCALL S1_ADD
+            RETN
+;
+; The sources: the CF card from LBA 0, the RAM copy, and the CF card from LBA 1 (no
+; catalog there).
+CFSRC:      DB SRC_CF, 0, 0x00, 0x00, 0x00, 0, 0, 0
+RAMSRC:     DB SRC_RAM, 0, HIGH(RAMDISK), LOW(RAMDISK), 0, 0, 0, 0
+BADSRC:     DB SRC_CF, 0, 0x00, 0x00, 0x01, 0, 0, 0
+            ENDP
+;
+BANK3MAP    EQU LDMAP+48            ; bank 3's first map byte: pages 0-7

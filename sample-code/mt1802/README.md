@@ -18,10 +18,12 @@ Each `.m18` file is one Link/02 module. Link order is the makefile's.
 | `mtcore.m18` | PROC CORE0 and PROC COREEND, page-aligned | the core region: MTBREAK, MTYIELD, MTINIT, MTLINK, MTEXIT, MTRESOURCE, MTALLOC, MTPOOL, FARCALL, FRET, MTBANK |
 | `mtserv.m18` | PROC MTSERV | MTSTART, MTSTARTF, MTWAIT, MTTRAP |
 | `mtcf.m18` | PROC MTCF | MTSECRD: read a CF sector by DMA (or PIO when `CFPIO` is set), serialized by `DMALOCK`, waiting with MTYIELD |
+| `mtload.m18` | PROC LOADER | the segment loader: MTLOAD, MTDROP, MTSEGINFO, MTBOOTLD; CF and RAM sources |
 | `mtboot.m18` | PROC BOOT | start-up: SCRT, bank card on (bank 0), SEGFT cleared, pool, first task, 1854, RTC tick, interrupts on, then `APPMAIN` |
 | `mtstage.m18` | PROC STAGELOAD | staging loader: checks a `.seg` header, copies it from its staging slot to its bank, zero-fills, relocates, copies the function table to FTAREA, fills SEGFT |
 | `demo.m18` | PROC APPMAIN | the design's acceptance demo (writers sharing the console, a beeper on Q) |
 | `stress.m18` | PROC APPMAIN | preemption stress test (two never-yielding tasks checking their registers) |
+| `ldtest.m18`, `bltest.m18` | PROC APPMAIN | loader tests (MTLOAD, MTDROP, MTSEGINFO; MTBOOTLD), run by `mt1802.rs` with disks it builds; not in the makefile |
 | `cftest.m18` | PROC APPMAIN | CF driver test: sectors by DMA, PIO, a 24-bit LBA and past the end, with a counter task running (`mtcftest.hex`, run with `--ide`) |
 | `segdemo.m18`, `segdefs.inc` | PROC APPMAIN | the bank demo: far calls (nested, absent, bad) and MTSTARTF tasks in two banks |
 | `segdemo.def`, `segdemo.lock` | | the demo's segments and functions for `mtdisk`, and the record of their published numbers |

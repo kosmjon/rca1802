@@ -20,7 +20,7 @@ B        = build
 # they are placed. MTSYS, CORE0 and COREEND are page-aligned; the core region is the
 # pages from CORE0 up to COREEND.
 MTOBJS   = $(B)\mtvec.obj $(B)\mtsys.obj $(B)\mtcore.obj $(B)\mtserv.obj $(B)\mtcf.obj \
-           $(B)\mtboot.obj
+           $(B)\mtload.obj $(B)\mtboot.obj
 
 .SUFFIXES:
 .SUFFIXES: .m18 .obj
