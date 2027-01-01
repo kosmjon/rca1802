@@ -211,14 +211,25 @@ then           each present segment: its image sectors, then its fixup sectors,
                in catalog order, packed
 ```
 
+- Image sectors hold the stored bytes, zero-padded. Fixup sectors hold the count N, then
+  the N offsets (words), zero-padded.
+- LBA 0 is the file given with `--boot` (at most 512 bytes), or zeros.
+- The system entry is `system ... entry ADDR` or `entry LABEL`; the default is the label
+  `BOOT`, looked up in the Link/02 `.sym` file beside the `.hex` (link with `-S`).
+- **The minimum-configuration check** places the boot segments as the boot will (largest
+  first, first fit over banks 1 to `minimum banks`, lowest page, the bank hint's bank
+  only, never in a bank that holds a segment it is apart from) and prints a warning for
+  each one that does not fit. The disk is still written. `apart` is checked both ways
+  round (X apart Y also keeps Y out of X's bank), and the loader does the same.
+
 ### Catalog
 
 ```
 +0    4    "MTCD"
 +4    1    version, 1
-+5    1    catalog sectors c (1-4)
-+6    1    entries k (0-127)
-+7    1    banks in the minimum configuration (informational)
++5    1    catalog sectors c (1-7): ceil((32 + 24k + 2) / 512)
++6    1    entries k (0-127): the present segments, in SYSTEM.DEF order
++7    1    banks in the minimum configuration (informational; 0 = not declared)
 +8    2    system image load address
 +10   2    system image length, bytes
 +12   2    system image entry address
@@ -237,7 +248,8 @@ then           each present segment: its image sectors, then its fixup sectors,
         +12 2   stored length
         +14 2   reserved
         +16 8   name, ASCII, space-padded
-end-2  2    checksum: the 16-bit sum of every catalog byte before it
++32+24k 2  checksum: the 16-bit sum of every catalog byte before it. The rest of the
+           c sectors is zeros.
 ```
 
 ## Stage 4: CF driver and the DMA resource (R7)

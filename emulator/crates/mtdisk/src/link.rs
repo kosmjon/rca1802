@@ -136,10 +136,32 @@ pub fn stored_length(image: &[u8], fixups: &[u16]) -> usize {
 /// Check an image against its segment and against the check link (`shifted`: the
 /// one-page-higher binary without its pad byte). Returns every problem found.
 pub fn verify(seg: &Segment, image: &[u8], fixups: &[u16], shifted: &[u8]) -> Vec<String> {
+    let names: Vec<Option<String>> = seg
+        .slots
+        .iter()
+        .map(|f| f.as_ref().map(|f| f.name.clone()))
+        .collect();
+    let mut errs = check_image(seg.number, &names, image, fixups);
+    let size = image.len();
+    if size < HEADER_LEN + 2 + 2 * names.len() {
+        return errs;
+    }
+    check_shift(image, fixups, shifted, &mut errs);
+    errs
+}
+
+/// Check an image on its own: the header (magic, version, `number`, size), the table
+/// (`slots`: each slot's function name, `None` for a retired one), the entries inside
+/// the image, and the fixups inside it, ascending. Returns every problem found.
+pub fn check_image(
+    number: u8,
+    slots: &[Option<String>],
+    image: &[u8],
+    fixups: &[u16],
+) -> Vec<String> {
     let mut errs = Vec::new();
     let size = image.len();
-    let slots = seg.slots.len();
-    let table_end = HEADER_LEN + 2 + 2 * slots;
+    let table_end = HEADER_LEN + 2 + 2 * slots.len();
     if size < table_end {
         errs.push(format!(
             "the image is {size} bytes, shorter than its header and table"
@@ -151,37 +173,36 @@ pub fn verify(seg: &Segment, image: &[u8], fixups: &[u16], shifted: &[u8]) -> Ve
             "the image is {size:04X}h bytes, more than the 8000h window"
         ));
     }
+    let ft = format!("FT_ module of segment {number:02X}h");
     if image[..2] != MAGIC || image[2] != FORMAT_VERSION {
         errs.push(format!(
-            "the image does not start with the header: link {}.obj first",
-            ft_name(seg)
+            "the image does not start with the header: link the {ft} first"
         ));
     }
-    if image[3] != seg.number {
+    if image[3] != number {
         errs.push(format!(
-            "the header's segment number is {:02X}h, not {:02X}h",
-            image[3], seg.number
+            "the header's segment number is {:02X}h, not {number:02X}h",
+            image[3]
         ));
     }
-    if image[HEADER_LEN] != 0 || image[HEADER_LEN + 1] as usize != slots {
+    if image[HEADER_LEN] != 0 || image[HEADER_LEN + 1] as usize != slots.len() {
         errs.push(format!(
-            "the table has bank {:02X}h and {} slots; want bank 0 and {slots} (is {}.obj stale?)",
+            "the table has bank {:02X}h and {} slots; want bank 0 and {} (is the {ft} stale?)",
             image[HEADER_LEN],
             image[HEADER_LEN + 1],
-            ft_name(seg)
+            slots.len()
         ));
     }
     if image[SIZE_OFFSET..SIZE_OFFSET + 2] != (size as u16).to_be_bytes() {
         errs.push("the size field does not match the image".into());
     }
     // The table's entries: live ones inside the image, retired ones 0.
-    for (i, f) in seg.slots.iter().enumerate() {
+    for (i, f) in slots.iter().enumerate() {
         let at = HEADER_LEN + 2 + 2 * i;
         let entry = be16(image, at) as usize;
         match f {
             Some(f) if entry < table_end || entry >= size => errs.push(format!(
-                "{}'s entry is {entry:04X}h, outside the segment's code ({table_end:04X}h-{:04X}h)",
-                f.name,
+                "{f}'s entry is {entry:04X}h, outside the segment's code ({table_end:04X}h-{:04X}h)",
                 size - 1
             )),
             None if entry != 0 => errs.push(format!("retired slot {i} holds {entry:04X}h, not 0")),
@@ -202,13 +223,19 @@ pub fn verify(seg: &Segment, image: &[u8], fixups: &[u16], shifted: &[u8]) -> Ve
         }
         last = Some(f);
     }
-    // The check link.
+    errs
+}
+
+/// The check link: `shifted` is the image linked one page higher. The same length, and
+/// only the fixups differ, each by 1 (the size field aside).
+fn check_shift(image: &[u8], fixups: &[u16], shifted: &[u8], errs: &mut Vec<String>) {
+    let size = image.len();
     if shifted.len() != size {
         errs.push(format!(
             "linked one page higher the image is {:04X}h bytes, not {size:04X}h: its layout depends on the base",
             shifted.len()
         ));
-        return errs;
+        return;
     }
     let mut bad = 0;
     for i in (0..size).filter(|i| !(SIZE_OFFSET..SIZE_OFFSET + 2).contains(i)) {
@@ -242,7 +269,6 @@ pub fn verify(seg: &Segment, image: &[u8], fixups: &[u16], shifted: &[u8]) -> Ve
     if bad > 10 {
         errs.push(format!("... {} more differing bytes", bad - 10));
     }
-    errs
 }
 
 /// The Link/02 to run: SYSTEM.DEF's `link02`, else `$LINK02`, else `link02` on the
@@ -459,7 +485,7 @@ mod tests {
         b[9] = 3;
         let e = verify(&seg(), &b, &f, &shifted(&b, &f));
         for want in [
-            "link FT_MENU.obj first",
+            "link the FT_ module of segment 01h first",
             "segment number is 02h",
             "3 slots; want bank 0 and 2",
         ] {

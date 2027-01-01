@@ -2,7 +2,8 @@
 //!
 //! ```text
 //! ; comments run from ';' to the end of the line
-//! system  build\system.hex  entry 0600h      ; the common-memory image
+//! system  build\system.hex  entry BOOT       ; the common-memory image; the entry is
+//!                                             ; an address or a label from the .sym
 //! minimum banks 2                             ; check that the boot segments fit
 //! link02  c:\tools\link02.exe                 ; else $LINK02, PATH, c:\tools
 //!
@@ -88,11 +89,20 @@ impl Segment {
     }
 }
 
+/// Where the boot sector jumps into the system image.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Entry {
+    Addr(u16),
+    /// A label, looked up in the Link/02 `.sym` file beside the `.hex` (`-S`).
+    Symbol(String),
+}
+
 /// The common-memory image of the system.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct System {
     pub hex: PathBuf,
-    pub entry: u16,
+    /// Default: the label BOOT.
+    pub entry: Entry,
     pub line: usize,
 }
 
@@ -356,14 +366,19 @@ impl Parser<'_> {
                     self.err(line, "`system` needs the system image's .hex file");
                     return;
                 };
-                let mut entry = 0x0600;
+                let mut entry = Entry::Symbol("BOOT".into());
                 match words.get(2).map(|w| w.to_ascii_lowercase()) {
                     None => {}
-                    Some(w) if w == "entry" => {
-                        if let Some(e) = self.number(line, words.get(3).copied(), "entry", 0xFFFF) {
-                            entry = e as u16;
+                    Some(w) if w == "entry" => match words.get(3) {
+                        Some(e) if e.starts_with(|c: char| c.is_ascii_digit()) => {
+                            if let Some(a) = self.number(line, Some(e), "entry", 0xFFFF) {
+                                entry = Entry::Addr(a as u16);
+                            }
                         }
-                    }
+                        Some(e) if valid_name(e) => entry = Entry::Symbol(e.to_ascii_uppercase()),
+                        Some(e) => self.err(line, format!("`{e}`: expected an address or a label")),
+                        None => self.err(line, "`entry` needs an address or a label"),
+                    },
                     Some(w) => self.err(line, format!("`{w}`: expected `entry ADDR`")),
                 }
                 self.def.system = Some(System {
@@ -580,8 +595,18 @@ absent  20h SPELL SP_CHECK SP_ADD
         let d = parse("SYSTEM.DEF", GOOD).unwrap();
         let sys = d.system.as_ref().unwrap();
         assert_eq!(
-            (sys.hex.to_str(), sys.entry),
-            (Some("build\\system.hex"), 0x0600)
+            (sys.hex.to_str(), sys.entry.clone()),
+            (Some("build\\system.hex"), Entry::Addr(0x0600))
+        );
+        let e = |t: &str| parse("D", t).unwrap().system.unwrap().entry;
+        assert_eq!(
+            e("system a.hex\n"),
+            Entry::Symbol("BOOT".into()),
+            "the default"
+        );
+        assert_eq!(
+            e("system a.hex entry start\n"),
+            Entry::Symbol("START".into())
         );
         assert_eq!(d.minimum_banks, Some(2));
         assert_eq!(d.segments.len(), 4);

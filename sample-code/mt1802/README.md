@@ -29,6 +29,9 @@ Each `.m18` file is one Link/02 module. Link order is the makefile's.
 | `FARDEFS.INC`, `FT_SEG*.m18`, `END_SEG*.m18` | generated | written by `mtdisk gen` from `segdemo.def` (not in git) |
 | `hexstage.ps1` | | puts the `.seg` files at their staging slots in the image the PROM loads |
 
+`nmake` also writes `build\segdemo.img`, the same system and segments as a program disk
+(`mtdisk image`, then `mtdisk check`). It has no boot sector yet, so nothing boots from it.
+
 The clock handler treats the pages from `CORE0` up to `COREEND` as the core region. Both
 are page-aligned PROCs, so the region stays whole pages after Link/02 shortens branches.
 

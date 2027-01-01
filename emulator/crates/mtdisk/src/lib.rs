@@ -6,11 +6,12 @@
 //! - [`gen`]: the generated files: FARDEFS.INC, and each segment's header and end
 //!   modules (`FT_<seg>.m18`, `END_<seg>.m18`).
 //! - [`link`]: a segment's image and fixups, linked and checked with Link/02.
-//!
-//! The catalog and the CF image come in later stages.
+//! - [`image`]: the program disk (boot sector, catalog, system image, segments), the
+//!   minimum-configuration check, and reading a disk back.
 
 pub mod def;
 pub mod gen;
+pub mod image;
 pub mod link;
 pub mod lock;
 

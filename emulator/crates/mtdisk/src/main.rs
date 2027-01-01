@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use mtdisk::{def, gen, link, lock, DefError};
+use mtdisk::{def, gen, image, link, lock, DefError};
 
 const USAGE: &str = "\
 usage:
@@ -17,6 +17,12 @@ usage:
       link each present segment with Link/02 (FT_<seg>.obj and END_<seg>.obj from
       BUILDDIR, default the current folder), check its fixups by a second link one
       page higher, and write BUILDDIR\\<seg>.seg
+  mtdisk image SYSTEM.DEF -o CARD.IMG [-b BUILDDIR] [--boot FILE]
+      write the program disk: the boot sector (FILE, at most 512 bytes; else zeros),
+      the catalog, the system image (from 0500) and each present segment's .seg file
+      from BUILDDIR; warn when the boot segments do not fit `minimum banks`
+  mtdisk check CARD.IMG
+      read a disk back: the catalog and every segment image
   mtdisk list SYSTEM.DEF
       every segment and function with its number";
 
@@ -156,6 +162,96 @@ fn run_link(args: &[String]) -> ExitCode {
     }
 }
 
+fn run_image(args: &[String]) -> ExitCode {
+    let (mut def_path, mut out, mut build, mut boot) = (None, None, PathBuf::from("."), None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut value = |what: &str| it.next().cloned().ok_or(format!("{a} needs {what}"));
+        let r = match a.as_str() {
+            "-o" => value("a file").map(|v| out = Some(PathBuf::from(v))),
+            "-b" => value("a folder").map(|v| build = PathBuf::from(v)),
+            "--boot" => value("a file").map(|v| boot = Some(PathBuf::from(v))),
+            s if s.starts_with('-') => Err(format!("unknown option `{s}`")),
+            s if def_path.is_none() => {
+                def_path = Some(PathBuf::from(s));
+                Ok(())
+            }
+            s => Err(format!("unexpected `{s}`")),
+        };
+        if let Err(m) = r {
+            return usage(&m);
+        }
+    }
+    let (Some(def_path), Some(out)) = (def_path, out) else {
+        return usage("image needs SYSTEM.DEF and -o CARD.IMG");
+    };
+    let sys = match def::load(&def_path) {
+        Ok(d) => d,
+        Err(e) => return fail(&e),
+    };
+    let boot_bytes = match &boot {
+        Some(p) => match std::fs::read(p) {
+            Ok(b) => Some(b),
+            Err(e) => return usage(&format!("{}: {e}", p.display())),
+        },
+        None => None,
+    };
+    let disk = match image::build(&sys, &build, boot_bytes.as_deref()) {
+        Ok(d) => d,
+        Err(e) => return fail(&e),
+    };
+    for w in &disk.warnings {
+        eprintln!("{}: warning: {w}", sys.file);
+    }
+    for p in &disk.placement {
+        println!(
+            "boot placement: {} in bank {} at {:04X}h ({} pages)",
+            p.name,
+            p.bank,
+            0x8000 + 256 * usize::from(p.page),
+            p.pages
+        );
+    }
+    match gen::write_if_changed_bytes(&out, &disk.bytes) {
+        Ok(_) => {
+            print!("{}", image::report(&disk.catalog));
+            println!(
+                "{}: {} sectors",
+                out.display(),
+                disk.bytes.len() / image::SECTOR
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{}: {e}", out.display());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_check(args: &[String]) -> ExitCode {
+    let [path] = args else {
+        return usage("check needs CARD.IMG");
+    };
+    let disk = match std::fs::read(path) {
+        Ok(d) => d,
+        Err(e) => return usage(&format!("{path}: {e}")),
+    };
+    match image::check(&disk) {
+        Ok(cat) => {
+            print!("{}", image::report(&cat));
+            println!("{path}: good");
+            ExitCode::SUCCESS
+        }
+        Err(errs) => {
+            for e in errs {
+                eprintln!("{path}: {e}");
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn run_list(args: &[String]) -> ExitCode {
     let [path] = args else {
         return usage("list needs SYSTEM.DEF");
@@ -177,6 +273,8 @@ fn main() -> ExitCode {
             Err(m) => usage(&m),
         },
         Some("link") => run_link(&args[1..]),
+        Some("image") => run_image(&args[1..]),
+        Some("check") => run_check(&args[1..]),
         Some("list") => run_list(&args[1..]),
         Some("-h" | "--help") => {
             println!("{USAGE}");

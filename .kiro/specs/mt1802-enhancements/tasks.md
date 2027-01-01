@@ -75,13 +75,17 @@ message.
       exercised: the emulator's drive is never busy and always raises DRQ or ERR. It
       needs real hardware, or a slow-drive option in the emulator.
 
-- [ ] 5. Program disk image (stage 3)
-  - [ ] 5.1 `image`: catalog (format, checksum), system image from 0500, segment images
+- [x] 5. Program disk image (stage 3)
+  - [x] 5.1 `image`: catalog (format, checksum), system image from 0500, segment images
     and fixups packed; `check` reads a disk back. Round-trip tests. (M)
     - _Requirements: 4.1, 4.2, 4.3_
-  - [ ] 5.2 The minimum-configuration check (boot segments fit the declared banks,
+    - Done: `image.rs`, `tests/image.rs`; `--boot FILE` for LBA 0; the entry defaults
+      to the label BOOT from the `.sym`. The makefile builds and checks
+      `build\segdemo.img`.
+  - [x] 5.2 The minimum-configuration check (boot segments fit the declared banks,
     honouring hints). (S)
     - _Requirements: 4.3_
+    - Done: `image::place`, with `apart` both ways round.
 
 - [ ] 6. Loader (stage 5)
   - [ ] 6.1 Sources (CF and RAM blocks); catalog lookup and checks; LOADLOCK. (S)

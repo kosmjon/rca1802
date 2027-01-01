@@ -25,7 +25,7 @@ MTOBJS   = $(B)\mtvec.obj $(B)\mtsys.obj $(B)\mtcore.obj $(B)\mtserv.obj $(B)\mt
 .SUFFIXES:
 .SUFFIXES: .m18 .obj
 
-all: $(B)\mtdemo.hex $(B)\mtstress.hex $(B)\mtsegs.hex $(B)\mtcftest.hex
+all: $(B)\mtdemo.hex $(B)\mtstress.hex $(B)\mtsegs.hex $(B)\mtcftest.hex $(B)\segdemo.img
 
 {.\}.m18{$(B)\}.obj:
 	@if not exist "$(B)" mkdir "$(B)"
@@ -68,6 +68,12 @@ $(B)\segs.stamp: segdemo.def $(SEGOBJS)
 
 $(B)\segmain.hex: $(MTOBJS) $(B)\mtstage.obj $(B)\segdemo.obj
 	$(LNK) $(LDFLAGS) -o $@ $(MTOBJS) $(B)\mtstage.obj $(B)\segdemo.obj
+
+# The same system and segments as a program disk: the catalog, the system image and
+# the segments (mtdisk check reads it back). The boot sector comes with task 8.
+$(B)\segdemo.img: $(B)\segmain.hex $(B)\segs.stamp
+	$(MTDISK) image segdemo.def -b $(B) -o $@
+	$(MTDISK) check $@
 
 $(B)\mtsegs.hex: $(B)\segmain.hex $(B)\segs.stamp hexstage.ps1
 	powershell -NoProfile -ExecutionPolicy Bypass -File hexstage.ps1 -Out $@ -Main $(B)\segmain.hex -Seg $(B)\SEG1.seg,$(B)\SEG2.seg -At 6000,6800
