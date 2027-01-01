@@ -484,6 +484,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mtdisk"
+version = "0.1.0"
+dependencies = [
+ "asm1802",
+ "mol1802",
+]
+
+[[package]]
 name = "nu-ansi-term"
 version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

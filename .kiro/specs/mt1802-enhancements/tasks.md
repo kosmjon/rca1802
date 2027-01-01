@@ -38,14 +38,14 @@ message.
       stays in its page), so BEEPER is now a page-aligned PROC of its own and its note
       counts are the formula's; the demo test measures each note over single periods.
 
-- [ ] 2. `mtdisk` definition file and generated includes (stage 3)
-  - [ ] 2.1 Crate skeleton (library and binary); SYSTEM.DEF parser with the rules and
+- [x] 2. `mtdisk` definition file and generated includes (stage 3)
+  - [x] 2.1 Crate skeleton (library and binary); SYSTEM.DEF parser with the rules and
     line-numbered errors; `list`. Unit tests for each rule. (M)
     - _Requirements: 3.1, 3.4_
-  - [ ] 2.2 The lock (`SYSTEM.LOCK`): new names added, changed or missing numbers refused,
+  - [x] 2.2 The lock (`SYSTEM.LOCK`): new names added, changed or missing numbers refused,
     `--force`. Unit tests. (S)
     - _Requirements: 3.3_
-  - [ ] 2.3 `gen`: FARDEFS.INC, FT_<seg>.m18 (header, table, EXTRN `_E` labels,
+  - [x] 2.3 `gen`: FARDEFS.INC, FT_<seg>.m18 (header, table, EXTRN `_E` labels,
     PROCALIGN page) and END_<seg>.m18 (the one-byte end PROC); files rewritten only on
     change. Test that the generated modules assemble with mol1802. (S)
     - _Requirements: 2.1, 2.2, 3.2_

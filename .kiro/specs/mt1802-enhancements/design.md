@@ -160,8 +160,10 @@ objects exist, `bank` is 0-7 and in the configured set, `apart` names a segment.
 ### Commands
 
 ```
-mtdisk gen   SYSTEM.DEF [-o DIR]          FARDEFS.INC, FT_<seg>.m18, END_<seg>.m18;
-                                          updates SYSTEM.LOCK
+mtdisk gen   SYSTEM.DEF [-o DIR] [--lock FILE] [--force]
+                                          FARDEFS.INC, FT_<seg>.m18, END_<seg>.m18;
+                                          updates the lock (default SYSTEM.LOCK beside
+                                          SYSTEM.DEF)
 mtdisk link  SYSTEM.DEF [-b BUILDDIR]     <seg>.seg for each present segment
 mtdisk image SYSTEM.DEF -o CARD.IMG       boot sector, catalog, system image, segments
 mtdisk list  SYSTEM.DEF                   every segment and function with its number

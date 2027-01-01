@@ -77,8 +77,8 @@ DMA, DMA serialized with a resource byte, mbios's low-memory variables kept, no 
 
 1. One definition file lists the segments: number, name, functions (in order, `-` for a
    retired slot), the modules that make it up, and placement hints (R6.4).
-2. The tool generates `FARDEFS.INC` (one equate per segment and function, and the FCALL
-   macro) and each segment's function-table module.
+2. The tool generates `FARDEFS.INC` (one equate per segment and function, for the FCALL
+   macro, which is defined once in `mtdefs.inc`) and each segment's function-table module.
 3. A lock file records every published function number; the tool refuses a build that
    would change one (DESIGN.md 3.14, "The lock").
 4. Errors name the definition file and line.

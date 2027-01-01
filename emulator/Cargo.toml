@@ -11,6 +11,7 @@ members = [
     "crates/mol1802",
     "crates/dis1802",
     "crates/test1802",
+    "crates/mtdisk",
 ]
 
 [workspace.package]

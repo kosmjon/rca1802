@@ -1,0 +1,17 @@
+[package]
+name = "mtdisk"
+description = "Program-disk builder for MT1802: segment definitions, generated includes, segment images and CF images"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "mtdisk"
+path = "src/main.rs"
+
+[dev-dependencies]
+asm1802 = { workspace = true }
+mol1802 = { workspace = true }
