@@ -107,8 +107,14 @@ message.
       3000 (design.md stage 1), and the tests check that each image ends below them.
 
 - [ ] 7. Boot (stage 6)
-  - [ ] 7.1 Direct-load boot (`mini.json`, tests): BOOT reads the catalog with MTSECRD. (S)
+  - [x] 7.1 Direct-load boot (`mini.json`, tests): BOOT reads the catalog with MTSECRD. (S)
     - _Requirements: 5.3_
+    - Done: BOOT sets `BOOTSRC` (the CF card from the disk's base LBA; 0 for a direct
+      load) and calls MTBOOTLD after the clock starts. No card or `LD_NODISK` (a new
+      code: no "MTCD") runs APPMAIN without segments; another failure is printed and the
+      boot stops (`IDL` loop). `BOOTLBA` is the boot sector's entry (P = 0, RC.0:RD = the
+      base LBA). Tests: `a_direct_load_boot_loads_the_boot_segments`,
+      `a_boot_segment_that_cannot_load_stops_the_boot`.
   - [ ] 7.2 The boot sector (`mtboot0.m18`): ROM `f_ideread`, catalog checks, the system
     image from 0500, errors with `f_msg`. Emulator test on `mini-rom.json` with the
     Mini/ROM image (skipped with a message when `reference/mini/mini.bin` is absent). (M)

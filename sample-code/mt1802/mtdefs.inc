@@ -79,6 +79,7 @@ DMALOCK     EQU MTDATA+21           ; resource byte: R0 and DMA (the CF card, th
 CFPIO       EQU MTDATA+22           ; not 0: MTSECRD reads with PIO instead of DMA
 LOADLOCK    EQU MTDATA+23           ; resource byte: one MTLOAD or MTDROP at a time
 LDBANKS     EQU MTDATA+24           ; banks the loader may use: bit n = bank n (0: 1-7)
+BOOTSRC     EQU MTDATA+25           ; 8 bytes: the source block of the boot disk (BOOT sets it)
 APPDATA     EQU 0x0580              ; application globals
 MTDATAEND   EQU 0x0600              ; boot clears MTDATA to here
 ;
@@ -177,8 +178,9 @@ SRC_LEN     EQU 8
 SRC_CF      EQU 0
 SRC_RAM     EQU 1
 ; MTLOAD, MTDROP and MTBOOTLD error codes (DF = 1), after MTSECRD's 1-3.
-LD_NOCAT    EQU 4                   ; no catalog: magic, version or checksum wrong
+LD_NOCAT    EQU 4                   ; a damaged catalog: version or checksum wrong
 LD_NOTIN    EQU 5                   ; the segment is not in the catalog
 LD_NOROOM   EQU 6                   ; no room: no bank with the pages (hints, apart), or FTAREA
 LD_BAD      EQU 7                   ; a damaged image: header, or a fixup past its size
 LD_SEGNUM   EQU 8                   ; a segment number of 128 or more
+LD_NODISK   EQU 9                   ; not a program disk: no "MTCD" at the catalog's place

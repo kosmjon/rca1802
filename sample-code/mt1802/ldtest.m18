@@ -32,7 +32,7 @@ T_RAM       EQU APPDATA+36          ; MTLOAD 1 from RAMDISK: a bank, 0
 T_ADD3      EQU APPDATA+38          ; S1_ADD of 41H: 42H, B1H
 T_NOTIN     EQU APPDATA+40          ; MTLOAD 5: LD_NOTIN, 1
 T_SEGNUM    EQU APPDATA+42          ; MTLOAD 90H: LD_SEGNUM, 1
-T_NOCAT     EQU APPDATA+44          ; MTLOAD 2 from CF at LBA 1: LD_NOCAT, 1
+T_NOCAT     EQU APPDATA+44          ; MTLOAD 2 from CF at LBA 1: LD_NODISK, 1
 T_DONE      EQU APPDATA+46          ; A5H when the test has finished
 ;
             PROC APPMAIN

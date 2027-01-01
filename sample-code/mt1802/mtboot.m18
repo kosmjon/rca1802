@@ -5,6 +5,11 @@
 ;
 ; The application provides APPMAIN, and may keep globals at APPDATA (cleared here).
 ;
+; Then the boot disk (design.md stage 6): BOOTSRC is the CF card from the disk's base
+; LBA, and MTBOOTLD loads its boot segments before APPMAIN runs. No card, or a card that
+; is not a program disk, is a plain direct load: APPMAIN runs without segments. Any
+; other failure is printed by MTBOOTLD, and the boot stops there.
+;
             INCLUDE "mtdefs.inc"
 ;
             EXTRN SCALL
@@ -12,15 +17,24 @@
             EXTRN ISRJ
             EXTRN MTPOOL
             EXTRN MTINIT
+            EXTRN MTBOOTLD
             EXTRN APPMAIN
 ;
             PUBLIC BOOT
+            PUBLIC BOOTLBA
 FIRSTSLICE  EQU 1                   ; the first task's time slice
 ;
             PROC BOOT
 ;
-; BOOT: reached from RESET with X = P = 0 and interrupts off.
-            STACKTOP:R2
+; BOOT: reached from RESET (a direct load) with X = P = 0 and interrupts off. The disk
+; starts at LBA 0.
+            0:RC.0
+            0:RD                    ; RC.0:RD = the disk's base LBA
+;
+; BOOTLBA: the entry from the boot sector, with P = 0 (R0 the program counter) and
+; interrupts off.
+; Entry:  RC.0:RD = the disk's base LBA (23:0)
+BOOTLBA:    STACKTOP:R2
             SEX R2
             SCALL:R4
             SRET:R5
@@ -34,6 +48,14 @@ BOOT3:      MTDATA:R7
                 0:(R7++)
                 RB.0-1:RB.0
             } while //D<>0?
+;
+; The boot disk's source block: the CF card (SRC_CF is 0, and the clear made the rest
+; 0) from the base LBA.
+            BOOTSRC:R7
+            R7+=2                   ; SRC_BASE
+            RC.0:(R7++)
+            RD.1:(R7++)
+            RD.0:(R7)
 ;
 ; The bank card on, showing its bank 0 (the enable is write-once: the HI socket ROM is
 ; gone until reset). MTBANKNO first, then the port.
@@ -88,5 +110,23 @@ BOOT3:      MTDATA:R7
             DB 0x00
             RET                     ; interrupts on (X = R3: the next byte is X,P)
             DB 0x23
-            //APPMAIN
+;
+; The boot segments. MTSECRD waits with MTYIELD and counts its timeouts in clock ticks,
+; so this comes after MTINIT and the clock.
+            BOOTSRC:R9
+            @MTBOOTLD
+            LBNF BOOTGO             ; loaded
+            PLO RB
+            XRI CF_NOCARD
+            LBZ BOOTGO              ; no card: a direct load without segments
+            GLO RB
+            XRI LD_NODISK
+            LBZ BOOTGO              ; not a program disk: the same
+;
+; A broken program disk must not run with its segments missing (their far calls
+; would be NOPs): MTBOOTLD has printed the error; stop here.
+BOOTSTOP:   IDL                     ; wait for the next interrupt, for ever
+            LBR BOOTSTOP
+;
+BOOTGO:     //APPMAIN
             ENDP

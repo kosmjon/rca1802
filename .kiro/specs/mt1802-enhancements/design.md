@@ -401,6 +401,16 @@ Entered at 0106 by the boot ROM with the ROM's SCRT in R4/R5 (stage 0.4).
 The system hex is loaded into RAM (the `mini.json` preset, the tests) and run from 0000:
 `RESET` jumps to `BOOT`, which reads the catalog itself with MTSECRD.
 
+As built: BOOT fills `BOOTSRC` (a source block in the globals: the CF card, base LBA 0)
+and calls MTBOOTLD once the clock runs (MTSECRD's timeouts are counted in ticks).
+Applications pass `BOOTSRC` to MTLOAD for their demand segments. Two results are not
+errors, so the same system runs without a program disk: CF_NOCARD, and `LD_NODISK` (9,
+no "MTCD" where the catalog would be; a damaged catalog is still `LD_NOCAT`). Any other
+failure has been printed by MTBOOTLD, and BOOT stops (an `IDL` loop) rather than run
+with far calls that would be NOPs. The boot sector enters at `BOOTLBA` with P = 0 (R0
+the program counter, so BOOT can move to P = 3 as from RESET) and RC.0:RD = the disk's
+base LBA.
+
 ## Stage 7: services (R8)
 
 New jump-table slots after the existing ones: `MTSECRD` (JT+36, added with stage 4),

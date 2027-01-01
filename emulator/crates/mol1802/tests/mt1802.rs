@@ -18,9 +18,13 @@
 //!   `cf_without_a_card_reports_no_card`: the CF driver (MTSECRD, program-disk spec
 //!   stage 4) in `cftest.m18`, with a card image whose sectors start with their LBA, and
 //!   with no card.
-//! * `the_loader_places_relocates_drops_and_reports`, `boot_segments_load_largest_first`
-//!   and `a_boot_segment_that_cannot_load_is_reported`: the loader (program-disk spec
-//!   stage 5) in `ldtest.m18` and `bltest.m18`, with disks built by the mtdisk library.
+//! * `the_loader_places_relocates_drops_and_reports` and `boot_segments_load_largest_first`:
+//!   the loader (program-disk spec stage 5) in `ldtest.m18` and `bltest.m18`, with disks
+//!   built by the mtdisk library.
+//! * `a_direct_load_boot_loads_the_boot_segments` and
+//!   `a_boot_segment_that_cannot_load_stops_the_boot`: BOOT with a program disk on the
+//!   card (stage 6, direct load). The other tests boot with no card, or one that is not a
+//!   program disk, and run as before.
 //! * `core_region_is_whole_pages_after_relaxation`: the clock handler's core test needs
 //!   CORE0 and COREEND page-aligned, whatever the linker's branch shortening did.
 use elf2::{Config, Event, Machine, Switch};
@@ -533,6 +537,7 @@ const FTNEXT: u16 = 0x0552;
 const LDMAP: u16 = 0x3000;
 const SEGPG: u16 = 0x3080;
 const LOADLOCK: u16 = 0x0557;
+const BOOTSRC: u16 = 0x0559;
 /// ldtest.m18's RAMDISK.
 const RAMDISK: u16 = 0x6000;
 
@@ -604,7 +609,7 @@ fn the_loader_places_relocates_drops_and_reports() {
     assert_eq!(pair(38), (0x42, 0xB1), "S1_ADD after the RAM load");
     assert_eq!(pair(40), (5, 1), "segment 5: LD_NOTIN");
     assert_eq!(pair(42), (8, 1), "segment 90H: LD_SEGNUM");
-    assert_eq!(pair(44), (4, 1), "no catalog at LBA 1: LD_NOCAT");
+    assert_eq!(pair(44), (9, 1), "no catalog at LBA 1: LD_NODISK");
     // The tables: SEG1's alone at the bottom of FTAREA, SEG2's entry on DROPFT.
     assert_eq!(
         word(&m, FTNEXT),
@@ -670,9 +675,9 @@ fn boot_segments_load_largest_first() {
 }
 
 #[test]
-fn a_boot_segment_that_cannot_load_is_reported() {
-    // SEG2 must go in bank 5, outside the banks bltest allows (1 and 2).
-    let def = BOOT_DEF.replace("boot apart SEG1", "boot bank 5");
+fn a_boot_segment_that_cannot_load_stops_the_boot() {
+    // SEG2 must go in bank 0, which the loader never uses.
+    let def = BOOT_DEF.replace("boot apart SEG1", "boot bank 0");
     // A short tag: Link/02 drops the .sym file when its path is a few characters longer.
     let Some(img) = build_mods(&["bltest"], &[], Some(&def), "bfail") else {
         return;
@@ -680,15 +685,47 @@ fn a_boot_segment_that_cannot_load_is_reported() {
     let mut m = machine(&img);
     attach_disk(&mut m, &img.disk);
     let console = run(&mut m, 3 * CPS);
-    let r = m.peek(APPDATA, 7);
-    assert_eq!(r[6], 0xA5, "the test finished: {r:02X?}");
-    assert_eq!(&r[0..2], [6, 1], "MTBOOTLD: LD_NOROOM");
-    assert_eq!(console, "SEG 02: error 06\r\n");
+    assert_eq!(
+        console, "SEG 02: error 06\r\n",
+        "BOOT's MTBOOTLD: LD_NOROOM"
+    );
+    assert_eq!(m.peek(APPDATA + 6, 1)[0], 0, "APPMAIN never ran");
     assert_eq!(m.peek(SEGFT + 2, 1)[0], 0, "SEG2 stays absent");
     assert_ne!(
         m.peek(SEGFT + 1, 1)[0],
         0,
         "SEG1, the larger, was loaded first"
+    );
+}
+
+#[test]
+fn a_direct_load_boot_loads_the_boot_segments() {
+    // Two boot segments on the card: BOOT loads them before APPMAIN runs (bltest's own
+    // MTBOOTLD then finds nothing left to do).
+    let Some(img) = build_mods(&["bltest"], &[], Some(BOOT_DEF), "dboot") else {
+        return;
+    };
+    let mut m = machine(&img);
+    attach_disk(&mut m, &img.disk);
+    // Stop as soon as APPMAIN starts: the segments must be there already.
+    let app = symbol(&img, "APPMAIN");
+    let mut total = 0;
+    while m.cpu().r[3] != app && total < 2 * CPS {
+        total += m.run(1).cycles.max(1);
+    }
+    assert!(total < 2 * CPS, "APPMAIN never started");
+    let table = |s: u16| {
+        u16::from(m.peek(SEGFT + s, 1)[0]) << 8 | u16::from(m.peek(SEGFT + 0x80 + s, 1)[0])
+    };
+    assert_eq!(
+        (table(1), table(2)),
+        (FTAREA, FTAREA + 8),
+        "both loaded by BOOT"
+    );
+    assert_eq!(
+        m.peek(BOOTSRC, 5),
+        vec![0; 5],
+        "BOOTSRC: the CF card from LBA 0"
     );
 }
 

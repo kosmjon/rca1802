@@ -41,7 +41,8 @@ HDTABLE     EQU 8                   ; the function table, in a segment image
 ; MTLOAD: load a segment from a source, unless it is loaded already.
 ; Entry:  D = the segment, R9 -> the source block
 ; Exit:   DF = 0: D = its bank latch value. DF = 1: D = an error code (MTSECRD's, or
-;         LD_NOCAT, LD_NOTIN, LD_NOROOM, LD_BAD, LD_SEGNUM); the segment stays as it was
+;         LD_NOCAT, LD_NOTIN, LD_NOROOM, LD_BAD, LD_SEGNUM, LD_NODISK); the segment
+;         stays as it was
 ; Uses:   D, DF. R7-RD and RF kept
 ;
 MTLOAD:     STR R2                  ; the segment, in the result's byte
@@ -129,8 +130,9 @@ LSINONE:    LDI 0x01
             LBR LDRET
 ;
 ; MTBOOTLD: load a disk's "boot" segments, largest first (ties in catalog order). A
-; failure is printed on the console ("SEG nn: error ee", nn = FF for the catalog) and
-; ends the loading.
+; failure ends the loading and is printed on the console ("SEG nn: error ee", nn = FF
+; for the catalog), except CF_NOCARD and LD_NODISK: no program disk is not an error
+; for a system loaded straight into RAM.
 ; Entry:  R9 -> the source block
 ; Exit:   DF = 0: all loaded. DF = 1: D = the error code
 ; Uses:   D, DF. R7-RD and RF kept
@@ -155,6 +157,11 @@ MBLOOP:     LDMODE:RA
             @LDLOAD
             LBNF MBLOOP
 MBFAIL:     PLO RC                  ; RC.0 = the code
+            XRI CF_NOCARD
+            LBZ MBQUIET             ; no card: nothing to say
+            GLO RC
+            XRI LD_NODISK
+            LBZ MBQUIET             ; not a program disk: nothing to say
             MBMSG1:RF
             @MTPUTS
             LDSEG:RA
@@ -166,7 +173,7 @@ MBFAIL:     PLO RC                  ; RC.0 = the code
             @LDHEX
             MBMSG3:RF
             @MTPUTS
-            GLO RC
+MBQUIET:    GLO RC
             SMI 0x00                ; DF = 1, D = the code
             LBR LDRET
 ;
@@ -307,7 +314,7 @@ LLUNDO:     PLO R7
 ;   LDMODE 1: find the largest boot entry that is not loaded: LDSEG, LDFOUND.
 ; Entry:  R9 -> the source, LDMODE, LDSEG (mode 0)
 ; Exit:   DF = 0: done (mode 1: LDFOUND = 0 if there was none). DF = 1: D = a read
-;         error, LD_NOCAT, or LD_NOTIN (mode 0)
+;         error, LD_NODISK, LD_NOCAT, or LD_NOTIN (mode 0)
 ; Uses:   R7, R8, RA, RB, RC, RD, RF, STHI
 ;
 LDSCAN:     1:RC                    ; the catalog starts at sector 1
@@ -338,18 +345,18 @@ LSHDR:      @GETB                   ; the header
             LBNZ LSERR
             HDR:RA
             LDA RA
-            XRI 0x4D                ; "MTCD", version 1
-            LBNZ LSCAT
+            XRI 0x4D                ; "MTCD": else not a program disk
+            LBNZ LSNODISK
             LDA RA
             XRI 0x54
-            LBNZ LSCAT
+            LBNZ LSNODISK
             LDA RA
             XRI 0x43
-            LBNZ LSCAT
+            LBNZ LSNODISK
             LDA RA
             XRI 0x44
-            LBNZ LSCAT
-            LDN RA
+            LBNZ LSNODISK
+            LDN RA                  ; version 1
             XRI 0x01
             LBNZ LSCAT
             HDK:RA
@@ -412,6 +419,9 @@ LSOK:       LDI 0x00
 LSERR:      SMI 0x00                ; D = the read error
             RETN
 LSCAT:      LDI LD_NOCAT
+            SMI 0x00
+            RETN
+LSNODISK:   LDI LD_NODISK
             SMI 0x00
             RETN
 LSNOT:      LDI LD_NOTIN
