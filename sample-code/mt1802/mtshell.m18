@@ -1,24 +1,40 @@
-; MTSHELL.M18: the MT1802 shell, job 0 (MT1802 kernel spec, design section 7; task 2.4).
-; It reads a command line with O_INPUTL and runs a built-in command; programs come with
-; task 5. It reaches the kernel only through the call table (kernel.inc), as a program
-; does.
+; MTSHELL.M18: the MT1802 shell, job 0 (MT1802 kernel spec, design section 7; tasks 2.4
+; and 3). It reads a command line with O_INPUTL and runs a built-in command or starts a
+; job, in the foreground (it waits) or, with a trailing `&`, in the background. It reaches
+; the console through the call table (kernel.inc), as a program does, and the job
+; routines directly (it is linked with the kernel).
 ;
 ; Built-ins:
-;   jobs    the jobs (so far only the shell)
-;   exit    restart the system (O_CLDBOOT)
-; Anything else: "name: not found".
+;   jobs          the jobs
+;   wait [n]      wait for job n, or for every job (Ctrl-C stops waiting)
+;   kill [-9] n   ask job n to stop, or (-9) end it at once
+;   exit          restart the system (O_CLDBOOT)
+; Jobs (built in until programs come, task 5):
+;   ticker [n]    "tick 1" to "tick n" (default 5), four a second
+;   keys          "key x" for each key until q (its input's end: "keys: no input")
+;   spin          a loop that never calls the kernel (for kill -9)
+; A foreground job holds the keyboard; Ctrl-C asks it to stop, and after a second ends it.
 ;
             INCLUDE "mtdefs.inc"
             INCLUDE "kernel.inc"
+;
+            EXTRN KJINIT
+            EXTRN KJSTART
+            EXTRN KJFIND
+            EXTRN KJKILL
+            EXTRN KJLIST
+            EXTRN KDEC
 ;
             PUBLIC APPMAIN
 ;
 LINE        EQU APPDATA             ; the command line
 LINELEN     EQU 80                  ; its size, with the terminating zero
+STOPWAIT    EQU 16                  ; a stopped job's grace: 16 x 1/16 s
 ;
             PROC APPMAIN
 ;
 ; APPMAIN: the shell, the first task (reached from BOOT).
+            @KJINIT
             @O_INMSG 0x0D, 0x0A, 'MT1802', 0x0D, 0x0A, 0
 PROMPT:     @O_INMSG '> ', 0
             LINE:RF
@@ -29,15 +45,39 @@ PROMPT:     @O_INMSG '> ', 0
                 //PROMPT
             }
             @O_INMSG 0x0D, 0x0A, 0
+;
+; The line: RF -> the command's name, RB -> its arguments, RC.1 = JF_BG for a `&`.
+            LINE:R8
+            while (R8)<>0? //{      ; R8 -> the line's end
+                R8++
+            }
+            0:RC.1
+            @TRIM
+            (R8)='&'? //{
+                0:(R8)
+                JF_BG:RC.1
+                @TRIM
+            }
             LINE:RF
             while (RF)=' '? //{     ; leading spaces
                 RF++
             }
             (RF)=0? //PROMPT        ; an empty line
+            RF:RB
+            while //{               ; past the name
+                (RB)=0? //break
+                (RB)=' '? //break
+                RB++
+            }
+            while (RB)=' '? //{
+                RB++
+            }
+;
+; A built-in command, or a job from the table.
             WJOBS:RA
             @MATCH
             D=0? //{
-                @O_INMSG '  0  running  shell', 0x0D, 0x0A, 0
+                @KJLIST
                 //PROMPT
             }
             WEXIT:RA
@@ -45,35 +85,240 @@ PROMPT:     @O_INMSG '> ', 0
             D=0? //{
                 @O_CLDBOOT
             }
+            WWAIT:RA
+            @MATCH
+            D=0? //DOWAIT
+            WKILL:RA
+            @MATCH
+            D=0? //DOKILL
+            TJOBS:RA
+            while (RA)<>0? //{
+                @MATCH
+                D=0? //DOJOB        ; RA -> its name in the table
+                do //{              ; the next entry: past the name and the address
+                    (RA++):D
+                } while //D<>0?
+                RA+=2
+            }
             while //{               ; not found: its name, then why
-                (RF++):RB.0
+                (RF++):R7.0
                 D=0? //break
                 D=' '? //break
-                RB.0:D
+                R7.0:D
                 @O_TYPE
             }
             @O_INMSG ': not found', 0x0D, 0x0A, 0
             //PROMPT
 ;
+; DOJOB: start the job. RA -> its name in the table, its start after the name's 0.
+DOJOB:      do //{
+                (RA++):D
+            } while //D<>0?
+            (RA++):R9               ; R9 = its start
+            RF:RA                   ; its name, from the line
+            RC.1:D
+            @KJSTART
+            DF=1? //{
+                @O_INMSG 'no room for the job', 0x0D, 0x0A, 0
+                //PROMPT
+            }
+            D:RD.0                  ; RD.0 = its number
+            RC.1:D<>0? //{          ; in the background: "[n]"
+                @O_INMSG '[', 0
+                RD.0:D
+                @KDEC
+                @O_INMSG ']', 0x0D, 0x0A, 0
+                //PROMPT
+            }
+;
+; In the foreground: wait for it to end. Ctrl-C (seen by O_BRKTEST's poll) asks it to
+; stop; if it has not ended STOPWAIT ticks later, it is ended at once.
+            0:RD.1                  ; RD.1 = the ticks since it was asked
+            while //{
+                0:R8.1
+                4:R8.0
+                @V_MTWAIT           ; 1/16 s
+                @O_BRKTEST          ; looks at the keyboard
+                RD.0:D
+                @KJFIND
+                DF=1? //PROMPT      ; it has ended
+                RB+=4               ; JB_FLAGS
+                (RB)&JF_STOP:D=0? //continue
+                RD.1+1:RD.1
+                D<>STOPWAIT? //continue  ; once only
+                RD.0:D
+                1:RC.0
+                @KJKILL             ; at once
+            }
+;
+; DOWAIT: wait for job n (RB -> n), or for every job, until Ctrl-C.
+DOWAIT:     @PARSEN
+            D:RD.0                  ; RD.0 = the job, 0: all of them
+            while //{
+                0:R8.1
+                4:R8.0
+                @V_MTWAIT
+                @O_NBREAD
+                DF=0? //{
+                    D=#03? //PROMPT ; Ctrl-C: stop waiting
+                }
+                RD.0:D=0? //{
+                    KJOBS:R8
+                    (R8)=0? //PROMPT  ; no jobs left
+                    //continue
+                }
+                @KJFIND
+                DF=1? //PROMPT
+            }
+;
+; DOKILL: kill [-9] n (RB -> the arguments).
+DOKILL:     0:RC.0                  ; ask
+            (RB)='-'? //{
+                RB++
+                (RB++)<>'9'? //.usage
+                1:RC.0              ; at once
+                while (RB)=' '? //{
+                    RB++
+                }
+            }
+            @PARSEN
+            DF=1? //.usage
+            D:RD.0
+            @KJKILL
+            DF=0? //PROMPT
+            D=E_BUSY? //{
+                @O_INMSG 'kill: job ', 0
+                RD.0:D
+                @KDEC
+                @O_INMSG ' is busy', 0x0D, 0x0A, 0
+                //PROMPT
+            }
+            @O_INMSG 'kill: no job ', 0
+            RD.0:D
+            @KDEC
+            @O_INMSG 0x0D, 0x0A, 0
+            //PROMPT
+.usage:     @O_INMSG 'usage: kill [-9] n', 0x0D, 0x0A, 0
+            //PROMPT
+;
 WJOBS:      DB 'jobs', 0
 WEXIT:      DB 'exit', 0
+WWAIT:      DB 'wait', 0
+WKILL:      DB 'kill', 0
 ;
-; MATCH: does the word at RF (ended by a space or the line's end) equal a command name?
+; The jobs: a name, its start; 0 ends the table.
+TJOBS:      DB 'ticker', 0
+            DW TICKER
+            DB 'keys', 0
+            DW KEYS
+            DB 'spin', 0
+            DW SPIN
+            DB 0
+;
+; TRIM: drop the spaces before the line's end.
+; Entry:  R8 -> the line's end (its 0)
+; Exit:   R8 -> the last character left, or the line's start
+; Uses:   D, R8
+;
+TRIM:       while //{
+                R8.0:D<=LOW(LINE)? //break  ; the line's start
+                (--R8)<>' '? //break
+                0:(R8)
+            }
+            RETN
+;
+; MATCH: does the word at RF (ended by a space or the line's end) equal a name?
 ; Entry:  RF -> the word, RA -> the name (0-terminated)
-; Exit:   D = 0 if they are equal. RF kept
-; Uses:   D, RA, RB, M(R2)
+; Exit:   D = 0 if they are equal. RF and RA kept
+; Uses:   D, R7, M(R2)
 ;
-MATCH:      RF:RB
+MATCH:      RA:STK
+            RF:R7
             while //{
                 (RA++):D
                 D=0? //break        ; the name's end: the word must end here too
                 D:(R2)
-                (RB++)^(RX):D<>0? //.no
+                (R7++)^(RX):D<>0? //.no
             }
-            (RB)=0? //.yes
-            (RB)=' '? //.yes
-.no:        1:D
+            (R7)=0? //.yes
+            (R7)=' '? //.yes
+.no:        STK:RA
+            1:D
             RETN
-.yes:       0:D
+.yes:       STK:RA
+            0:D
             RETN
+;
+; PARSEN: a decimal number (0-255).
+; Entry:  RB -> its digits
+; Exit:   DF = 0: D = the number (0 if there are no digits). DF = 1: no digits.
+;         RB -> past them
+; Uses:   D, R7, M(R2)
+;
+PARSEN:     0:R7                    ; R7.0 = the number, R7.1 = digits seen
+            while //{
+                (RB)<'0'? //break
+                (RB)>'9'? //break
+                R7.0<<1:(R2)        ; 2n
+                D<<2+(RX):(R2)      ; 8n + 2n
+                (RB++)-'0'+(RX):R7.0  ; 10n + the digit
+                R7.1+1:R7.1
+            }
+            R7.1:D=0? //{
+                0:D
+                1:DF
+                RETN
+            }
+            R7.0:D
+            0:DF
+            RETN
+;
+; ---- The built-in jobs. Each is a program: RA -> its argument line, and it ends by
+; returning (its D is its result).
+;
+; TICKER: "tick 1" to "tick n" (the argument, default 5), four a second.
+TICKER:     RA:RB
+            @PARSEN
+            DF=1? //{
+                5:D
+            }
+            D:RD.0                  ; RD.0 = the count
+            1:RD.1                  ; RD.1 = the tick
+            while //{
+                @O_INMSG 'tick ', 0
+                RD.1:D
+                @KDEC
+                @O_INMSG 0x0D, 0x0A, 0
+                RD.1:(R2)
+                RD.0^(RX):D=0? //break
+                RD.1+1:RD.1
+                0:R8.1
+                16:R8.0
+                @V_MTWAIT           ; 1/4 s
+            }
+            0:D
+            RETN
+;
+; KEYS: "key x" for each key, until q or the input's end.
+KEYS:       while //{
+                @O_READKEY
+                DF=1? //{
+                    @O_INMSG 'keys: no input', 0x0D, 0x0A, 0
+                    1:D
+                    RETN
+                }
+                D:RD.0
+                D='q'? //break
+                @O_INMSG 'key ', 0
+                RD.0:D
+                @O_TYPE
+                @O_INMSG 0x0D, 0x0A, 0
+            }
+            0:D
+            RETN
+;
+; SPIN: a loop that never calls the kernel.
+SPIN:       while //{
+                R7++
+            }
             ENDP

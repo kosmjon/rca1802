@@ -1237,8 +1237,8 @@ fn every_kernel_call_slot_answers_at_its_elf_os_address() {
         table.chunks(3).all(|s| s[0] == 0xC0),
         "every slot is an LBR: {table:02X?}"
     );
-    // The 32 slots still stubs (kctest skips the console calls and O_CLDBOOT).
-    let res = m.peek(0x6000, 32 * 2);
+    // The 31 slots still stubs (kctest skips the console calls, O_BRKTEST and O_CLDBOOT).
+    let res = m.peek(0x6000, 31 * 2);
     for (i, r) in res.chunks(2).enumerate() {
         assert_eq!(r, [12, 1], "stub {i}: D = E_NOTSUP, DF = 1");
     }
@@ -1453,6 +1453,116 @@ fn the_shell_boots_from_an_mtfs_disk_and_runs_its_built_ins() {
         console.ends_with("exit\r\n\r\nMT1802\r\n> ") && !console.contains("Mini/ROM"),
         "{console:?}"
     );
+}
+
+/// The shell booted by the Mini/ROM from an mtfs disk on the kit, at its first prompt.
+fn shell_machine(tag: &str) -> Option<Machine> {
+    let loader = fs_boot_loader(&format!("{tag}b"))?;
+    let mods: Vec<&str> = KERNEL.iter().copied().chain(["mtshell"]).collect();
+    let img = build_mods(&mods, None, tag)?;
+    let system = mtdisk::elfs_write::system_file(&img.hex, symbol(&img, "BOOT")).unwrap();
+    let mut disk = mtdisk::elfs_write::Image::format(2048, stamp()).unwrap();
+    disk.sys(&loader, &system).unwrap();
+    let mut m = rom_machine_on(&disk.bytes, "mini-exp-rom.json")?;
+    let console = run_until_text(&mut m, "\r\nMT1802\r\n> ", 20 * CPS);
+    assert!(console.ends_with("MT1802\r\n> "), "the banner:\n{console}");
+    Some(m)
+}
+
+/// Run `seconds` of emulated time: the console output.
+fn run_secs(m: &mut Machine, tenths: u64) -> String {
+    run(m, CPS * tenths / 10)
+}
+
+#[test]
+fn jobs_run_in_the_foreground_and_the_background_and_can_be_stopped() {
+    let Some(mut m) = shell_machine("jb1") else {
+        return;
+    };
+    let pool = m.peek(PLCOUNT, 1)[0];
+
+    // A background ticker while a foreground job reads keys.
+    let mut all = type_line(&mut m, "ticker 8 &\r", "> ");
+    all += &type_line(&mut m, "keys\r", "keys\r\n");
+    for k in ["a", "b", "c"] {
+        m.term_key(k.as_bytes()[0]);
+        all += &run_secs(&mut m, 3);
+    }
+    m.term_key(b'q');
+    all += &run_until_text(&mut m, "> ", 2 * CPS);
+    all += &type_line(&mut m, "wait\r", "> ");
+    while !all.contains("[1] done\r\n") || !all.ends_with("> ") {
+        let more = run_until_text(&mut m, "> ", 3 * CPS);
+        assert!(!more.is_empty(), "the ticker never finished:\n{all}");
+        all += &more;
+    }
+    let ticks: Vec<&str> = all
+        .split("\r\n")
+        .filter(|l| l.contains("tick") && !l.contains("ticker"))
+        .collect();
+    assert_eq!(ticks.len(), 8, "eight ticks:\n{all}");
+    for (i, t) in ticks.iter().enumerate() {
+        let want = format!("tick {}", i + 1);
+        assert!(
+            *t == want || *t == format!("> {want}"),
+            "a whole line for each tick: {t:?}\n{all}"
+        );
+    }
+    for k in ["a", "b", "c"] {
+        assert!(
+            all.split("\r\n").any(|l| l == format!("key {k}")),
+            "key {k} on its own line:\n{all}"
+        );
+    }
+    assert!(
+        all.contains("[1]\r\n"),
+        "the background job's number:\n{all}"
+    );
+
+    // A loop that never calls the kernel ignores kill; kill -9 ends it.
+    let out = type_line(&mut m, "spin &\r", "> ");
+    assert!(out.contains("[1]\r\n"), "{out}");
+    let out = type_line(&mut m, "jobs\r", "> ");
+    assert!(out.contains("  1  running  spin &\r\n"), "{out}");
+    type_line(&mut m, "kill 1\r", "> ");
+    run_secs(&mut m, 5);
+    let out = type_line(&mut m, "jobs\r", "> ");
+    assert!(out.contains("spin"), "kill only asks: {out}");
+    let out = type_line(&mut m, "kill -9 1\r", "done\r\n");
+    assert!(out.contains("[1] done\r\n"), "{out}");
+    let out = type_line(&mut m, "jobs\r", "> ");
+    assert!(!out.contains("spin"), "{out}");
+
+    // Ctrl-C stops a foreground job at its next console call, and a foreground loop a
+    // second later.
+    let mut out = type_line(&mut m, "ticker 50\r", "tick 1\r\n");
+    out += &run_secs(&mut m, 5);
+    m.term_key(0x03);
+    out += &run_until_text(&mut m, "> ", 2 * CPS);
+    assert!(out.ends_with("> ") && !out.contains("tick 50"), "{out}");
+    let mut out = type_line(&mut m, "spin\r", "spin\r\n");
+    out += &run_secs(&mut m, 3);
+    m.term_key(0x03);
+    out += &run_until_text(&mut m, "> ", 3 * CPS);
+    assert!(out.ends_with("> "), "spin was ended: {out:?}");
+
+    // A background job's input is at its end at once.
+    let mut out = type_line(&mut m, "keys &\r", "done\r\n");
+    if !out.ends_with("> ") {
+        out += &run_until_text(&mut m, "> ", CPS);
+    }
+    assert!(
+        out.contains("keys: no input\r\n") && out.contains("[1] done\r\n"),
+        "{out}"
+    );
+    assert_eq!(m.peek(0x0467, 1)[0], 1, "K_RETVAL: keys ended with 1");
+    let out = type_line(&mut m, "kill 7\r", "> ");
+    assert!(out.contains("kill: no job 7\r\n"), "{out}");
+
+    // Every job's page went back to the pool; the console is free.
+    run_secs(&mut m, 2);
+    assert_eq!(m.peek(PLCOUNT, 1)[0], pool, "the pool");
+    assert_eq!(m.peek(0x0410, 4), [0; 4], "no jobs, no foreground job");
 }
 
 /// The `mini-rom.json` machine (the Mini/ROM in the HI socket, booting from the CF card)

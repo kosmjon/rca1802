@@ -161,7 +161,8 @@ MTEXIT:     MTCUR:R8
             SWREST:RE
             RE:P
 ;
-; MTRESOURCE: a binary semaphore in one byte (0 = free). The test and set cannot be
+; MTRESOURCE: a binary semaphore in one byte (0 = free; held, the owner's TCB page,
+; which is never 0, so the kernel can tell who holds it). The test and set cannot be
 ; interrupted by a task switch: this is core code.
 ; Entry:  D = command (0 take, waiting; 1 try; 2 free), R8 = address of the byte
 ; Exit:   D = 0 if taken (commands 0 and 1), D = 1 if command 1 found it held
@@ -171,15 +172,16 @@ MTRESOURCE: D? { 0://MRTAKE 1://MRTRY }
             0:(R8)                  ; free: no owner check
             RETN
 MRTRY:      (R8)<>0? //MRBUSY
-            1:(R8)
-            0:D
-            RETN
+            //MROWN
 MRBUSY:     1:D
             RETN
 MRTAKE:     while (R8)<>0? //{
                 @MTYIELD
             }
-            1:(R8)
+MROWN:      R7:STK
+            MTCUR:R7
+            (R7):(R8)               ; held by this task: its TCB's page
+            STK:R7
             0:D
             RETN
 ;

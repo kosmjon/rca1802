@@ -1,6 +1,6 @@
 ; KCTEST.M18: the kernel call table test (MT1802 kernel spec, task 2.2). Calls every
-; slot the kernel does not implement yet (the 32 below; the console calls and
-; O_CLDBOOT are tested through the shell) as a program would (SCRT to the slot's
+; slot the kernel does not implement yet (the 31 below; the console calls, O_BRKTEST
+; and O_CLDBOOT are tested through the shell) as a program would (SCRT to the slot's
 ; address) and records D and DF of each: two bytes a slot from K_RES. K_DONE is A5H at
 ; the end.
 ;
@@ -9,7 +9,7 @@
 ;
             PUBLIC APPMAIN
 ;
-K_RES       EQU 0x6000              ; 32 slots x (D, DF), in a pool page nobody takes
+K_RES       EQU 0x6000              ; 31 slots x (D, DF), in a pool page nobody takes
 K_DONE      EQU APPDATA+0
 ;
 ; KTRY slot: call the slot, then store D and DF at (R9++).
@@ -54,7 +54,6 @@ KTRY        MACRO SLOT
             KTRY O_BOOT
             KTRY O_SETBD
             KTRY O_INITCALL
-            KTRY O_BRKTEST
             KTRY O_DEVCTRL
             KTRY O_ALLOC
             KTRY O_DEALLOC

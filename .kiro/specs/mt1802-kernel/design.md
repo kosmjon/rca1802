@@ -165,7 +165,27 @@ stack page from the pool, the program's window pages, and 2 window pages per red
 stream. When one of them runs out, `o_exec` fails with `LD_NOROOM` (or the pool's
 error) and nothing else changes.
 
-**Stopping (R2.4, R6.3; open question 4).** The stop key (Ctrl-C) and `kill` only set the
+**As built (task 3).** A job gets a pool page of its own: its job block in the last 32
+bytes (page:E0), its argument line in the 32 below (page:C0, also the stack top), its
+stack and TCB below that. The kernel finds the calling task's job from the page MTCUR
+points at, marked "JB"; a task that is not a job uses the console directly. The shell is
+job 0, on the first task's page (44; STACKTOP moved to 44BF). A job starts at KJOBRUN,
+which enters the program as SRET does with R6 -> KJRET, so the program's last SRET (or
+a stop) lands in KJEND: the result kept (`k_retval`), CONLOCK given back, the block out
+of the list, `[n] done` for a background job, and TCB_KEEP cleared so MTEXIT frees the
+page. The kernel's globals (the list, the foreground job, one key of typeahead, the list's
+lock) are at 0410-0415. A resource byte now holds its owner's TCB page (MTRESOURCE), so
+the kernel can tell who holds a lock.
+
+**Stopping, as built.** `kill n` and the stop key set the stop flag; the job ends at its
+next console call (KSAFE). `kill -9 n` ends a job that never calls the kernel: with
+interrupts off, its saved program counter (in its frame, kind 0 or 1) is moved to KJSTOP,
+so it ends itself as soon as it is switched in. It is refused while the job holds the
+DMA or loader lock (and, later, the file system's), and a job already in KJEND is left
+alone. The shell waits for a foreground job while polling the keyboard (O_BRKTEST):
+Ctrl-C asks it to stop, and a second later ends it with `kill -9`.
+
+**Stopping (R2.4, R6.3; open question 4), as first planned.** The stop key (Ctrl-C) and `kill` only set the
 job's stop flag. A job is stopped at its next **safe point**: entering or leaving a
 kernel call, or reading the console. FSLOCK is never held at a safe point, so a killed
 job never leaves the file system half-changed. Its open kernel files are closed (so their
@@ -180,10 +200,12 @@ ended. A job that never calls the kernel (a compute loop) cannot be stopped this
   foreground job reads the console; a background job reading a console handle gets end
   of file at once (R2.2). `o_input` and `o_inputl` are the line editor (backspace,
   length limit, Ctrl-C).
-- **Output.** A console handle writes with MTPUTC. Each `o_msg` and `o_inmsg` takes
-  CONLOCK for the whole string, and `o_type` of a carriage return or line feed ends a
-  line, so lines from different jobs do not mix (R2.3). **Background jobs may write to
-  the console** (open question 3, decided: as Unix allows; redirect to avoid it).
+- **Output.** A console handle writes with MTPUTC. A job takes CONLOCK at a line's
+  first character and gives it back at its line feed, when it reads the console (a
+  prompt has no line feed), and when it ends, so lines from different jobs do not mix
+  (R2.3). Typed characters are echoed under CONLOCK one at a time, after any line being
+  printed. **Background jobs may write to the console** (open question 3, decided: as
+  Unix allows; redirect to avoid it).
 - **Redirection (DK5).** `o_type`, `o_msg`, `o_inmsg`, `o_readkey` and `o_input` look at
   the calling task's handle. A file handle is a **kernel file**: a file descriptor and DTA
   that the kernel owns. **(own)** It lives in the job's own window pages (the loader

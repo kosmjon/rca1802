@@ -16,8 +16,9 @@
             EXTRN KNBREAD
             EXTRN KINPUT
             EXTRN KINPUTL
-            EXTRN MTPUTC
-            EXTRN MTPUTS
+            EXTRN KTYPE
+            EXTRN KMSG
+            EXTRN KBRKTEST
 ;
             ORG O_CLDBOOT
             LBR KCLDBOOT            ; O_CLDBOOT
@@ -36,8 +37,8 @@
             LBR KNOSUP              ; O_RMDIR
             LBR KNOSUP              ; O_RDLUMP
             LBR KNOSUP              ; O_WRLUMP
-            LBR MTPUTC              ; O_TYPE
-            LBR MTPUTS              ; O_MSG
+            LBR KTYPE               ; O_TYPE
+            LBR KMSG                ; O_MSG
             LBR KREADKEY            ; O_READKEY
             LBR KINPUT              ; O_INPUT
             LBR KNOSUP              ; O_PRTSTAT
@@ -51,10 +52,10 @@
             LBR KNOSUP              ; O_SETTOD
             LBR KINPUTL             ; O_INPUTL
             LBR KNOSUP              ; O_BOOT
-            LBR MTPUTC              ; O_TTY
+            LBR KTYPE               ; O_TTY
             LBR KNOSUP              ; O_SETBD
             LBR KNOSUP              ; O_INITCALL
-            LBR KNOSUP              ; O_BRKTEST
+            LBR KBRKTEST            ; O_BRKTEST
             LBR KNOSUP              ; O_DEVCTRL
             LBR KNOSUP              ; O_ALLOC
             LBR KNOSUP              ; O_DEALLOC

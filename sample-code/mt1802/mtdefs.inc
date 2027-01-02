@@ -24,7 +24,7 @@
 ;   4080-40FF  the loader's state: SEGPG
 ;   4100-41FF  segment table SEGFT (cleared at boot)
 ;   4200-43FF  function tables FTAREA
-;   4400-44FF  the first task's stack
+;   4400-44BF  the first task's stack; 44C0-44FF the kernel's job 0 block
 ;   4500-46FF  SECBUF: the loader's sector buffer
 ;   4700-77FF  page pool (task stacks): its map in page 47, then pages 48-77
 ;   7800-7FFF  reserved: the RAM copy of mbios (a later spec)
@@ -105,7 +105,8 @@ MTDATAEND   EQU 0x0600              ; boot clears MTDATA to here
 LDMAP       EQU 0x4000              ; the loader's page map (page-aligned); code ends below
 LDSTATE     EQU 0x4080              ; the loader's state
 SEGPG       EQU LDSTATE             ; a loaded segment's first page in the window, by segment
-STACKTOP    EQU 0x44FF              ; the first task's stack (its free byte)
+STACKTOP    EQU 0x44BF              ; the first task's stack (its free byte); 44C0-44FF is
+;                                   ; kept for the kernel's job 0 block (kernel.inc)
 SECBUF      EQU 0x4500              ; the loader's sector buffer (512 bytes, page-aligned)
 POOLBASE    EQU 0x4700              ; page pool: 4700-77FF (its map, then 48 pages)
 POOLLEN     EQU 0x3100

@@ -70,22 +70,34 @@ the design.
       backspace and Ctrl-C) and `o_cldboot` (restart). Test:
       `the_shell_boots_from_an_mtfs_disk_and_runs_its_built_ins`.
 
-- [ ] 3. Console and jobs (stage 3)
-  - [ ] 3.1 `MTGETC` (waiting with MTYIELD) and the line editor behind `o_input` and
+- [x] 3. Console and jobs (stage 3)
+  - [x] 3.1 `MTGETC` (waiting with MTYIELD) and the line editor behind `o_input` and
     `o_inputl` (backspace, length limit). (S)
     - _Requirements: 2.1_
-  - [ ] 3.2 The job block and job list (design section 4): numbers 1-255, the handles,
+    - Done in 2.4 (KREADKEY, KINPUTL); now through KPOLL's one-key typeahead.
+  - [x] 3.2 The job block and job list (design section 4): numbers 1-255, the handles,
     the foreground flag; the console calls (`o_type`, `o_msg`, `o_inmsg`, `o_readkey`,
     `o_input`, `o_brktest`) through the calling task's handles; CONLOCK per line;
     background console reads return end of file. (M)
     - _Requirements: 2.2, 2.3, 4.1, 4.4_
-  - [ ] 3.3 Built-in test jobs (in common memory for now) so the shell can start a job
+    - Done (design section 4, "As built"): the job block on the job's own page; the
+      list and the foreground job in the kernel's globals (0410); the handles console or
+      null; `o_readkey` at its input's end returns DF = 1, D = KEY_EOF (own). MTRESOURCE
+      now stores the owner's TCB page.
+  - [x] 3.3 Built-in test jobs (in common memory for now) so the shell can start a job
     in the foreground and with `&`; `wait`, `jobs`. Test: a background job printing while
     the foreground job reads keys. (M)
     - _Requirements: 4.3, 9.1_
-  - [ ] 3.4 Stopping: the stop flag, Ctrl-C for the foreground job, `kill` and `kill -9`,
+    - Done: `ticker`, `keys`, `spin` in the shell; `&`, `wait [n]`, `jobs`, `[n]` and
+      `[n] done`.
+  - [x] 3.4 Stopping: the stop flag, Ctrl-C for the foreground job, `kill` and `kill -9`,
     safe points, freeing a job's stack page and handles however it ends. (M)
     - _Requirements: 2.4, 4.3_
+    - Done: `kill -9` moves the job's saved program counter to KJSTOP (refused while it
+      holds the DMA or loader lock); the shell ends a foreground job a second after
+      Ctrl-C if it has not stopped. Test:
+      `jobs_run_in_the_foreground_and_the_background_and_can_be_stopped` (no line mixed,
+      kill, kill -9, Ctrl-C twice, a background read, every page back in the pool).
 
 - [ ] 4. File system, read (stage 4)
   - [ ] 4.1 The system buffer, FSLOCK, the LAT and directory reading, path parsing

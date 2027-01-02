@@ -1,22 +1,48 @@
 ; MTKERN.M18: the MT1802 kernel (MT1802 kernel spec). Its routines are reached through
-; the call table at 0300 (mtkcall.m18, kernel.inc). So far: the console calls (on the
-; console only: per-task handles come with the jobs), the restart, and the stub for
-; the calls not implemented yet.
+; the call table at 0300 (mtkcall.m18, kernel.inc), and the job routines also directly
+; by the shell, which is linked with it.
+;
+; Jobs (design section 4, task 3): a job is a task the kernel started on a page of its
+; own, with its job block at the page's top (kernel.inc, JB_*). The console calls go
+; through the calling job's handles: output to a console handle holds CONLOCK from a
+; line's first character to its line feed (or until the job reads the console), so
+; lines of different jobs never mix; only the foreground job (the shell when there is
+; none) reads the console, and any other job's read is at its end at once. A task that
+; is not a job uses the console directly.
+;
+; Stopping: the stop key (Ctrl-C, seen by KPOLL while a foreground job runs) and `kill`
+; set a job's stop flag; the job ends at its next console call (a safe point: it holds
+; no lock there). `kill -9` moves the job's saved program counter to KJSTOP, so it ends
+; as soon as it is switched in, refused while it holds the DMA or loader lock (a
+; resource byte holds its owner's TCB page).
 ;
             INCLUDE "mtdefs.inc"
             INCLUDE "kernel.inc"
 ;
             EXTRN MTYIELD
             EXTRN MTPUTC
+            EXTRN MTRESOURCE
+            EXTRN MTALLOC
+            EXTRN MTSTART
+            EXTRN MTEXIT
             EXTRN BOOT
 ;
             PUBLIC KNOSUP
             PUBLIC KCLDBOOT
+            PUBLIC KTYPE
+            PUBLIC KMSG
             PUBLIC KINMSG
             PUBLIC KREADKEY
             PUBLIC KNBREAD
             PUBLIC KINPUT
             PUBLIC KINPUTL
+            PUBLIC KBRKTEST
+            PUBLIC KJINIT
+            PUBLIC KJSTART
+            PUBLIC KJFIND
+            PUBLIC KJKILL
+            PUBLIC KJLIST
+            PUBLIC KDEC
 ;
             PROC KERNEL
 ;
@@ -39,7 +65,59 @@ KCLDBOOT:   BOOT:R0
             DIS                     ; X, P := 0, 0 from the next byte; IE := 0
             DB 0x00
 ;
-; KINMSG (O_INMSG): print the 0-terminated string that follows the call.
+; ---- Console output.
+;
+; KTYPE (O_TYPE, O_TTY): a character to the caller's standard output.
+; Entry:  D = the character
+; Exit:   D kept. A job asked to stop ends here instead
+; Uses:   M(R2)
+;
+KTYPE:      D:STK
+            R8,R9,RB:STK
+            R2:R9
+            R9+=7
+            (R9):R9.0               ; R9.0 = the character
+            @KPOLL
+            @KMYJOB
+            DF=1? //.put            ; not a job: straight out
+            @KSAFE
+            RB+=7                   ; JB_OUT
+            (RB)<>H_CONSOLE? //.done  ; H_NULL: dropped
+            RB-=3                   ; JB_FLAGS
+            (RB)&JF_CON:D=0? //{    ; a line's first character: the console is ours
+                CONLOCK:R8
+                RES_TAKE:D
+                @MTRESOURCE
+                (RB)|JF_CON:(RB)
+            }
+            R9.0:D
+            @MTPUTC
+            D=#0A? //{              ; the line's end: give the console back
+                (RB)&#FB:(RB)       ; ~JF_CON
+                CONLOCK:R8
+                RES_FREE:D
+                @MTRESOURCE
+            }
+            //.done
+.put:       R9.0:D
+            @MTPUTC
+.done:      STK:RB,R9,R8
+            STK:D
+            RETN
+;
+; KMSG (O_MSG): a 0-terminated string to the caller's standard output.
+; Entry:  RF -> the string
+; Exit:   RF -> past its 0, D = 0
+; Uses:   D
+;
+KMSG:       while //{
+                (RF++):D
+                D=0? //break
+                @KTYPE
+            }
+            RETN
+;
+; KINMSG (O_INMSG): the 0-terminated string after the call, to standard output.
 ; Entry:  R6 -> the string (the SCALL's return address)
 ; Exit:   returns after the string's 0, D = 0
 ; Uses:   D
@@ -47,36 +125,166 @@ KCLDBOOT:   BOOT:R0
 KINMSG:     while //{
                 (R6++):D
                 D=0? //break
+                @KTYPE
+            }
+            RETN
+;
+; KPUTI: the 0-terminated string after the call, straight to the console (the kernel's
+; own messages; the caller holds CONLOCK).
+; Entry:  R6 -> the string
+; Exit:   returns after the string's 0
+; Uses:   D
+;
+KPUTI:      while //{
+                (R6++):D
+                D=0? //break
                 @MTPUTC
             }
             RETN
 ;
-; KREADKEY (O_READKEY): wait for a key from the console, letting the other tasks run.
-; Entry:  -
-; Exit:   D = the key
-; Uses:   D, M(R2)
+; KDEC: a number (0-255) in decimal, straight to the console (the caller holds CONLOCK,
+; or is inside a line of its own output).
+; Entry:  D = the number
+; Exit:   D kept
+; Uses:   M(R2)
 ;
-KREADKEY:   while //{
-                INP P_UARTC         ; the status, in D and M(R2)
-                D&#01:D<>0? //break ; DA
-                @MTYIELD
-            }
-            INP P_UARTD
+KDEC:       D:STK                   ; (a push goes through D)
+            R7,R8:STK
+            R2:R8
+            R8+=5
+            (R8):R8.0               ; the number left
+            0:R8.1                  ; R8.1 = a digit has been printed
+            100:D
+            @KDIG
+            10:D
+            @KDIG
+            R8.0+'0':D
+            @MTPUTC
+            STK:R8,R7
+            STK:D
             RETN
 ;
-; KNBREAD (O_NBREAD): a key from the console if one is waiting. (own: Elf/OS leaves the
-; no-key result unspecified.)
+; KDIG: one decimal digit of KDEC.
+; Entry:  D = the digit's value (100 or 10), R8.0 = the number left, R8.1 = printed yet
+; Exit:   R8.0 = the rest, R8.1 = 1 if this digit was printed
+; Uses:   D, R7, M(R2)
+;
+KDIG:       D:R7.1                  ; the digit's value
+            0:R7.0                  ; the digit
+            while //{
+                R7.1:(R2)
+                R8.0-(RX):D
+                DF=0? //break       ; less than it
+                D:R8.0
+                R7.0+1:R7.0
+            }
+            R7.0:D<>0? //.print
+            R8.1:D=0? //.done       ; a leading zero
+.print:     1:R8.1
+            R7.0+'0':D
+            @MTPUTC
+.done:      RETN
+;
+; ---- Console input.
+;
+; KPOLL: look at the keyboard: a key waiting at the 1854 is read into KKEY (if KKEY is
+; free), except the stop key (Ctrl-C) while a foreground job runs, which sets that job's
+; stop flag instead.
+; Entry:  -
+; Exit:   -
+; Uses:   D, M(R2)
+;
+KPOLL:      R7,R8,R9,RB:STK
+            KKEY:R8
+            (R8)<>0? //.done        ; a key is waiting already
+            INP P_UARTC             ; the status, in D and M(R2)
+            D&#01:D=0? //.done      ; DA
+            INP P_UARTD
+            D:R7.0                  ; the key
+            D<>#03? //.keep
+            KFG:R9
+            (R9++):RB               ; RB -> the foreground job
+            RB.1:D=0? //.keep       ; none: the shell reads Ctrl-C itself
+            RB+=4                   ; JB_FLAGS
+            (RB)|JF_STOP:(RB)
+            //.done
+.keep:      R7.0:(R8)
+.done:      STK:RB,R9,R8,R7
+            RETN
+;
+; KREADKEY (O_READKEY): a key from the caller's standard input, letting the other tasks
+; run while it waits. A job reads the console only while it is the foreground job; any
+; other read is at its end at once. Reading the console ends the job's line of output
+; (the prompt before it), so the other jobs can print while it waits.
+; Entry:  -
+; Exit:   DF = 0: D = the key. DF = 1: D = KEY_EOF, the input's end. A job asked to stop
+;         ends here instead
+; Uses:   D, M(R2)
+;
+KREADKEY:   R2--                    ; the result's byte
+            R8,RB:STK
+            @KMYJOB
+            DF=0? //{
+                @KSAFE
+                RB+=6               ; JB_IN
+                (RB)<>H_CONSOLE? //.eof
+                RB-=6
+                @KISFG
+                DF=1? //.eof        ; in the background
+                @KCONREL
+            }
+            while //{
+                @KPOLL
+                KKEY:R8
+                (R8)<>0? //break
+                @MTYIELD
+                @KMYJOB
+                DF=0? //{
+                    @KSAFE
+                }
+            }
+            KKEY:R8
+            (R8):RB.0               ; the key, taken
+            0:(R8)
+            R2:R8
+            R8+=5
+            RB.0:(R8)               ; in the result's byte
+            STK:RB,R8
+            STK:D
+            0:DF
+            RETN
+.eof:       R2:R8
+            R8+=5
+            KEY_EOF:(R8)
+            STK:RB,R8
+            STK:D
+            1:DF
+            RETN
+;
+; KNBREAD (O_NBREAD): a key if one is waiting (the console only). (own: Elf/OS leaves
+; the no-key result unspecified.)
 ; Entry:  -
 ; Exit:   DF = 0: D = the key. DF = 1: no key
 ; Uses:   D, M(R2)
 ;
-KNBREAD:    INP P_UARTC
-            D&#01:D=0? //{
-                1:DF
-                RETN
-            }
-            INP P_UARTD
+KNBREAD:    R2--                    ; the result's byte
+            R8:STK
+            @KPOLL
+            KKEY:R8
+            (R8)=0? //.none
+            (R8):(R2)               ; the key, in the free byte
+            0:(R8)
+            R2:R8
+            (R8):D
+            R8+=3
+            D:(R8)                  ; in the result's byte
+            STK:R8
+            STK:D
             0:DF
+            RETN
+.none:      STK:R8
+            STK:D
+            1:DF
             RETN
 ;
 ; KINPUT (O_INPUT): KINPUTL with room for 255 characters.
@@ -90,12 +298,13 @@ KINPUT:     RC:STK
             STK:RC                  ; DF is kept
             RETN
 ;
-; KINPUTL (O_INPUTL): read a line from the console into a buffer, echoing it. Backspace
-; (08) and delete (7F) take back a character; other control keys are ignored; keys past
-; the room are ignored. The return key ends the line (not echoed, not stored).
+; KINPUTL (O_INPUTL): read a line from standard input into a buffer, echoing it.
+; Backspace (08) and delete (7F) take back a character; other control keys are
+; ignored; keys past the room are ignored. The return key ends the line (not echoed,
+; not stored).
 ; Entry:  RF -> the buffer, RC = its size (room for the terminating zero; 2 to 256)
-; Exit:   DF = 0: the line in the buffer, zero-terminated. DF = 1: Ctrl-C (the buffer
-;         holds an empty line). RF and RC kept
+; Exit:   DF = 0: the line in the buffer, zero-terminated. DF = 1: Ctrl-C or the
+;         input's end (the buffer holds an empty line). RF and RC kept
 ; Uses:   D
 ;
 KINPUTL:    RF,RC,RD:STK
@@ -107,6 +316,7 @@ KINPUTL:    RF,RC,RD:STK
             }
             while //{
                 @KREADKEY
+                DF=1? //.stop       ; the input's end
                 D:RD.1
                 D=#0D? //break      ; return: the end
                 RD.1:D=#03? //.stop ; Ctrl-C
@@ -117,13 +327,18 @@ KINPUTL:    RF,RC,RD:STK
                 RC.0-(RX):D=0? //continue  ; no room
                 RD.1:(RF++)
                 RD.1:D
-                @MTPUTC             ; the echo
+                @KECHO
                 RD.0+1:RD.0
                 //continue
 .back:          RD.0:D=0? //continue
                 RF--
                 RD.0-1:RD.0
-                @KINMSG 0x08, ' ', 0x08, 0
+                0x08:D
+                @KECHO
+                ' ':D
+                @KECHO
+                0x08:D
+                @KECHO
             }
             0:(RF)
             STK:RD,RC,RF
@@ -132,5 +347,474 @@ KINPUTL:    RF,RC,RD:STK
 .stop:      STK:RD,RC,RF
             0:(RF)                  ; an empty line
             1:DF
+            RETN
+;
+; KECHO: echo a typed character, between other jobs' lines (CONLOCK for the character).
+; Entry:  D = the character
+; Exit:   D kept
+; Uses:   M(R2)
+;
+KECHO:      D:STK
+            R8:STK
+            CONLOCK:R8
+            RES_TAKE:D
+            @MTRESOURCE
+            R2:R8
+            R8+=3
+            (R8):D                  ; the character
+            @MTPUTC
+            CONLOCK:R8
+            RES_FREE:D
+            @MTRESOURCE
+            STK:R8
+            STK:D
+            RETN
+;
+; KBRKTEST (O_BRKTEST): has the caller been asked to stop (the stop key, kill)?
+; Entry:  -
+; Exit:   DF = 1: yes
+; Uses:   DF
+;
+KBRKTEST:   D:STK
+            RB:STK
+            @KPOLL
+            @KMYJOB
+            DF=1? //.no
+            RB+=4                   ; JB_FLAGS
+            (RB)&JF_STOP:D=0? //.no
+            STK:RB
+            STK:D
+            1:DF
+            RETN
+.no:        STK:RB
+            STK:D
+            0:DF
+            RETN
+;
+; ---- Jobs.
+;
+; KMYJOB: the calling task's job block.
+; Entry:  -
+; Exit:   DF = 0: RB -> the job block. DF = 1: the task is not a job
+; Uses:   D, RB
+;
+KMYJOB:     MTCUR:RB
+            (RB):RB.1               ; the TCB's page
+            JBPAGE:RB.0
+            (RB++)<>'J'? //.no
+            (RB--)<>'B'? //.no
+            0:DF
+            RETN
+.no:        1:DF
+            RETN
+;
+; KSAFE: a safe point: a job asked to stop ends here.
+; Entry:  RB -> the job block
+; Exit:   (only if it goes on)
+; Uses:   D
+;
+KSAFE:      RB+=4                   ; JB_FLAGS
+            (RB)&JF_STOP:D<>0? //KJSTOP
+            RB-=4
+            RETN
+;
+; KCONREL: if the job holds CONLOCK (inside a line of output), give it back.
+; Entry:  RB -> the job block
+; Exit:   -
+; Uses:   D
+;
+KCONREL:    RB+=4                   ; JB_FLAGS
+            (RB)&JF_CON:D<>0? //{
+                (RB)&#FB:(RB)       ; ~JF_CON
+                R8:STK
+                CONLOCK:R8
+                RES_FREE:D
+                @MTRESOURCE
+                STK:R8
+            }
+            RB-=4
+            RETN
+;
+; KISFG: is a job the foreground job (the shell, job 0, when there is none)?
+; Entry:  RB -> the job block
+; Exit:   DF = 0: yes. DF = 1: no
+; Uses:   D, M(R2)
+;
+KISFG:      R8,R9:STK
+            KFG:R8
+            (R8++):R9               ; R9 -> the foreground job, or 0
+            R9.1:D<>0? //.cmp
+            RB:R8
+            R8+=2                   ; JB_NUM
+            (R8)=0? //.yes          ; no foreground job: the shell
+            //.no
+.cmp:       R9.1:(R2)
+            RB.1^(RX):D<>0? //.no
+            R9.0:(R2)
+            RB.0^(RX):D<>0? //.no
+.yes:       STK:R9,R8
+            0:DF
+            RETN
+.no:        STK:R9,R8
+            1:DF
+            RETN
+;
+; KJINIT: make the calling task job 0 (the shell): its job block on its page, no other
+; jobs, no foreground job, no key waiting.
+; Entry:  the caller's page's top 64 bytes free (the first task's: STACKTOP)
+; Exit:   -
+; Uses:   D, R8
+;
+KJINIT:     MTCUR:R8
+            (R8):R8.1
+            JBPAGE:R8.0             ; R8 -> the job block
+            'J':(R8++)
+            'B':(R8++)
+            0:(R8++)                ; JB_NUM: 0
+            1:(R8++)                ; JB_STATE: running
+            0:(R8++)*9              ; flags, result, the handles (console), next, entry
+            's':(R8++)
+            'h':(R8++)
+            'e':(R8++)
+            'l':(R8++)
+            'l':(R8++)
+            0:(R8)
+            KJOBS:R8
+            0:(R8++)*6              ; KJOBS, KFG, KKEY, KJLOCK
+            RETN
+;
+; KJSTART: start a job: a page from the pool, the job block and the argument line on
+; it, and a task that runs the program with RA -> its argument line (as Mini/DOS runs
+; a command). A foreground job holds the keyboard until it ends.
+; Entry:  D = JF_BG (a background job) or 0, R9 = the program's start, RA -> its name
+;         (ended by a space or 0), RB -> the argument line (0-terminated; 0: none)
+; Exit:   DF = 0: D = the job's number. DF = 1: D = E_NOSPACE (no page or no number)
+; Uses:   D, R7, R8, RC, RD
+;
+KJSTART:    D:RC.1                  ; RC.1 = the flags
+            R9,RA,RB:STK
+            KJLOCK:R8
+            RES_TAKE:D
+            @MTRESOURCE
+            ALC_TRY:D
+            @MTALLOC                ; R8.1 = the page
+            D<>0? //.full
+            R8.1:RD.1
+            JBPAGE:RD.0             ; RD -> the job block
+            @KJNEWNUM
+            D=0? //.nonum
+            D:RC.0                  ; RC.0 = the number
+            RD:R7
+            'J':(R7++)
+            'B':(R7++)
+            RC.0:(R7++)             ; JB_NUM
+            1:(R7++)                ; JB_STATE: running
+            RC.1:(R7++)             ; JB_FLAGS
+            0:(R7++)                ; JB_RET
+            RC.1&JF_BG:(R7++)       ; JB_IN: H_NULL (1) in the background, else H_CONSOLE
+            0:(R7++)*2              ; JB_OUT, JB_ERR: the console
+            KJOBS:R8
+            (R8++):(R7++)
+            (R8):(R7++)             ; JB_NEXT: the list's first block
+            R9:(R7++)               ; JB_ENTRY
+            RA:R8                   ; JB_NAME: up to a space or the end
+            JNAMELEN-1:R9.0
+            while //{
+                (R8):D
+                D=0? //break
+                D=' '? //break
+                (R8++):(R7++)
+                R9.0-1:R9.0
+                D=0? //break
+            }
+            0:(R7)
+            RD.1:R7.1
+            JARGS:R7.0              ; R7 -> the argument line
+            RB:R8
+            R8.1:D<>0? //{          ; a line given: up to 31 characters
+                JARGLEN-1:R9.0
+                while //{
+                    (R8++):D
+                    D=0? //break
+                    D:(R7++)
+                    R9.0-1:R9.0
+                    D=0? //break
+                }
+            }
+            0:(R7)
+            KJOBS:R8
+            RD:(R8++)               ; first in the list
+            RC.1&JF_BG:D=0? //{
+                KFG:R8
+                RD:(R8++)           ; the foreground job
+            }
+            KJLOCK:R8
+            RES_FREE:D
+            @MTRESOURCE
+            RD:R8                   ; the task: its parameter the job block,
+            KJOBRUN:R9
+            RD.1:RA.1
+            JARGS:RA.0              ; its stack below the argument line
+            JSLICE:D
+            @MTSTART
+            STK:RB,RA,R9
+            RC.0:D
+            0:DF
+            RETN
+.nonum:     RD.1:R8.1
+            ALC_FREE:D
+            @MTALLOC                ; the page back
+.full:      KJLOCK:R8
+            RES_FREE:D
+            @MTRESOURCE
+            STK:RB,RA,R9
+            E_NOSPACE:D
+            1:DF
+            RETN
+;
+; KJNEWNUM: the lowest job number no job has (KJLOCK held).
+; Entry:  -
+; Exit:   D = the number (1-255), or 0 if all are taken
+; Uses:   D, R7, R8, M(R2)
+;
+KJNEWNUM:   R9:STK
+            1:R7.0
+.try:       KJOBS:R8
+            (R8++):R9               ; R9 -> a job block, or 0
+.walk:      R9.1:D=0? //.free       ; the list's end: nobody has it
+            R9:R8
+            R8+=2                   ; JB_NUM
+            (R8):(R2)
+            R7.0^(RX):D=0? //.used
+            R8+=7                   ; JB_NEXT
+            (R8++):R9
+            //.walk
+.used:      R7.0+1:R7.0
+            D<>0? //.try
+            STK:R9                  ; all 255 taken
+            0:D
+            RETN
+.free:      STK:R9
+            R7.0:D
+            RETN
+;
+; KJOBRUN: a job's task (from MTSTART): run the program as SRET would, with R6 ->
+; KJRET, so the program's last SRET lands there.
+; Entry:  R8 -> the job block
+; Exit:   into the program with RA -> its argument line
+;
+KJOBRUN:    R8:RD
+            RD+=11                  ; JB_ENTRY
+            (RD++):R6               ; R6 = the program's start
+            R8.1:RA.1
+            JARGS:RA.0              ; RA -> the argument line
+            HIGH(KJRET):STK
+            LOW(KJRET):STK          ; popped into R6 by the SEP R5 below
+            R5:P                    ; SRET: R3 := R6 (the program), R6 := KJRET
+KJRET:      //KJEND                 ; the program returned: D = its result
+;
+; KJSTOP: a job asked to stop ends (from a safe point, or resumed here by kill -9).
+KJSTOP:     JKILLED:D
+;
+; KJEND: the job ends, on its own stack: its result kept, the console given back, the
+; block out of the list (and the foreground if it was), "[n] done" for a background
+; job, and its page freed by MTEXIT.
+; Entry:  D = the result
+; Exit:   into the next task (MTEXIT)
+;
+KJEND:      D:RC.0                  ; the result
+            @KMYJOB
+            DF=1? //MTEXIT          ; not a job: just end
+            RB:RD                   ; RD -> the job block
+            RD+=3                   ; JB_STATE
+            JS_ENDING:(RD)          ; kill -9 leaves it alone from here
+            RD+=2                   ; JB_RET
+            RC.0:(RD)
+            RD-=5
+            K_RETVAL:R8
+            RC.0:(R8)
+            @KCONREL
+            KJLOCK:R8
+            RES_TAKE:D
+            @MTRESOURCE
+            KJOBS:R7                ; R7 -> the link that names it
+.find:      R7:R8
+            (R8++):R9               ; R9 -> the block the link names
+            R9.1:D=0? //.gone       ; not in the list
+            R9.0:(R2)
+            RB.0^(RX):D<>0? //.next
+            R9.1:(R2)
+            RB.1^(RX):D<>0? //.next
+            RB:R8
+            R8+=9                   ; JB_NEXT
+            (R8++):R9
+            R9:(R7++)               ; the link names the next one
+            //.gone
+.next:      R9:R7
+            R7+=9                   ; its JB_NEXT
+            //.find
+.gone:      KFG:R8
+            (R8++):R9
+            R9.0:(R2)
+            RB.0^(RX):D<>0? //.notfg
+            R9.1:(R2)
+            RB.1^(RX):D<>0? //.notfg
+            KFG:R8
+            0:(R8++)*2              ; no foreground job
+.notfg:     KJLOCK:R8
+            RES_FREE:D
+            @MTRESOURCE
+            RD+=4                   ; JB_FLAGS
+            (RD)&JF_BG:D=0? //.quiet
+            CONLOCK:R8
+            RES_TAKE:D
+            @MTRESOURCE
+            @KPUTI '[', 0
+            RD-=2                   ; JB_NUM
+            (RD):D
+            @KDEC
+            @KPUTI '] done', 0x0D, 0x0A, 0
+            CONLOCK:R8
+            RES_FREE:D
+            @MTRESOURCE
+.quiet:     0:(RB)                  ; not a job block any more
+            MTCUR:R8
+            (R8++):R9               ; R9 -> the TCB
+            R9+=9                   ; TCB_KEEP
+            0:(R9)                  ; MTEXIT frees the page
+            //MTEXIT
+;
+; KJFIND: is there a job of this number?
+; Entry:  D = the number
+; Exit:   DF = 0: RB -> its job block. DF = 1: none
+; Uses:   D, R8, R9, RB
+;
+KJFIND:     D:RB.0
+            KJLOCK:R8
+            RES_TAKE:D
+            @MTRESOURCE
+            RB.0:D
+            @KJFINDL
+            KJLOCK:R8               ; (the frees keep DF)
+            RES_FREE:D
+            @MTRESOURCE
+            RETN
+;
+; KJFINDL: KJFIND with KJLOCK held.
+; Entry:  D = the number
+; Exit:   DF = 0: RB -> its job block. DF = 1: none
+; Uses:   D, R8, R9, RB, M(R2)
+;
+KJFINDL:    D:RB.0
+            KJOBS:R8
+            (R8++):R9
+            while //{
+                R9.1:D=0? //.none
+                R9:R8
+                R8+=2               ; JB_NUM
+                (R8):(R2)
+                RB.0^(RX):D=0? //.found
+                R8+=7               ; JB_NEXT
+                (R8++):R9
+            }
+.found:     R9:RB
+            0:DF
+            RETN
+.none:      1:DF
+            RETN
+;
+; KJKILL: stop a job: ask it (its stop flag: it ends at its next safe point), or end it
+; at once (its saved program counter moved to KJSTOP: it ends as soon as it is switched
+; in), which is refused while it holds the DMA or loader lock.
+; Entry:  D = the job's number, RC.0 = 0 ask, 1 at once
+; Exit:   DF = 0: done. DF = 1: D = E_NOTFOUND (no such job) or E_BUSY (holds a lock)
+; Uses:   D, R7, R8, R9, RB, M(R2)
+;
+KJKILL:     D:RB.1                  ; (KJFINDL takes it in D)
+            KJLOCK:R8
+            RES_TAKE:D
+            @MTRESOURCE
+            RB.1:D
+            @KJFINDL
+            DF=1? //.notfound
+            RC.0:D<>0? //.now
+            RB+=4                   ; JB_FLAGS
+            (RB)|JF_STOP:(RB)
+            //.done
+.now:       RB:R8
+            R8+=3                   ; JB_STATE
+            (R8)<>JS_RUNNING? //.done  ; ending already
+            DMALOCK:R8              ; its locks hold its TCB's page, the job's page
+            RB.1:(R2)
+            (R8)^(RX):D=0? //.busy
+            LOADLOCK:R8
+            (R8)^(RX):D=0? //.busy
+            RB.1:R8.1
+            JARGS-TCBLEN+2:R8.0     ; its TCB_SP (the TCB is below the argument line)
+            (R8++):R7               ; R7 = its saved stack: the frame from R7+1
+            SEX R3
+            DIS                     ; X, P := 2, 3; IE := 0 (no switch while it changes)
+            DB 0x23
+            (++R7):D                ; the frame's kind
+            D=0? //{
+                R7++                ; kind 0 (MTBREAK): R3 right after it
+            } else //{
+                R7+=17              ; kind 1: R3 after RF-RA, R9, R8 and R6
+            }
+            LOW(KJSTOP):(R7++)
+            HIGH(KJSTOP):(R7)
+            SEX R3
+            RET                     ; X, P := 2, 3; IE := 1
+            DB 0x23
+.done:      KJLOCK:R8
+            RES_FREE:D
+            @MTRESOURCE
+            0:DF
+            RETN
+.busy:      E_BUSY:RB.0
+            //.fail
+.notfound:  E_NOTFOUND:RB.0
+.fail:      KJLOCK:R8
+            RES_FREE:D
+            @MTRESOURCE
+            RB.0:D
+            1:DF
+            RETN
+;
+; KJLIST: the jobs, a line each: "  n  running  name" (" &" for a background job), the
+; shell first.
+; Entry:  -
+; Exit:   -
+; Uses:   D, R8, R9, RB, RF
+;
+KJLIST:     @KINMSG '  0  running  shell', 0x0D, 0x0A, 0
+            KJLOCK:R8
+            RES_TAKE:D
+            @MTRESOURCE
+            KJOBS:R8
+            (R8++):RB               ; RB -> a job block, or 0
+            while RB.1<>0? //{
+                @KINMSG '  ', 0
+                RB:R9
+                R9+=2               ; JB_NUM
+                (R9):D
+                @KDEC
+                @KINMSG '  running  ', 0
+                RB:RF
+                RF+=13              ; JB_NAME
+                @KMSG
+                RB:R9
+                R9+=4               ; JB_FLAGS
+                (R9)&JF_BG:D<>0? //{
+                    @KINMSG ' &', 0
+                }
+                @KINMSG 0x0D, 0x0A, 0
+                RB:R8
+                R8+=9               ; JB_NEXT
+                (R8++):RB
+            }
+            KJLOCK:R8
+            RES_FREE:D
+            @MTRESOURCE
             RETN
             ENDP
