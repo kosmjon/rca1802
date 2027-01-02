@@ -1,0 +1,136 @@
+; MTKERN.M18: the MT1802 kernel (MT1802 kernel spec). Its routines are reached through
+; the call table at 0300 (mtkcall.m18, kernel.inc). So far: the console calls (on the
+; console only: per-task handles come with the jobs), the restart, and the stub for
+; the calls not implemented yet.
+;
+            INCLUDE "mtdefs.inc"
+            INCLUDE "kernel.inc"
+;
+            EXTRN MTYIELD
+            EXTRN MTPUTC
+            EXTRN BOOT
+;
+            PUBLIC KNOSUP
+            PUBLIC KCLDBOOT
+            PUBLIC KINMSG
+            PUBLIC KREADKEY
+            PUBLIC KNBREAD
+            PUBLIC KINPUT
+            PUBLIC KINPUTL
+;
+            PROC KERNEL
+;
+; KNOSUP: a kernel call that is not implemented (yet).
+; Entry:  as for any kernel call
+; Exit:   DF = 1, D = E_NOTSUP. Every register kept
+; Uses:   D, DF
+;
+KNOSUP:     E_NOTSUP:D
+            1:DF
+            RETN
+;
+; KCLDBOOT (O_CLDBOOT): restart the system: into BOOT as RESET enters it (P = 0, X = 0,
+; interrupts off), which sets everything up again.
+; Entry:  as for any kernel call
+; Exit:   none
+;
+KCLDBOOT:   BOOT:R0
+            SEX R3
+            DIS                     ; X, P := 0, 0 from the next byte; IE := 0
+            DB 0x00
+;
+; KINMSG (O_INMSG): print the 0-terminated string that follows the call.
+; Entry:  R6 -> the string (the SCALL's return address)
+; Exit:   returns after the string's 0, D = 0
+; Uses:   D
+;
+KINMSG:     while //{
+                (R6++):D
+                D=0? //break
+                @MTPUTC
+            }
+            RETN
+;
+; KREADKEY (O_READKEY): wait for a key from the console, letting the other tasks run.
+; Entry:  -
+; Exit:   D = the key
+; Uses:   D, M(R2)
+;
+KREADKEY:   while //{
+                INP P_UARTC         ; the status, in D and M(R2)
+                D&#01:D<>0? //break ; DA
+                @MTYIELD
+            }
+            INP P_UARTD
+            RETN
+;
+; KNBREAD (O_NBREAD): a key from the console if one is waiting. (own: Elf/OS leaves the
+; no-key result unspecified.)
+; Entry:  -
+; Exit:   DF = 0: D = the key. DF = 1: no key
+; Uses:   D, M(R2)
+;
+KNBREAD:    INP P_UARTC
+            D&#01:D=0? //{
+                1:DF
+                RETN
+            }
+            INP P_UARTD
+            0:DF
+            RETN
+;
+; KINPUT (O_INPUT): KINPUTL with room for 255 characters.
+; Entry:  RF -> a buffer of 256 bytes
+; Exit:   as KINPUTL
+; Uses:   D
+;
+KINPUT:     RC:STK
+            256:RC
+            @KINPUTL
+            STK:RC                  ; DF is kept
+            RETN
+;
+; KINPUTL (O_INPUTL): read a line from the console into a buffer, echoing it. Backspace
+; (08) and delete (7F) take back a character; other control keys are ignored; keys past
+; the room are ignored. The return key ends the line (not echoed, not stored).
+; Entry:  RF -> the buffer, RC = its size (room for the terminating zero; 2 to 256)
+; Exit:   DF = 0: the line in the buffer, zero-terminated. DF = 1: Ctrl-C (the buffer
+;         holds an empty line). RF and RC kept
+; Uses:   D
+;
+KINPUTL:    RF,RC,RD:STK
+            0:RD                    ; RD.0 = the characters so far, RD.1 = the key
+            RC.1:D=0? //{
+                RC.0-1:RC.0         ; RC.0 = the most characters
+            } else //{
+                #FF:RC.0
+            }
+            while //{
+                @KREADKEY
+                D:RD.1
+                D=#0D? //break      ; return: the end
+                RD.1:D=#03? //.stop ; Ctrl-C
+                RD.1:D=#08? //.back
+                RD.1:D=#7F? //.back
+                RD.1:D<#20? //continue  ; another control key
+                RD.0:(R2)
+                RC.0-(RX):D=0? //continue  ; no room
+                RD.1:(RF++)
+                RD.1:D
+                @MTPUTC             ; the echo
+                RD.0+1:RD.0
+                //continue
+.back:          RD.0:D=0? //continue
+                RF--
+                RD.0-1:RD.0
+                @KINMSG 0x08, ' ', 0x08, 0
+            }
+            0:(RF)
+            STK:RD,RC,RF
+            0:DF
+            RETN
+.stop:      STK:RD,RC,RF
+            0:(RF)                  ; an empty line
+            1:DF
+            RETN
+            ENDP

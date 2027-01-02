@@ -35,25 +35,40 @@ the design.
       shared lump, a loop and a freed reserved lump), and `mtfs check`, `list` and `get`
       on the Mini/DOS disk.
 
-- [ ] 2. Memory map, call table and boot (stage 2)
-  - [ ] 2.1 The new map in `mtdefs.inc` (design section 1): code to 3FFF, fixed areas at
+- [x] 2. Memory map, call table and boot (stage 2)
+  - [x] 2.1 The new map in `mtdefs.inc` (design section 1): code to 3FFF, fixed areas at
     4000-46FF, the pool 4700-77FF. The build check moves to 4000. Every existing MT1802
     test passes unchanged. (M)
     - _Requirements: 1.1, 8.2_
-  - [ ] 2.2 `kernel.inc` for our system (the Elf/OS slot addresses and `k_` variables)
+    - Done: the pool is 48 pages (48-77). ldtest's RAM disk copy moved to 5000.
+  - [x] 2.2 `kernel.inc` for our system (the Elf/OS slot addresses and `k_` variables)
     and the call table module at 0300: every slot an `LBR` to a stub returning DF = 1;
     the kernel variables at 0400-04FF initialised (`k_ver`, `k_clkfreq`, ...). A test
     calls every slot. (S)
     - _Requirements: 1.2_
-  - [ ] 2.3 The boot loader in sector 0 (keeping the system data), stage 2 in sectors
+    - Done: `kernel.inc`, `mtkcall.m18` (ORG; linked before mtvec, or Link/02 places the
+      next PROC at 0481), `mtkern.m18` (KNOSUP: DF = 1, D = E_NOTSUP, our own code 12).
+      41 slots, 0300-0378, as Mini/DOS's kernel code has them (its published kernel.inc
+      differs above 0372). Test: `every_kernel_call_slot_answers_at_its_elf_os_address`.
+  - [x] 2.3 The boot loader in sector 0 (keeping the system data), stage 2 in sectors
     1-16, and a tool command that installs them into an image without touching its file
     system. Decide, from the measured size, whether stage 2 is the system image or a
     small reader of `/os/mt1802` (design section 8). Test: the Mini/ROM boots an `mtfs`
     image and a real Mini/DOS disk with our boot installed. (M)
     - _Requirements: 1.3_
-  - [ ] 2.4 The shell as job 0: a prompt, `o_input` (at first on the console only), and
+    - Done, one stage instead (design section 8, "As built"): `mtfsboot.m18` (242 bytes)
+      follows `/os/mt1802`'s lump chain. `mtdisk::elfs_write` (format, mkdir, put, sys)
+      and `mtfs format/mkdir/put/sys`, brought forward from 4.3. Tests: the ROM boots an
+      `mtfs` disk and a Mini/DOS-formatted disk; real Mini/DOS reads, checksums and copies
+      files on an `mtfs` disk (`mini_dos_reads_a_disk_mtfs_wrote`). `nmake` makes
+      `build\OS.IMG`.
+  - [x] 2.4 The shell as job 0: a prompt, `o_input` (at first on the console only), and
     the built-ins that need no files (`jobs`, `exit`). (S)
     - _Requirements: 6.3_
+    - Done: `mtshell.m18`; the kernel's console calls on the console only (`o_type`,
+      `o_tty`, `o_msg`, `o_inmsg`, `o_readkey`, `o_nbread`, `o_input`, `o_inputl` with
+      backspace and Ctrl-C) and `o_cldboot` (restart). Test:
+      `the_shell_boots_from_an_mtfs_disk_and_runs_its_built_ins`.
 
 - [ ] 3. Console and jobs (stage 3)
   - [ ] 3.1 `MTGETC` (waiting with MTYIELD) and the line editor behind `o_input` and
@@ -79,7 +94,7 @@ the design.
   - [ ] 4.2 `o_open` (read), `o_read`, `o_seek`, `o_close`, `o_opendir`, `o_chdir`, with
     the Elf/OS file descriptor, and the per-job current directory; the shell's `cd`. (L)
     - _Requirements: 3.1, 3.6, 4.4, 6.3_
-  - [ ] 4.3 `mtfs put` and `mtfs mkdir`, to build test images on the host. Tests of every
+  - [ ] 4.3 (`mtfs put` and `mtfs mkdir` were done in 2.3.) Tests of every
     read call and its errors, on `mtfs` images and on real Mini/DOS images; the same under
     the slow CF drive with two jobs reading. (M)
     - _Requirements: 3.5, 9.1, 9.2_

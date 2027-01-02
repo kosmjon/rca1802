@@ -14,6 +14,7 @@ TOOLS    = ..\..\emulator\target\release
 M18      = $(TOOLS)\mol1802.exe
 M18FLAGS = -r -l
 MTDISK   = $(TOOLS)\mtdisk.exe
+MTFS     = $(TOOLS)\mtfs.exe
 LNK      = c:\tools\link02.exe
 LDFLAGS  = -i -be -r -S
 B        = build
@@ -28,7 +29,7 @@ MTOBJS   = $(B)\mtvec.obj $(B)\mtsys.obj $(B)\mtcore.obj $(B)\mtserv.obj $(B)\mt
 .SUFFIXES: .m18 .obj
 
 all: $(B)\mtdemo.hex $(B)\mtstress.hex $(B)\mtcftest.hex $(B)\CARD.IMG $(B)\BRINGUP.IMG \
-     $(B)\OVDEMO.IMG
+     $(B)\OVDEMO.IMG $(B)\OS.IMG
 
 {.\}.m18{$(B)\}.obj:
 	@if not exist "$(B)" mkdir "$(B)"
@@ -129,6 +130,25 @@ $(B)\ovdemo.hex: $(MTOBJS) $(B)\ovdemo.obj
 $(B)\OVDEMO.IMG: $(B)\ovdemo.hex $(OV)\segs.stamp $(B)\mtboot0.bin
 	$(MTDISK) image ovdemo.def -b $(OV) -o $@ --boot $(B)\mtboot0.bin
 	$(MTDISK) check $@
+
+# The OS disk, build\OS.IMG (MT1802 kernel spec): an Elf/OS file system disk that the
+# Mini/ROM boots. mtkcall (the kernel's call table, ORG 0300) is linked before mtvec;
+# the system goes on the disk as /os/mt1802, and mtfsboot (linked alone, like
+# mtboot0) in sector 0.
+KOBJS    = $(B)\mtkern.obj $(B)\mtshell.obj
+
+$(B)\mtkcall.obj $(KOBJS): kernel.inc mtdefs.inc
+
+$(B)\mtos.hex: $(B)\mtkcall.obj $(MTOBJS) $(KOBJS)
+	$(LNK) $(LDFLAGS) -o $@ $(B)\mtkcall.obj $(MTOBJS) $(KOBJS)
+
+$(B)\mtfsboot.bin: $(B)\mtfsboot.obj
+	$(LNK) -b -be -r -o $@ $(B)\mtfsboot.obj
+
+$(B)\OS.IMG: $(B)\mtos.hex $(B)\mtfsboot.bin
+	$(MTFS) format $@ 1M
+	$(MTFS) sys $@ $(B)\mtfsboot.bin $(B)\mtos.hex
+	$(MTFS) check $@
 
 clean:
 	@if exist "$(B)" rmdir /s /q "$(B)"

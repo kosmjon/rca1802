@@ -250,17 +250,25 @@ directory Mini/DOS uses). Built-ins: `cd`, `jobs`, `wait [n]`, `kill [-9] n`, `e
 The OS disk is a file system disk, so the program disk's layout (catalog at LBA 1) does
 not apply. The Mini/ROM still loads sector 0 to 0100 and enters at 0106.
 
-1. Sector 0's first part is our boot loader; it keeps the system data (10Bh onwards)
-   intact, so the disk stays a valid Mini/DOS disk. It loads stage 2 from sectors 1-16
-   (outside the file system, where Elf/OS keeps its kernel).
-2. Stage 2 is the system image (Monitor, loader, kernel, file system, shell) if it fits
-   in 8K; otherwise stage 2 is a small read-only file system reader that loads
-   `/os/mt1802` and enters BOOT. (Decided in task 2 from the measured size.)
-3. BOOT runs as now (memory detection, pool, tick, the one-bank mode), mounts the CF card
-   and starts the shell.
+**As built (task 2.3): one stage, from a file.** The system is a file, `/os/mt1802`: an
+Elf/OS program (the 6-byte header: load 0300, size, entry BOOT) holding the image from
+0300. Sector 0's first bytes are the boot loader (`mtfsboot.m18`, 242 of the 248 bytes
+0100-01F7), with three parameters that `mtfs sys` writes at 01F8: the file's first
+lump, its load address and its entry. The loader follows the file's lump chain through
+the LAT, a lump (8 sectors) at a time, into memory from the load address less 6 (the
+header lands below 0300), then enters BOOT as RESET does (P = 0, X = 0, interrupts off).
+Its state is in page 01 (the 6 bytes before the entry and the parameters), because the
+ROM's `f_ideread` keeps few registers; its LAT buffer is at 7C00. It reads whole lumps,
+so the image must end below 6A00.
 
-A tool writes the boot loader and stage 2 into a disk image without touching its file
-system, the counterpart of Mini/DOS's `sys`.
+This replaces the plan above: no 8K limit, no sectors outside the file system, and the
+disk stays a valid Mini/DOS disk (the system data from 100 is never touched). Mini/DOS's
+own `sys` also boots from a file. If `/os/mt1802` is rewritten, `mtfs sys` runs again
+(the first lump may move).
+
+BOOT then runs as on the program disk (memory detection, pool, tick, the one-bank mode);
+its program-disk catalog read finds no "MTCD" at LBA 1 and goes on quietly. The kernel
+mounts the card in task 4.
 
 ## 9. Host tools and tests
 

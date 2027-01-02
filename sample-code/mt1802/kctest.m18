@@ -1,0 +1,68 @@
+; KCTEST.M18: the kernel call table test (MT1802 kernel spec, task 2.2). Calls every
+; slot the kernel does not implement yet (the 32 below; the console calls and
+; O_CLDBOOT are tested through the shell) as a program would (SCRT to the slot's
+; address) and records D and DF of each: two bytes a slot from K_RES. K_DONE is A5H at
+; the end.
+;
+            INCLUDE "mtdefs.inc"
+            INCLUDE "kernel.inc"
+;
+            PUBLIC APPMAIN
+;
+K_RES       EQU 0x6000              ; 32 slots x (D, DF), in a pool page nobody takes
+K_DONE      EQU APPDATA+0
+;
+; KTRY slot: call the slot, then store D and DF at (R9++).
+KTRY        MACRO SLOT
+            SEP R4
+            DW SLOT
+            STR R9
+            INC R9
+            LDI 0x00
+            SHLC
+            STR R9
+            INC R9
+            ENDM
+;
+            PROC APPMAIN
+;
+; APPMAIN: the first task, reached from BOOT.
+            K_RES:R9
+            KTRY O_WRMBOOT
+            KTRY O_OPEN
+            KTRY O_READ
+            KTRY O_WRITE
+            KTRY O_SEEK
+            KTRY O_CLOSE
+            KTRY O_OPENDIR
+            KTRY O_DELETE
+            KTRY O_RENAME
+            KTRY O_EXEC
+            KTRY O_MKDIR
+            KTRY O_CHDIR
+            KTRY O_RMDIR
+            KTRY O_RDLUMP
+            KTRY O_WRLUMP
+            KTRY O_PRTSTAT
+            KTRY O_PRINT
+            KTRY O_EXECBIN
+            KTRY O_SETDEF
+            KTRY O_KINIT
+            KTRY O_GETDEV
+            KTRY O_GETTOD
+            KTRY O_SETTOD
+            KTRY O_BOOT
+            KTRY O_SETBD
+            KTRY O_INITCALL
+            KTRY O_BRKTEST
+            KTRY O_DEVCTRL
+            KTRY O_ALLOC
+            KTRY O_DEALLOC
+            KTRY O_TERMCTRL
+            KTRY O_MEMCTRL
+            K_DONE:R7
+            #A5:(R7)
+            while //{               ; idle
+                @V_MTYIELD
+            }
+            ENDP

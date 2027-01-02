@@ -12,21 +12,21 @@
 ;   0030-004A  mbios variables, kept from the boot ROM's probe (MT1802 never writes them)
 ;   0080-00FF  the boot ROM's scratch and stack (boot only)
 ;   0100-02FF  the boot sector (boot only)
-;   0300-04FF  reserved: the kernel's Elf/OS call table and variables (a later spec)
+;   0300-03FF  the kernel's Elf/OS call table (kernel.inc); 0400-04FF its variables
 ;   0500-053F  jump table (mtvec: 3-byte LBR slots)
 ;   0540-057F  Monitor globals (cleared at boot)
 ;   0580-05FF  application globals (cleared at boot)
 ;   0600-      the linked PROCs, in link order: MTSYS (SCRT, interrupt handler, switch),
 ;              CORE0 (the core region, page-aligned), COREEND (page-aligned marker),
-;              MTSERV, BOOT, the application's modules
-;              up to 2FFF (the tests check the linked image ends below LDMAP)
-;   3000-307F  LDMAP: the loader's page map, 16 bytes per bank
-;   3080-30FF  the loader's state: SEGPG
-;   3100-31FF  segment table SEGFT (cleared at boot)
-;   3200-33FF  function tables FTAREA
-;   3400-34FF  the first task's stack
-;   3500-36FF  SECBUF: the loader's sector buffer
-;   3700-77FF  page pool (task stacks)
+;              MTSERV, BOOT, the kernel, the application's modules
+;              up to 3FFF (the tests check the linked image ends below LDMAP)
+;   4000-407F  LDMAP: the loader's page map, 16 bytes per bank
+;   4080-40FF  the loader's state: SEGPG
+;   4100-41FF  segment table SEGFT (cleared at boot)
+;   4200-43FF  function tables FTAREA
+;   4400-44FF  the first task's stack
+;   4500-46FF  SECBUF: the loader's sector buffer
+;   4700-77FF  page pool (task stacks): its map in page 47, then pages 48-77
 ;   7800-7FFF  reserved: the RAM copy of mbios (a later spec)
 ;   8000-FFFF  the bank card's window (segments)
 ;
@@ -102,13 +102,13 @@ APPDATA     EQU 0x0580              ; application globals
 MTDATAEND   EQU 0x0600              ; boot clears MTDATA to here
 ;
 ; Memory areas (see the map above).
-LDMAP       EQU 0x3000              ; the loader's page map (page-aligned); code ends below
-LDSTATE     EQU 0x3080              ; the loader's state
+LDMAP       EQU 0x4000              ; the loader's page map (page-aligned); code ends below
+LDSTATE     EQU 0x4080              ; the loader's state
 SEGPG       EQU LDSTATE             ; a loaded segment's first page in the window, by segment
-STACKTOP    EQU 0x34FF              ; the first task's stack (its free byte)
-SECBUF      EQU 0x3500              ; the loader's sector buffer (512 bytes, page-aligned)
-POOLBASE    EQU 0x3700              ; page pool: 3700-77FF
-POOLLEN     EQU 0x4100
+STACKTOP    EQU 0x44FF              ; the first task's stack (its free byte)
+SECBUF      EQU 0x4500              ; the loader's sector buffer (512 bytes, page-aligned)
+POOLBASE    EQU 0x4700              ; page pool: 4700-77FF (its map, then 48 pages)
+POOLLEN     EQU 0x3100
 ;
 ; Jump table (design 2.7). Programs call the Monitor through these slots. Slot numbers
 ; never change: new slots are added at the end (21 fit before MTDATA).
@@ -144,10 +144,10 @@ BANKON      EQU 0x80                ; enable bit: bank n is BANKON+n
 ;
 ; Segment table (design 3.3): one page. SEGFT+s holds the high byte of segment s's
 ; function table, SEGFT+80H+s the low byte. High byte 0 = absent.
-SEGFT       EQU 0x3100
+SEGFT       EQU 0x4100
 ; Function tables, filled from the bottom up by the loader: bank, n, n entry words.
-FTAREA      EQU 0x3200
-FTAREAEND   EQU 0x3400
+FTAREA      EQU 0x4200
+FTAREAEND   EQU 0x4400
 ;
 ; FCALL fn: a far call to function fn (high byte segment, low byte function number).
 ; Preserves D, R7-RD and RF; changes DF and RE.

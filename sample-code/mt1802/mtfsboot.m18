@@ -1,0 +1,118 @@
+; MTFSBOOT.M18: the boot loader of an MT1802 file system disk (MT1802 kernel spec,
+; design section 8; installed by `mtfs sys`). The Mini/ROM reads sector 0 to 0100 and
+; enters at 0106 with P = 3, R2 = its stack, R4 and R5 = its SCRT, R8.1 = E0H + the
+; drive. Sector 0's bytes from 100 up (0200-02FF here) are the file system's data, so
+; the loader and its parameters fit in 0100-01FF.
+;
+; It follows the system file's lump chain (/os/mt1802, an Elf/OS program: a 6-byte
+; header, then the image from its load address): each lump's 8 sectors straight into
+; memory from the load address less 6 (so the header lands below it, and the image at
+; its address), then the LAT sector that names the next lump, until the end of the
+; chain. Whole lumps are read, so up to 4K past the image is written: the image must
+; end below 6A00. Then into the system at its entry as RESET enters it: P = 0, X = 0,
+; interrupts off. A read error is printed with the ROM's f_inmsg, and it stops.
+;
+; The ROM's disk routine keeps few registers, so the state between reads is in memory,
+; all in this page: the 6 bytes before the entry (read already) and the parameters.
+;
+; mol1802 -r, then link02 -b -be -r alone; `mtfs sys` puts the binary (at most F8h
+; bytes) in sector 0 and the parameters at 01F8.
+;
+F_INMSG     EQU 0xFF66              ; ROM: print the 0-terminated string after the call
+F_IDEREAD   EQU 0xFF3C              ; ROM: read a sector: R8.1 = E0H + drive, R8.0:R7
+;                                   ; = LBA, RF = buffer; DF = 1 on an error
+LATFIRST    EQU 17                  ; the LAT's first sector
+LATBUF      EQU 0x7C00              ; a LAT sector (page-aligned; the image ends below)
+;
+; The parameters, written by `mtfs sys` (big-endian), and then the state.
+PFIRST      EQU 0x01F8              ; the system file's first lump; then the current one
+PLOAD       EQU 0x01FA              ; its load address; then the next sector's place
+PENTRY      EQU 0x01FC              ; its entry (BOOT)
+DRIVEV      EQU 0x0100              ; E0H + the boot drive
+CURLBA      EQU 0x0101              ; the next sector to read, 23:0 (3 bytes)
+CURLBA2     EQU 0x0103              ; its low byte
+;
+            ORG 0x0100
+            DB 'MT1802'             ; 0100-0105: the ROM enters at 0106
+;
+            PROC FSBOOT0
+;
+; FSBOOT0: entered by the boot ROM, at 0106.
+            SEX R2
+            DRIVEV:R9
+            R8.1:(R9)               ; the drive the ROM booted from
+            PLOAD:R9
+            (R9++):RB.1
+            (R9):RB.0
+            RB-=6                   ; the header goes below the load address
+            RB.0:(R9--)
+            RB.1:(R9)
+;
+; A lump: its 8 sectors, from sector 8 x the lump. (Its sectors' low 3 bits start at 0,
+; so the low byte of the LBA never carries within a lump.)
+LUMP:       PFIRST:R9
+            (R9++):RC.1
+            (R9):RC.0               ; RC = the lump
+            CURLBA:R9
+            RC.1>>5:(R9++)          ; LBA 23:16
+            RC.0>>5:(R2)
+            RC.1<<3|(RX):(R9++)     ; LBA 15:8
+            RC.0<<3:(R9)            ; LBA 7:0
+.sector:    PLOAD:R9
+            (R9++):RF.1
+            (R9):RF.0               ; RF = where this sector goes
+            @RDSEC
+            PLOAD:R9
+            (R9)+2:(R9)             ; the next one 512 on
+            CURLBA2:R9
+            (R9)&#07:D<>0? //.sector  ; until the LBA is a lump's first again
+;
+; The LAT sector that holds the lump's entry: 17 + the lump's high byte.
+            PFIRST:R9
+            (R9):RC.1
+            CURLBA:R9
+            0:(R9++)
+            RC.1+LATFIRST:(R2)
+            0:D
+            D+DF:(R9++)             ; LBA 15:8: the carry
+            (R2):(R9)               ; LBA 7:0
+            LATBUF:RF
+            @RDSEC
+            PFIRST+1:RA
+            (RA--)<<1:R9.0          ; R9 -> the entry: LATBUF + 2 x the low byte
+            HIGH(LATBUF):D
+            D+DF:R9.1
+            (R9++):(RA++)
+            (R9):(RA--)             ; the next lump. RA -> PFIRST
+            (RA++)<>#FE? //LUMP     ; FEFE: the end of the chain
+            (RA)<>#FE? //LUMP
+;
+; Into the system, as RESET enters it: R0 the program counter, X = 0, interrupts off.
+            PENTRY:RA
+            (RA++):R0.1
+            (RA):R0.0
+            SEX R3
+            DIS                     ; X, P := 0, 0 from the next byte; IE := 0
+            DB 0x00
+;
+; RDSEC: read sector CURLBA of the boot drive with the ROM, and step CURLBA's low byte.
+; A read error goes to ERROR.
+; Entry:  RF = the buffer
+; Exit:   the sector read
+; Uses:   D, R7, R8, R9, and whatever the ROM's f_ideread uses
+;
+RDSEC:      DRIVEV:R9
+            (R9++):R8.1             ; E0H + the drive
+            (R9++):R8.0             ; LBA 23:16
+            (R9++):R7.1
+            (R9):R7.0               ; LBA 15:0
+            (R9)+1:(R9)
+            @F_IDEREAD
+            SEX R2                  ; whatever the ROM left in X
+            DF=1? //ERROR
+            RETN
+;
+ERROR:      @F_INMSG 'BOOT ERROR',0x0D,0x0A,0
+HALT:       IDL
+            //HALT
+            ENDP

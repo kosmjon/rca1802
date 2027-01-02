@@ -49,17 +49,19 @@ const TRAPADR: u16 = 0x054F;
 const TRAPSEG: u16 = 0x0554;
 const DMALOCK: u16 = 0x0555;
 const APPDATA: u16 = 0x0580;
-/// Pages in the pool (POOLBASE 3700, POOLLEN 4100 in mtdefs.inc): the map takes
-/// 3700-3740, so the pages are 38-77.
-const POOL_PAGES: u8 = 0x77 - 0x38 + 1;
+/// Pages in the pool (POOLBASE 4700, POOLLEN 3100 in mtdefs.inc): the map takes
+/// page 47, so the pages are 48-77.
+const POOL_PAGES: u8 = 0x77 - 0x48 + 1;
 /// The linked code ends below this (LDMAP in mtdefs.inc, the first fixed area).
-const CODE_END: u16 = 0x3000;
+const CODE_END: u16 = 0x4000;
 /// Machine cycles per second at 4 MHz.
 const CPS: u64 = 500_000;
 /// The Monitor's modules, in link order (as in the makefile).
 const MONITOR: [&str; 7] = [
     "mtvec", "mtsys", "mtcore", "mtserv", "mtcf", "mtload", "mtboot",
 ];
+/// Modules with fixed addresses (ORG) below 0500, linked before mtvec.
+const ORG_MODULES: [&str; 1] = ["mtkcall"];
 
 fn link02() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("LINK02") {
@@ -183,8 +185,13 @@ fn build_mods(apps: &[&str], disk: Option<&str>, tag: &str) -> Option<Image> {
             }
         }
     }
+    // ORG modules go first, before mtvec: Link/02 places each PROC from where the module
+    // before it ended, and mtvec's jump table (0500) is the last fixed address below the
+    // PROCs, so the first PROC still aligns to 0600.
+    let (org, rest): (Vec<&str>, Vec<&str>) = apps.iter().partition(|a| ORG_MODULES.contains(a));
+    let order = org.into_iter().chain(MONITOR).chain(rest);
     let mut objs = Vec::new();
-    for m in MONITOR.iter().chain(apps) {
+    for m in order {
         objs.push(object(&dir, m));
     }
     let hex = dir.join("image.hex");
@@ -669,17 +676,17 @@ segment 02h SEG2 demand apart SEG1
   objects build\\seg2.obj
   functions S2_XOR S2_TASK S2_NOP
 ";
-const SEGFT: u16 = 0x3100;
-const FTAREA: u16 = 0x3200;
+const SEGFT: u16 = 0x4100;
+const FTAREA: u16 = 0x4200;
 const FTNEXT: u16 = 0x0552;
-const LDMAP: u16 = 0x3000;
-const SEGPG: u16 = 0x3080;
+const LDMAP: u16 = 0x4000;
+const SEGPG: u16 = 0x4080;
 const LOADLOCK: u16 = 0x0557;
 const BOOTSRC: u16 = 0x0559;
 const LDBANKS: u16 = 0x0558;
 const MTMEM: u16 = 0x0562;
 /// ldtest.m18's RAMDISK.
-const RAMDISK: u16 = 0x4000;
+const RAMDISK: u16 = 0x5000;
 
 /// A CF card holding `disk`, padded to whole sectors.
 fn attach_disk(m: &mut Machine, disk: &[u8]) {
@@ -695,7 +702,7 @@ fn the_loader_places_relocates_drops_and_reports() {
     let cat = mtdisk::image::Catalog::decode(&img.disk[512..]).unwrap();
     let mut m = machine(&img);
     attach_disk(&mut m, &img.disk);
-    // The RAM copy at 3000 (ldtest's RAMDISK), with SEG2's magic damaged.
+    // The RAM copy at 5000 (ldtest's RAMDISK), with SEG2's magic damaged.
     let mut ram = img.disk.clone();
     let seg2 = cat.entries.iter().find(|e| e.number == 2).unwrap();
     ram[seg2.lba as usize * 512] = b'X';
@@ -1059,7 +1066,8 @@ fn check_bringup(r: &[u8], console: &str, except: &[(usize, u8)]) {
     }
     let fails = except.iter().filter(|e| e.1 == 1).count() as u8;
     assert_eq!(r[10], fails, "failures");
-    assert!(r[13] >= 0x30, "pool pages tested: {:02X}", r[13]);
+    // 48 pool pages less the reserve of 6.
+    assert!(r[13] >= 0x28, "pool pages tested: {:02X}", r[13]);
     assert!(
         console.contains("HELLO FROM SEGMENT 3"),
         "console:\n{console}"
@@ -1208,6 +1216,242 @@ fn overlays_all_fit_in_bank_1_of_the_bank_card() {
             [0, 0x81, 0xA9, 2],
         ],
         "console:\n{console}"
+    );
+}
+
+/// The kernel's modules (MT1802 kernel spec), linked after the Monitor.
+const KERNEL: [&str; 2] = ["mtkern", "mtkcall"];
+
+#[test]
+fn every_kernel_call_slot_answers_at_its_elf_os_address() {
+    let mods: Vec<&str> = KERNEL.iter().copied().chain(["kctest"]).collect();
+    let Some(img) = build_mods(&mods, None, "kc") else {
+        return;
+    };
+    let mut m = machine_on(&img, "mini-exp.json");
+    run_until(&mut m, APPDATA, 0xA5, CPS);
+    assert_eq!(m.peek(APPDATA, 1)[0], 0xA5, "kctest finished");
+    // 41 slots, 0300-037A, each an LBR; each answers "not supported" for now.
+    let table = m.peek(0x0300, 41 * 3);
+    assert!(
+        table.chunks(3).all(|s| s[0] == 0xC0),
+        "every slot is an LBR: {table:02X?}"
+    );
+    // The 32 slots still stubs (kctest skips the console calls and O_CLDBOOT).
+    let res = m.peek(0x6000, 32 * 2);
+    for (i, r) in res.chunks(2).enumerate() {
+        assert_eq!(r, [12, 1], "stub {i}: D = E_NOTSUP, DF = 1");
+    }
+    assert_eq!(m.peek(0x0400, 3), [4, 3, 6], "K_VER");
+    assert_eq!(word(&m, 0x0470), 4000, "K_CLKFREQ");
+    assert_eq!(m.peek(0x047F, 2), b"/\0", "K_PATH");
+}
+
+/// The file system disk's boot loader (mtfsboot.m18), linked alone at 0100.
+fn fs_boot_loader(tag: &str) -> Option<Vec<u8>> {
+    let link = link02()?;
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../sample-code/mt1802");
+    let dir = std::env::temp_dir().join(format!("mt1802-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in ["mtfsboot.m18", "mtdefs.inc"] {
+        std::fs::copy(src.join(f), dir.join(f)).unwrap();
+    }
+    let obj = object(&dir, "mtfsboot");
+    let bin = dir.join("mtfsboot.bin");
+    run_tool(
+        Command::new(&link)
+            .args(["-b", "-be", "-r", "-o"])
+            .arg(&bin)
+            .arg(&obj),
+    );
+    let bytes = std::fs::read(&bin).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    Some(bytes)
+}
+
+/// A system that runs the demo (the Monitor, the kernel and demo.m18), as /os/mt1802.
+fn demo_system(tag: &str) -> Option<Vec<u8>> {
+    let mods: Vec<&str> = KERNEL.iter().copied().chain(["demo"]).collect();
+    let img = build_mods(&mods, None, tag)?;
+    Some(mtdisk::elfs_write::system_file(&img.hex, symbol(&img, "BOOT")).unwrap())
+}
+
+/// Boot `disk` with the Mini/ROM on the kit and run the demo to its end: the console.
+fn boot_demo(disk: &[u8]) -> Option<String> {
+    let mut m = rom_machine_on(disk, "mini-exp-rom.json")?;
+    let console = run_until(&mut m, APPDATA + 4, 0xA5, 20 * CPS);
+    assert_eq!(m.peek(APPDATA + 4, 1)[0], 0xA5, "the demo ran:\n{console}");
+    Some(console)
+}
+
+fn stamp() -> mtdisk::elfs_write::Stamp {
+    mtdisk::elfs_write::Stamp::new(2024, 5, 17, 13, 45, 50)
+}
+
+#[test]
+fn the_rom_boots_mt1802_from_an_mtfs_disk() {
+    let (Some(loader), Some(system)) = (fs_boot_loader("fsb1"), demo_system("fsd1")) else {
+        return;
+    };
+    assert!(
+        loader.len() <= mtdisk::elfs_write::BOOT_PARAMS,
+        "{} bytes",
+        loader.len()
+    );
+    eprintln!("the boot loader: {} bytes", loader.len());
+    let mut img = mtdisk::elfs_write::Image::format(2048, stamp()).unwrap();
+    img.put("/notes.txt", b"hello", 0).unwrap();
+    img.sys(&loader, &system).unwrap();
+    assert!(img.disk().check().is_empty());
+    let Some(console) = boot_demo(&img.bytes) else {
+        return;
+    };
+    assert!(
+        console.contains("Mini/ROM"),
+        "the ROM booted it:\n{console}"
+    );
+    assert!(
+        console.ends_with("ALL TASKS ENDED.\r\n"),
+        "console:\n{console}"
+    );
+}
+
+/// A blank 1 MB card formatted by real Mini/DOS (from the Mini/ROM's ROM disk, booted
+/// with IN held), with a directory on it.
+fn minidos_formatted_card() -> Option<Vec<u8>> {
+    let path = std::env::var_os("MINI_ROM").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reference/mini/mini.bin"),
+        PathBuf::from,
+    );
+    let rom = std::fs::read(&path).ok()?;
+    let mut m = Machine::new(Config::from_json(&preset("mini-rom.json")).unwrap()).unwrap();
+    m.load_rom("mini", (0x10000 - rom.len()) as u16, &rom)
+        .unwrap();
+    attach_disk(&mut m, &vec![0; 2048 * 512]);
+    m.press_in(true);
+    m.set_switch(Switch::Run, true);
+    let mut out = Vec::new();
+    let quiet = |m: &mut Machine, out: &mut Vec<u8>| {
+        let (mut idle, mut total) = (0u64, 0u64);
+        while idle < 2 * CPS && total < 400 * CPS {
+            let before = out.len();
+            total += m.run(50_000).cycles;
+            for e in m.events() {
+                if let Event::TermChar(c) = *e {
+                    out.push(c);
+                }
+            }
+            idle = if out.len() == before && m.term_pending() == 0 {
+                idle + 50_000
+            } else {
+                0
+            };
+        }
+    };
+    quiet(&mut m, &mut out);
+    m.press_in(false);
+    for line in ["boot rom", "format //1", "YES", "mkdir //1/keep"] {
+        m.term_paste(&format!("{line}\r"));
+        quiet(&mut m, &mut out);
+    }
+    let text = String::from_utf8_lossy(&out).into_owned();
+    assert!(text.contains("Fast formatting... Done."), "{text}");
+    let mut store = m.detach_ide().unwrap();
+    let mut bytes = vec![0u8; 2048 * 512];
+    for (lba, s) in bytes.chunks_mut(512).enumerate() {
+        let mut b = [0u8; 512];
+        store.read(lba as u64, &mut b).unwrap();
+        s.copy_from_slice(&b);
+    }
+    Some(bytes)
+}
+
+#[test]
+fn the_rom_boots_mt1802_from_a_mini_dos_disk_with_our_boot_installed() {
+    let (Some(loader), Some(system)) = (fs_boot_loader("fsb2"), demo_system("fsd2")) else {
+        return;
+    };
+    let Some(card) = minidos_formatted_card() else {
+        eprintln!("skipped: no Mini/ROM image");
+        return;
+    };
+    let mut img = mtdisk::elfs_write::Image::open(card, stamp()).unwrap();
+    img.sys(&loader, &system).unwrap();
+    let d = img.disk();
+    assert!(d.check().is_empty(), "{:?}", d.check());
+    assert!(
+        d.lookup("/keep").unwrap().is_dir(),
+        "Mini/DOS's directory is still there"
+    );
+    let Some(console) = boot_demo(&img.bytes) else {
+        return;
+    };
+    assert!(
+        console.ends_with("ALL TASKS ENDED.\r\n"),
+        "console:\n{console}"
+    );
+}
+
+/// Run until the console ends with `want` (or `cycles` pass); the new output.
+fn run_until_text(m: &mut Machine, want: &str, cycles: u64) -> String {
+    let (mut total, mut out) = (0u64, Vec::new());
+    while total < cycles && !out.ends_with(want.as_bytes()) {
+        total += m.run(5_000).cycles;
+        for e in m.events() {
+            if let Event::TermChar(c) = *e {
+                out.push(c);
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Type a line at the console, a key at a time, then run until the console ends with
+/// `want`: everything printed from the first key on.
+fn type_line(m: &mut Machine, line: &str, want: &str) -> String {
+    let mut out = String::new();
+    for b in line.bytes() {
+        m.term_key(b);
+        out.push_str(&run(m, CPS / 200));
+    }
+    if !out.ends_with(want) {
+        out.push_str(&run_until_text(m, want, 2 * CPS));
+    }
+    out
+}
+
+#[test]
+fn the_shell_boots_from_an_mtfs_disk_and_runs_its_built_ins() {
+    let Some(loader) = fs_boot_loader("fsb3") else {
+        return;
+    };
+    let mods: Vec<&str> = KERNEL.iter().copied().chain(["mtshell"]).collect();
+    let Some(img) = build_mods(&mods, None, "sh1") else {
+        return;
+    };
+    let system = mtdisk::elfs_write::system_file(&img.hex, symbol(&img, "BOOT")).unwrap();
+    let mut disk = mtdisk::elfs_write::Image::format(2048, stamp()).unwrap();
+    disk.sys(&loader, &system).unwrap();
+    let Some(mut m) = rom_machine_on(&disk.bytes, "mini-exp-rom.json") else {
+        return;
+    };
+    let mut console = run_until_text(&mut m, "\r\nMT1802\r\n> ", 20 * CPS);
+    assert!(console.ends_with("MT1802\r\n> "), "the banner:\n{console}");
+    console = type_line(&mut m, "  jobs\r", "> ");
+    assert_eq!(console, "  jobs\r\n  0  running  shell\r\n> ");
+    console = type_line(&mut m, "dir /bin\r", "> ");
+    assert_eq!(console, "dir /bin\r\ndir: not found\r\n> ");
+    // Backspace takes a character back; Ctrl-C drops the line.
+    console = type_line(&mut m, "jobx\x08s\r", "> ");
+    assert_eq!(console, "jobx\x08 \x08s\r\n  0  running  shell\r\n> ");
+    console = type_line(&mut m, "ex\x03", "> ");
+    assert_eq!(console, "ex^C\r\n> ");
+    // exit restarts the system: the banner again, with no ROM in between.
+    console = type_line(&mut m, "exit\r", "\r\nMT1802\r\n> ");
+    assert!(
+        console.ends_with("exit\r\n\r\nMT1802\r\n> ") && !console.contains("Mini/ROM"),
+        "{console:?}"
     );
 }
 

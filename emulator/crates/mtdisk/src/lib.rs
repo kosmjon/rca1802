@@ -13,6 +13,7 @@
 
 pub mod def;
 pub mod elfs;
+pub mod elfs_write;
 pub mod gen;
 pub mod image;
 pub mod link;

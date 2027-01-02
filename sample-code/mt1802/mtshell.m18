@@ -1,0 +1,79 @@
+; MTSHELL.M18: the MT1802 shell, job 0 (MT1802 kernel spec, design section 7; task 2.4).
+; It reads a command line with O_INPUTL and runs a built-in command; programs come with
+; task 5. It reaches the kernel only through the call table (kernel.inc), as a program
+; does.
+;
+; Built-ins:
+;   jobs    the jobs (so far only the shell)
+;   exit    restart the system (O_CLDBOOT)
+; Anything else: "name: not found".
+;
+            INCLUDE "mtdefs.inc"
+            INCLUDE "kernel.inc"
+;
+            PUBLIC APPMAIN
+;
+LINE        EQU APPDATA             ; the command line
+LINELEN     EQU 80                  ; its size, with the terminating zero
+;
+            PROC APPMAIN
+;
+; APPMAIN: the shell, the first task (reached from BOOT).
+            @O_INMSG 0x0D, 0x0A, 'MT1802', 0x0D, 0x0A, 0
+PROMPT:     @O_INMSG '> ', 0
+            LINE:RF
+            LINELEN:RC
+            @O_INPUTL
+            DF=1? //{
+                @O_INMSG '^C', 0x0D, 0x0A, 0
+                //PROMPT
+            }
+            @O_INMSG 0x0D, 0x0A, 0
+            LINE:RF
+            while (RF)=' '? //{     ; leading spaces
+                RF++
+            }
+            (RF)=0? //PROMPT        ; an empty line
+            WJOBS:RA
+            @MATCH
+            D=0? //{
+                @O_INMSG '  0  running  shell', 0x0D, 0x0A, 0
+                //PROMPT
+            }
+            WEXIT:RA
+            @MATCH
+            D=0? //{
+                @O_CLDBOOT
+            }
+            while //{               ; not found: its name, then why
+                (RF++):RB.0
+                D=0? //break
+                D=' '? //break
+                RB.0:D
+                @O_TYPE
+            }
+            @O_INMSG ': not found', 0x0D, 0x0A, 0
+            //PROMPT
+;
+WJOBS:      DB 'jobs', 0
+WEXIT:      DB 'exit', 0
+;
+; MATCH: does the word at RF (ended by a space or the line's end) equal a command name?
+; Entry:  RF -> the word, RA -> the name (0-terminated)
+; Exit:   D = 0 if they are equal. RF kept
+; Uses:   D, RA, RB, M(R2)
+;
+MATCH:      RF:RB
+            while //{
+                (RA++):D
+                D=0? //break        ; the name's end: the word must end here too
+                D:(R2)
+                (RB++)^(RX):D<>0? //.no
+            }
+            (RB)=0? //.yes
+            (RB)=' '? //.yes
+.no:        1:D
+            RETN
+.yes:       0:D
+            RETN
+            ENDP

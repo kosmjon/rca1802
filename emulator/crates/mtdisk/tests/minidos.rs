@@ -102,7 +102,13 @@ impl Console {
 
 /// Run `SCRIPT` on a blank card: the console and the card's bytes.
 fn reference_disk(m: &mut Machine) -> (String, Vec<u8>) {
-    m.attach_ide(Box::new(MemStore::blank(CARD_SECTORS).unwrap()))
+    run_script(m, vec![0; CARD_SECTORS * BLOCK_SIZE], SCRIPT)
+}
+
+/// Boot Mini/DOS from the ROM disk with `card` as drive 1 and type `script`: the console
+/// and the card's bytes afterwards.
+fn run_script(m: &mut Machine, card: Vec<u8>, script: &[&str]) -> (String, Vec<u8>) {
+    m.attach_ide(Box::new(MemStore::new(card).unwrap()))
         .unwrap();
     assert!(m.set_rtc_unix(RTC_UNIX), "the RTC");
     m.press_in(true);
@@ -113,7 +119,7 @@ fn reference_disk(m: &mut Machine) -> (String, Vec<u8>) {
     };
     assert!(con.run_until_quiet(m), "no utility prompt:\n{}", con.text());
     m.press_in(false);
-    for line in std::iter::once(&"boot rom").chain(SCRIPT) {
+    for line in std::iter::once(&"boot rom").chain(script) {
         m.term_paste(&format!("{line}\r"));
         assert!(con.run_until_quiet(m), "{line}:\n{}", con.text());
     }
@@ -327,4 +333,44 @@ fn mini_dos_disks_read_as_the_elfs_module_says() {
     mtfs(&["get", img, "/kernel", "kernel.bin"]);
     assert_eq!(std::fs::read(dir.join("kernel.bin")).unwrap(), kernel);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn mini_dos_reads_a_disk_mtfs_wrote() {
+    let Some(mut m) = machine() else { return };
+    let stamp = mtdisk::elfs_write::Stamp::new(2024, 5, 17, 13, 45, 50);
+    let mut img = mtdisk::elfs_write::Image::format(CARD_SECTORS, stamp).unwrap();
+    let big: Vec<u8> = (0..9000u32).map(|i| (i * 7 + i / 256) as u8).collect();
+    img.put("/big", &big, 0).unwrap();
+    img.put("/d/e/small", b"hello from mtfs\r\n", 0).unwrap();
+    let (console, after) = run_script(
+        &mut m,
+        img.bytes.clone(),
+        &[
+            "dir //1/",
+            "dir //1/d/e",
+            "crc //1/big",
+            "crc //1/d/e/small",
+            "type //1/d/e/small",
+            "copy //1/big //1/d/copy",
+            "free //1",
+        ],
+    );
+    eprintln!("{console}");
+    assert!(!console.contains("ERROR"), "an error:\n{console}");
+    assert!(
+        !console.contains("not found"),
+        "a file was not found:\n{console}"
+    );
+    let kermit = |d: &[u8]| crc16(d, 0x1021, 0x0000, true, 0x0000);
+    assert_eq!(crc_printed(&console, "//1/big"), kermit(&big));
+    assert_eq!(
+        crc_printed(&console, "//1/d/e/small"),
+        kermit(b"hello from mtfs\r\n")
+    );
+    assert!(console.contains("hello from mtfs"), "type printed it");
+    // Mini/DOS's copy on our disk, read back by us; the disk is still consistent.
+    let d = Disk::new(&after).unwrap();
+    assert_eq!(d.read(&d.lookup("/d/copy").unwrap()).unwrap(), big);
+    assert_eq!(d.check(), Vec::<String>::new());
 }

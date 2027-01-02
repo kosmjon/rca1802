@@ -1,0 +1,74 @@
+; MTKCALL.M18: the kernel's call table (0300-037A) and its variables (0400-04FF), at
+; their Elf/OS addresses (kernel.inc). ORG mode, never relocated; linked only into a
+; kernel build, and before mtvec: Link/02 places a PROC from where the module before it
+; ended, so a PROC linked after this module would land on 0481 and up. After it, mtvec's
+; jump table (0500) leaves the first PROC to align at 0600 as before.
+;
+; Every slot is an LBR into the kernel; a slot the kernel does not implement yet goes to
+; KNOSUP (DF = 1, D = E_NOTSUP).
+;
+            INCLUDE "kernel.inc"
+;
+            EXTRN KNOSUP
+            EXTRN KCLDBOOT
+            EXTRN KINMSG
+            EXTRN KREADKEY
+            EXTRN KNBREAD
+            EXTRN KINPUT
+            EXTRN KINPUTL
+            EXTRN MTPUTC
+            EXTRN MTPUTS
+;
+            ORG O_CLDBOOT
+            LBR KCLDBOOT            ; O_CLDBOOT
+            LBR KNOSUP              ; O_WRMBOOT
+            LBR KNOSUP              ; O_OPEN
+            LBR KNOSUP              ; O_READ
+            LBR KNOSUP              ; O_WRITE
+            LBR KNOSUP              ; O_SEEK
+            LBR KNOSUP              ; O_CLOSE
+            LBR KNOSUP              ; O_OPENDIR
+            LBR KNOSUP              ; O_DELETE
+            LBR KNOSUP              ; O_RENAME
+            LBR KNOSUP              ; O_EXEC
+            LBR KNOSUP              ; O_MKDIR
+            LBR KNOSUP              ; O_CHDIR
+            LBR KNOSUP              ; O_RMDIR
+            LBR KNOSUP              ; O_RDLUMP
+            LBR KNOSUP              ; O_WRLUMP
+            LBR MTPUTC              ; O_TYPE
+            LBR MTPUTS              ; O_MSG
+            LBR KREADKEY            ; O_READKEY
+            LBR KINPUT              ; O_INPUT
+            LBR KNOSUP              ; O_PRTSTAT
+            LBR KNOSUP              ; O_PRINT
+            LBR KNOSUP              ; O_EXECBIN
+            LBR KNOSUP              ; O_SETDEF
+            LBR KNOSUP              ; O_KINIT
+            LBR KINMSG              ; O_INMSG
+            LBR KNOSUP              ; O_GETDEV
+            LBR KNOSUP              ; O_GETTOD
+            LBR KNOSUP              ; O_SETTOD
+            LBR KINPUTL             ; O_INPUTL
+            LBR KNOSUP              ; O_BOOT
+            LBR MTPUTC              ; O_TTY
+            LBR KNOSUP              ; O_SETBD
+            LBR KNOSUP              ; O_INITCALL
+            LBR KNOSUP              ; O_BRKTEST
+            LBR KNOSUP              ; O_DEVCTRL
+            LBR KNOSUP              ; O_ALLOC
+            LBR KNOSUP              ; O_DEALLOC
+            LBR KNOSUP              ; O_TERMCTRL
+            LBR KNBREAD             ; O_NBREAD
+            LBR KNOSUP              ; O_MEMCTRL
+;
+; ---- The kernel variables that have a value before the first program runs.
+            ORG K_VER
+            DB 4, 3, 6              ; the Elf/OS 4 API, as Mini/DOS 4.3.6 has it
+            DW 1                    ; K_BUILD
+            DB 1, 1                 ; K_BMONTH, K_BDAY
+            DW 2025                 ; K_BYEAR
+            ORG K_CLKFREQ
+            DW 4000                 ; 4 MHz
+            ORG K_PATH
+            DB '/', 0               ; the root

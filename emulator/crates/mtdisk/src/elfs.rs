@@ -50,6 +50,14 @@ pub enum FsError {
     BadChain(String),
     NotFound(String),
     NotDir(String),
+    /// Writing: a file operation on a directory.
+    NotFile(String),
+    /// Writing: a name that is empty, too long, or has a `/`.
+    BadName(String),
+    /// Writing: no free lump.
+    NoSpace,
+    /// Writing: a size the format cannot hold.
+    BadSize(String),
 }
 
 impl fmt::Display for FsError {
@@ -59,6 +67,10 @@ impl fmt::Display for FsError {
             FsError::BadChain(s) => write!(f, "bad lump chain: {s}"),
             FsError::NotFound(s) => write!(f, "not found: {s}"),
             FsError::NotDir(s) => write!(f, "not a directory: {s}"),
+            FsError::NotFile(s) => write!(f, "a directory, not a file: {s}"),
+            FsError::BadName(s) => write!(f, "bad name: {s:?}"),
+            FsError::NoSpace => write!(f, "the disk is full"),
+            FsError::BadSize(s) => write!(f, "bad size: {s}"),
         }
     }
 }

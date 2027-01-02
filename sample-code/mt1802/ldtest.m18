@@ -12,7 +12,8 @@
 ;
             PUBLIC APPMAIN
 ;
-RAMDISK     EQU 0x4000              ; the disk copy (the Rust test puts it there)
+RAMDISK     EQU 0x5000              ; the disk copy (the Rust test puts it there, in pool
+;                                   ; pages the test never takes)
 T_LOAD1     EQU APPDATA+0           ; MTLOAD 1 (CF): 81H, 0
 T_ADD       EQU APPDATA+2           ; S1_ADD of 41H: 42H, its signature B1H
 T_LOAD2     EQU APPDATA+4           ; MTLOAD 2 (CF, apart SEG1): 82H, 0
