@@ -1,0 +1,123 @@
+# Tasks: MT1802 kernel (System 2)
+
+Requirements: `requirements.md`. Design: `design.md` (section numbers below). Sizes:
+S (a day or less), M (a few days), L (a week or more). Every task ends with the MT1802
+and tool tests passing (R8.2), the formatting rules followed, and a suggested commit.
+Where an Elf/OS interface or format gets in the way, DK6 applies: record the change in
+the design.
+
+- [ ] 1. Facts: the Elf/OS 4 format on real disks (stage 1)
+  - [ ] 1.1 A scripted emulator run of real Mini/DOS (from the Mini/ROM's ROM disk) that
+    formats a CF image and writes known files and directories: a small file, a file of
+    several lumps, a nested directory, a deleted file. Kept as a test fixture generator,
+    repeatable. (M)
+    - _Requirements: 3.5, 9.2_
+  - [ ] 1.2 Read those images by hand (a Rust test that dumps them) and confirm every
+    (verify) item of design section 3: sector 0's system data, the lump size, the LAT's
+    place and end mark, the directory entry fields, the flags, the error codes. Update the
+    design with what was found. (S)
+    - _Requirements: 3.1, 3.2_
+  - [ ] 1.3 `mtfs` read-only in the `mtdisk` crate: `mtfs list`, `mtfs get`, `mtfs check`
+    (the LAT against the directories), with tests on the 1.1 images. (M)
+    - _Requirements: 9.2_
+
+- [ ] 2. Memory map, call table and boot (stage 2)
+  - [ ] 2.1 The new map in `mtdefs.inc` (design section 1): code to 3FFF, fixed areas at
+    4000-46FF, the pool 4700-77FF. The build check moves to 4000. Every existing MT1802
+    test passes unchanged. (M)
+    - _Requirements: 1.1, 8.2_
+  - [ ] 2.2 `kernel.inc` for our system (the Elf/OS slot addresses and `k_` variables)
+    and the call table module at 0300: every slot an `LBR` to a stub returning DF = 1;
+    the kernel variables at 0400-04FF initialised (`k_ver`, `k_clkfreq`, ...). A test
+    calls every slot. (S)
+    - _Requirements: 1.2_
+  - [ ] 2.3 The boot loader in sector 0 (keeping the system data), stage 2 in sectors
+    1-16, and a tool command that installs them into an image without touching its file
+    system. Decide, from the measured size, whether stage 2 is the system image or a
+    small reader of `/os/mt1802` (design section 8). Test: the Mini/ROM boots an `mtfs`
+    image and a real Mini/DOS disk with our boot installed. (M)
+    - _Requirements: 1.3_
+  - [ ] 2.4 The shell as job 0: a prompt, `o_input` (at first on the console only), and
+    the built-ins that need no files (`jobs`, `exit`). (S)
+    - _Requirements: 6.3_
+
+- [ ] 3. Console and jobs (stage 3)
+  - [ ] 3.1 `MTGETC` (waiting with MTYIELD) and the line editor behind `o_input` and
+    `o_inputl` (backspace, length limit). (S)
+    - _Requirements: 2.1_
+  - [ ] 3.2 The job block and job list (design section 4): numbers 1-255, the handles,
+    the foreground flag; the console calls (`o_type`, `o_msg`, `o_inmsg`, `o_readkey`,
+    `o_input`, `o_brktest`) through the calling task's handles; CONLOCK per line;
+    background console reads return end of file. (M)
+    - _Requirements: 2.2, 2.3, 4.1, 4.4_
+  - [ ] 3.3 Built-in test jobs (in common memory for now) so the shell can start a job
+    in the foreground and with `&`; `wait`, `jobs`. Test: a background job printing while
+    the foreground job reads keys. (M)
+    - _Requirements: 4.3, 9.1_
+  - [ ] 3.4 Stopping: the stop flag, Ctrl-C for the foreground job, `kill` and `kill -9`,
+    safe points, freeing a job's stack page and handles however it ends. (M)
+    - _Requirements: 2.4, 4.3_
+
+- [ ] 4. File system, read (stage 4)
+  - [ ] 4.1 The system buffer, FSLOCK, the LAT and directory reading, path parsing
+    (absolute, relative, `//0/`). (M)
+    - _Requirements: 3.1, 3.4_
+  - [ ] 4.2 `o_open` (read), `o_read`, `o_seek`, `o_close`, `o_opendir`, `o_chdir`, with
+    the Elf/OS file descriptor, and the per-job current directory; the shell's `cd`. (L)
+    - _Requirements: 3.1, 3.6, 4.4, 6.3_
+  - [ ] 4.3 `mtfs put` and `mtfs mkdir`, to build test images on the host. Tests of every
+    read call and its errors, on `mtfs` images and on real Mini/DOS images; the same under
+    the slow CF drive with two jobs reading. (M)
+    - _Requirements: 3.5, 9.1, 9.2_
+  - [ ] 4.4 Measure the code size; if the kernel passes its budget, decide per the design's
+    size risk (a smaller pool, or the shell as a program). (S)
+    - _Requirements: 1.1_
+
+- [ ] 5. Programs (stage 5)
+  - [ ] 5.1 The program file (design 6.1) and `mtdisk prog` to build it from Link/02
+    objects; tests of the format. (M)
+    - _Requirements: 5.1_
+  - [ ] 5.2 The loader's file source (`SRC_FILE`), so MTLOAD's placement and relocation
+    load a program from a file into the window, with its job's extra pages reserved. (M)
+    - _Requirements: 5.2, 5.3_
+  - [ ] 5.3 `o_exec` and `o_execbin`: a job per program, RA = the argument line, the end by
+    return or `o_wrmboot` (`k_retval`), the pages freed; the shell runs programs by path
+    and from `/bin`, in the foreground and with `&`. (M)
+    - _Requirements: 4.3, 5.2, 5.4, 6.1, 6.2_
+  - [ ] 5.4 `o_alloc` and `o_dealloc` from the pool (with a contiguous run allocation in
+    MTALLOC), freed when the job ends. (S)
+    - _Requirements: 5.4_
+  - [ ] 5.5 The first ported command, `type`, with its licence header kept; a test that
+    runs it in the foreground and with `&` while another job uses the console. (S)
+    - _Requirements: 7.1, 7.3_
+
+- [ ] 6. File system, write, and redirection (stage 6)
+  - [ ] 6.1 `MTSECWR` (PIO, then DMA out), under DMALOCK, with timeouts; tests with a card
+    image and with the slow drive. (S)
+    - _Requirements: 3.3_
+  - [ ] 6.2 Writing: `o_open` with create and truncate, `o_write`, DTA write-back,
+    `o_close` updating the directory entry, lump allocation and freeing; `o_delete`,
+    `o_rename`, `o_mkdir`, `o_rmdir`. Errors: disk full, exists, read-only, not empty. (L)
+    - _Requirements: 3.2, 3.6_
+  - [ ] 6.3 Cross-checks: a disk our system wrote passes `mtfs check` and real Mini/DOS's
+    `dir` and `type`; two jobs writing different files at once leave a good disk. (M)
+    - _Requirements: 3.4, 3.5, 9.1_
+  - [ ] 6.4 Kernel files in the job's window pages and the shell's `<`, `>`, `>>`; tests of
+    `type <a`, `type a >b`, `type a >>b`, and of a background job with its output
+    redirected. (M)
+    - _Requirements: 4.1, 4.2, 6.1_
+
+- [ ] 7. Porting and documentation (stage 7)
+  - [ ] 7.1 Port `dir`, `copy`, `del`, `mkdir`, `rmdir` (their Mini/DOS names), each with
+    its licence header kept and a test. (L)
+    - _Requirements: 7.1, 7.3_
+  - [ ] 7.2 The porting note (what a command must not do, how to wrap and build it) and the
+    OS README (build, make a disk, boot it in the emulator and on the kit, run jobs). (S)
+    - _Requirements: 7.2, 9.3_
+
+- [ ] 8. Later: the bank card (R10)
+  - [ ] 8.1 The RAM copy of mbios at 7800 (no ROM disk), for the configuration where the
+    ROM is gone. (L)
+    - _Requirements: 10.1_
+  - [ ] 8.2 A bank per background job when the bank card is fitted. (M)
+    - _Requirements: 10.2_

@@ -134,7 +134,12 @@ memory (at the top of its stack page, below the TCB, so it is freed with the pag
 | `k_retval` | the program's exit code |
 | the stop flag | set by the stop key or `kill` |
 
-Up to 8 jobs, numbered as the shell shows them. The shell is job 0 and never ends.
+There is no fixed number of jobs: the job blocks are linked into a list (a head pointer
+in the kernel globals), and a job number is the lowest free one from 1 to 255, as the
+shell shows them. The shell is job 0 and never ends. What limits the jobs is memory: a
+stack page from the pool, the program's window pages, and 2 window pages per redirected
+stream. When one of them runs out, `o_exec` fails with `LD_NOROOM` (or the pool's
+error) and nothing else changes.
 
 **Stopping (R2.4, R6.3; open question 4).** The stop key (Ctrl-C) and `kill` only set the
 job's stop flag. A job is stopped at its next **safe point**: entering or leaving a
@@ -265,6 +270,9 @@ system, the counterpart of Mini/DOS's `sys`.
 
 ## Risks
 
+- **Memory per job.** With 48 pool pages and the 28K window on the kit, a handful of
+  small jobs fit at once; the shell's `jobs` and the "no room" error make the limit
+  visible rather than a fixed count.
 - **Size.** If the kernel and file system pass 8K, the pool shrinks below 48 pages or
   the shell moves into the window as a program. Measured at stage 4.
 - **Elf/OS details not in `kernel.inc`** (flags, reserved fields, drive handling). The

@@ -95,8 +95,9 @@ loader, its relocation, the CF driver and the one-bank mode.
 
 1. Every task has a handle table with standard input, output and error. A handle is the
    console, an open file, or empty.
-2. A file handle is in common memory and has its own position and buffer; at least 8 open
-   files in all, and 4 per job.
+2. A file handle has its own position and buffer. There is no fixed limit on jobs or open
+   files; memory is the limit, and running out is a clean error (at least 4 open files
+   per job must fit on the kit).
 3. A job is a program and its task. The shell starts jobs in the foreground (it waits) or
    in the background (`&`, it does not), and lists (`jobs`), waits for (`wait`) and
    stops (`kill`) them. A job's handles and memory are released when it ends, however
