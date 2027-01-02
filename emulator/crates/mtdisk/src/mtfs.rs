@@ -12,8 +12,11 @@ usage:
   mtfs format IMAGE SIZE          a new, empty file system (SIZE: 1M, 512K, or sectors)
   mtfs list   IMAGE [PATH]        a directory (default /): name, size, flags, date
   mtfs get    IMAGE PATH [OUT]    a file's bytes, to OUT (default: the file's name)
-  mtfs put    IMAGE FILE PATH [-x]
-                                  a file (and its directories); -x marks it executable
+  mtfs put    IMAGE FILE [PATH] [-x]
+                                  a file (and its directories), as cp places it: no
+                                  PATH puts it in /, a PATH ending in / or naming a
+                                  directory puts it there under FILE's name, any other
+                                  PATH is the new file's; -x marks it executable
   mtfs mkdir  IMAGE PATH          a directory (and those above it)
   mtfs sys    IMAGE LOADER.BIN SYSTEM.HEX [SYSTEM.SYM]
                                   make the image boot MT1802: SYSTEM.HEX (its entry,
@@ -61,6 +64,19 @@ fn change(path: &str, f: impl FnOnce(&mut Image) -> Result<(), String>) -> ExitC
     match std::fs::write(path, &img.bytes) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => fail(path, e),
+    }
+}
+
+/// Where `put` writes a host file called `name`, as `cp` decides: no PATH, the root; a
+/// PATH ending in `/` or naming a directory on the image, into it under `name`; any
+/// other PATH, that file.
+fn put_path(img: &Image, path: Option<&str>, name: &str) -> String {
+    let into = |dir: &str| format!("{}/{name}", dir.trim_end_matches('/'));
+    match path {
+        None => into(""),
+        Some(p) if p.ends_with('/') => into(p),
+        Some(p) if img.disk().lookup(p).is_ok_and(|e| e.is_dir()) => into(p),
+        Some(p) => p.to_string(),
     }
 }
 
@@ -120,22 +136,37 @@ fn main() -> ExitCode {
             }
         }
         ("mkdir", [image, path]) => change(image, |img| img.mkdir(path).map_err(|e| e.to_string())),
-        ("put", [image, file, path, flags @ ..]) if flags.len() <= 1 => {
-            let exec = match flags {
+        ("put", [image, file, more @ ..]) => {
+            let (flags, paths): (Vec<&String>, Vec<&String>) =
+                more.iter().partition(|a| a.starts_with('-'));
+            let exec = match flags.as_slice() {
                 [] => 0,
-                [f] if f == "-x" => FF_EXEC,
-                [f] => return usage(&format!("unknown option `{f}`")),
-                _ => unreachable!(),
+                [f] if *f == "-x" => FF_EXEC,
+                [f, ..] => return usage(&format!("unknown option `{f}`")),
+            };
+            let path = match paths.as_slice() {
+                [] => None,
+                [p] => Some(p.as_str()),
+                _ => return usage("put takes one PATH"),
+            };
+            let Some(name) = Path::new(file).file_name().and_then(|n| n.to_str()) else {
+                return fail(file, "no file name");
             };
             let data = match std::fs::read(file) {
                 Ok(d) => d,
                 Err(e) => return fail(file, e),
             };
-            change(image, |img| {
-                img.put(path, &data, exec)
+            let mut dest = String::new();
+            let code = change(image, |img| {
+                dest = put_path(img, path, name);
+                img.put(&dest, &data, exec)
                     .map(|_| ())
                     .map_err(|e| e.to_string())
-            })
+            });
+            if code == ExitCode::SUCCESS {
+                println!("{image}: {dest}, {} bytes", data.len());
+            }
+            code
         }
         ("sys", [image, loader, hex, sym @ ..]) if sym.len() <= 1 => {
             run_sys(image, loader, hex, sym.first())

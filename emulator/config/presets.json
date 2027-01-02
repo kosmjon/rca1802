@@ -30,6 +30,16 @@
     "description": "A 1802/Mini built from real cards (Processor, Expander-RTC, CDP1854 serial, Compact Flash) plus the bank card with shadow ROM. Programs load into the low 32 KB RAM and run from 0000. Ports: 1 bank latch, 2 and 3 CF, 3 RTC (group 1), 5 group register, 6 and 7 serial. See docs/mini-hardware.md."
   },
   {
+    "file": "mini-exp.json",
+    "label": "1802/Mini + Expander RAM high",
+    "description": "A 1802/Mini built from the real kits only (Processor, Expander-RTC, CDP1854 serial, Compact Flash), no bank card. The Expander card's 32 KB RAM is jumpered to the high half, one block, disabled at reset: software switches it on (RTC port, 81h) and it covers 8000-FFFF. Programs load into the low 32 KB RAM and run from 0000. Ports: 2 and 3 CF, 3 RTC (group 1; bit 7 of an OUT there is the expansion-memory switch), 5 group register, 6 and 7 serial. See docs/mini-hardware.md."
+  },
+  {
+    "file": "mini-exp-rom.json",
+    "label": "1802/Mini + Expander RAM high (ROM at 8000)",
+    "description": "The same cards as the 1802/Mini + Expander RAM high preset, with the Processor card's reset mirror on: after reset the ROM in the high socket shows at 0000 until the first read at or above 8000, as on the card. Load the Mini/ROM image at 8000 first. The Expander RAM is disabled at reset, so the ROM boots; switching it on (RTC port, 81h) covers the ROM, so switch it from code running below 8000."
+  },
+  {
     "file": "mini-rom.json",
     "label": "1802/Mini + bank card (ROM at 8000)",
     "description": "The same cards as the 1802/Mini preset, with the Processor card's reset mirror on: after reset the ROM in the high socket shows at 0000 until the first read at or above 8000, as on the card. Load the Mini/ROM image at 8000 first. The bank card replaces the ROM in the window when it is switched on, so switch it on from code running below 8000."
