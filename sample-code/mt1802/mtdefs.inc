@@ -24,9 +24,10 @@
 ;   4080-40FF  the loader's state: SEGPG
 ;   4100-41FF  segment table SEGFT (cleared at boot)
 ;   4200-43FF  function tables FTAREA
-;   4400-44BF  the first task's stack; 44C0-44FF the kernel's job 0 block
+;   4400-449F  the first task's stack; 44A0-44FF the kernel's job 0
 ;   4500-46FF  SECBUF: the loader's sector buffer
-;   4700-77FF  page pool (task stacks): its map in page 47, then pages 48-77
+;   4700-49FF  FSAREA: the kernel's file system (its sector buffer, path, state)
+;   4A00-77FF  page pool (task stacks): its map in page 4A, then pages 4B-77
 ;   7800-7FFF  reserved: the RAM copy of mbios (a later spec)
 ;   8000-FFFF  the bank card's window (segments)
 ;
@@ -105,11 +106,12 @@ MTDATAEND   EQU 0x0600              ; boot clears MTDATA to here
 LDMAP       EQU 0x4000              ; the loader's page map (page-aligned); code ends below
 LDSTATE     EQU 0x4080              ; the loader's state
 SEGPG       EQU LDSTATE             ; a loaded segment's first page in the window, by segment
-STACKTOP    EQU 0x44BF              ; the first task's stack (its free byte); 44C0-44FF is
-;                                   ; kept for the kernel's job 0 block (kernel.inc)
+STACKTOP    EQU 0x449F              ; the first task's stack (its free byte); 44A0-44FF is
+;                                   ; kept for the kernel's job 0 (kernel.inc)
 SECBUF      EQU 0x4500              ; the loader's sector buffer (512 bytes, page-aligned)
-POOLBASE    EQU 0x4700              ; page pool: 4700-77FF (its map, then 48 pages)
-POOLLEN     EQU 0x3100
+FSAREA      EQU 0x4700              ; the kernel's file system: 4700-49FF (kernel.inc)
+POOLBASE    EQU 0x4A00              ; page pool: 4A00-77FF (its map, then 45 pages)
+POOLLEN     EQU 0x2E00
 ;
 ; Jump table (design 2.7). Programs call the Monitor through these slots. Slot numbers
 ; never change: new slots are added at the end (21 fit before MTDATA).

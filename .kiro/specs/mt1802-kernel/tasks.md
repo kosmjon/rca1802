@@ -99,20 +99,27 @@ the design.
       `jobs_run_in_the_foreground_and_the_background_and_can_be_stopped` (no line mixed,
       kill, kill -9, Ctrl-C twice, a background read, every page back in the pool).
 
-- [ ] 4. File system, read (stage 4)
-  - [ ] 4.1 The system buffer, FSLOCK, the LAT and directory reading, path parsing
+- [x] 4. File system, read (stage 4)
+  - [x] 4.1 The system buffer, FSLOCK, the LAT and directory reading, path parsing
     (absolute, relative, `//0/`). (M)
     - _Requirements: 3.1, 3.4_
-  - [ ] 4.2 `o_open` (read), `o_read`, `o_seek`, `o_close`, `o_opendir`, `o_chdir`, with
+    - Done: `mtkfs.m18`, FSAREA 4700-49FF (the pool is now 4A00-77FF, 45 pages); `.`
+      and `..` too.
+  - [x] 4.2 `o_open` (read), `o_read`, `o_seek`, `o_close`, `o_opendir`, `o_chdir`, with
     the Elf/OS file descriptor, and the per-job current directory; the shell's `cd`. (L)
     - _Requirements: 3.1, 3.6, 4.4, 6.3_
-  - [ ] 4.3 (`mtfs put` and `mtfs mkdir` were done in 2.3.) Tests of every
+    - Done: the current directory in the job's page (JPATH); test jobs `cat` and `ls`.
+  - [x] 4.3 (`mtfs put` and `mtfs mkdir` were done in 2.3.) Tests of every
     read call and its errors, on `mtfs` images and on real Mini/DOS images; the same under
     the slow CF drive with two jobs reading. (M)
     - _Requirements: 3.5, 9.1, 9.2_
-  - [ ] 4.4 Measure the code size; if the kernel passes its budget, decide per the design's
+    - Done: `fstest.m18` (50 steps) on an `mtfs` disk, a Mini/DOS-written card and a
+      slow drive; the shell's `cd`/`ls`/`cat`; two `cat` jobs on a slow drive.
+  - [x] 4.4 Measure the code size; if the kernel passes its budget, decide per the design's
     size risk (a smaller pool, or the shell as a program). (S)
     - _Requirements: 1.1_
+    - Done: the image ends at 30AC (kernel 2077, file system 2389, shell 1241 bytes);
+      no change needed.
 
 - [ ] 5. Programs (stage 5)
   - [ ] 5.1 The program file (design 6.1) and `mtdisk prog` to build it from Link/02

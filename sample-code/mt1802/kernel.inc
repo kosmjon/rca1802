@@ -80,12 +80,14 @@ KJLOCK      EQU 0x0415              ; resource byte: the job list
 ;
 ; ---- (own) Jobs (design section 4). A job is a task started by the kernel on a page of
 ; its own: its job block in the last 32 bytes, its argument line in the 32 below, its
-; stack (and TCB) below that. The shell is job 0, on the first task's page (44). The
+; current directory in the 32 below that, its stack (and TCB) below them. The shell is job 0, on the first task's page (44). The
 ; kernel finds the calling task's job from the page MTCUR points at ("JB" marks it).
 JBPAGE      EQU 0xE0                ; the job block's offset in the page
-JARGS       EQU 0xC0                ; the argument line's offset (31 characters and a 0);
-;                                   ; also the stack top
+JARGS       EQU 0xC0                ; the argument line's offset (31 characters and a 0)
 JARGLEN     EQU 32
+JPATH       EQU 0xA0                ; (own) the current directory: an absolute path, "/" or
+JPATHLEN    EQU 32                  ; "/a/b" (31 characters and a 0)
+JSTACK      EQU 0xA0                ; the stack's top (the TCB is just below)
 JNAMELEN    EQU 19                  ; the name, with its 0
 ; Job block fields (offsets from the block; the code steps a pointer by these numbers).
 JB_MAGIC    EQU 0                   ; 2 bytes: 'J', 'B'
@@ -109,6 +111,53 @@ H_NULL      EQU 1                   ; nothing (input: end of file at once; outpu
 JSLICE      EQU 2                   ; a job's time slice, in ticks
 JKILLED     EQU 0xFF                ; a stopped job's D
 ;
+; ---- The file system (design section 3). Its state is in FSAREA (mtdefs.inc), used
+; only while FSLOCK is held.
+FSBUF       EQU FSAREA+0x000        ; 512 bytes: the system buffer (sector 0, LAT and
+;                                   ; directory sectors; page-aligned)
+FSPATH      EQU FSAREA+0x200        ; 64 bytes: the path being resolved (page-aligned)
+ENTBUF      EQU FSAREA+0x240        ; 32 bytes: the directory entry found
+FSSEC       EQU FSAREA+0x260        ; 3 bytes: the sector in FSBUF (FFFFFF: none)
+FSLOCK      EQU FSAREA+0x263        ; resource byte: the file system
+ENTLOC      EQU FSAREA+0x264        ; 5 bytes: where ENTBUF's entry is: its sector (3),
+;                                   ; its offset in the sector (2)
+FSNEXT      EQU FSAREA+0x269        ; 2 bytes: a directory's next lump (FSSCAN)
+FSLMP       EQU FSAREA+0x26B        ; 2 bytes: the lump FSSCAN is in
+FSTGT       EQU FSAREA+0x26D        ; 4 bytes: a seek's target
+FSOFS       EQU FSAREA+0x271        ; 4 bytes: a seek's offset
+FSTMP       EQU FSAREA+0x275        ; 4 bytes: a number to add (FSADD4)
+FSOFLG      EQU FSAREA+0x279        ; O_OPEN's flags, across the path's lookup
+LATSEC      EQU 17                  ; the LAT's first sector
+SYSROOT     EQU 0x012C              ; the master directory's entry, in sector 0
+;
+; The file descriptor (Elf/OS 4): the program's 19 bytes, with its DTA (512 bytes) at
+; the address in FD_DTA, which the program sets before it opens the file. The DTA holds
+; the sector the position is in (FD_SEC), as in Mini/DOS.
+FD_OFF      EQU 0                   ; 4 bytes: the position in the file
+FD_DTA      EQU 4                   ; 2 bytes: the DTA's address
+FD_EOF      EQU 6                   ; 2 bytes: the bytes in the file's last lump
+FD_FLAGS    EQU 8                   ; FDF_*
+FD_DIRSEC   EQU 9                   ; 4 bytes: the directory entry's sector (drive, 23:0)
+FD_DIROFF   EQU 13                  ; 2 bytes: its offset in that sector
+FD_SEC      EQU 15                  ; 4 bytes: the sector in the DTA (drive, 23:0)
+FD_LEN      EQU 19
+; FD_FLAGS bits, as Mini/DOS has them (the 20-80 bits are the entry's FF_DIR, FF_EXEC
+; and FF_WRITE, shifted up 5).
+FDF_DIRTY   EQU 0x01                ; the DTA has been written to (task 6)
+FDF_LAST    EQU 0x04                ; the DTA's lump is the file's last
+FDF_OPEN    EQU 0x08
+FDF_WRITTEN EQU 0x10                ; the file has been written (task 6)
+FDF_DIR     EQU 0x20                ; a directory
+FDF_EXEC    EQU 0x40                ; executable
+FDF_WP      EQU 0x80                ; write-protected
+; O_OPEN's flags (R7.0).
+OF_CREATE   EQU 0x01
+OF_TRUNC    EQU 0x02
+OF_APPEND   EQU 0x04
+OF_EXEC     EQU 0x08                ; executables only
+OF_DIRS     EQU 0x10                ; directories too
+OF_DIRONLY  EQU 0x80                ; (own, O_OPENDIR) a directory only
+;
 ; Error codes (D with DF = 1).
 E_EXISTS    EQU 1                   ; it exists already
 E_NOTFOUND  EQU 2                   ; not found
@@ -123,6 +172,8 @@ E_INVNAME   EQU 10                  ; a bad name
 E_NOTOPEN   EQU 11                  ; the file is not open
 E_NOTSUP    EQU 12                  ; (own) this call is not supported (yet)
 E_BUSY      EQU 13                  ; (own) the job holds a resource: kill -9 refused
+E_RANGE     EQU 14                  ; (own) a seek before the file's start, past its last
+;                                   ; lump, or with an unknown whence
 KEY_EOF     EQU 0x04                ; (own) O_READKEY's D, with DF = 1, at the end of its
 ;                                   ; input (Ctrl-D)
 ;

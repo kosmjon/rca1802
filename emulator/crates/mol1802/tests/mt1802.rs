@@ -49,9 +49,9 @@ const TRAPADR: u16 = 0x054F;
 const TRAPSEG: u16 = 0x0554;
 const DMALOCK: u16 = 0x0555;
 const APPDATA: u16 = 0x0580;
-/// Pages in the pool (POOLBASE 4700, POOLLEN 3100 in mtdefs.inc): the map takes
-/// page 47, so the pages are 48-77.
-const POOL_PAGES: u8 = 0x77 - 0x48 + 1;
+/// Pages in the pool (POOLBASE 4A00, POOLLEN 2E00 in mtdefs.inc): the map takes
+/// page 4A, so the pages are 4B-77.
+const POOL_PAGES: u8 = 0x77 - 0x4B + 1;
 /// The linked code ends below this (LDMAP in mtdefs.inc, the first fixed area).
 const CODE_END: u16 = 0x4000;
 /// Machine cycles per second at 4 MHz.
@@ -597,8 +597,13 @@ fn cf_without_a_card_reports_no_card() {
 
 /// mini.json with a slow CF drive: busy `us` microseconds after each command.
 fn slow_cf(us: u32) -> String {
+    slow_cf_on("mini.json", us)
+}
+
+/// A preset with a slow CF drive.
+fn slow_cf_on(file: &str, us: u32) -> String {
     let fast = "\"cf\": { \"ports\": 2, \"group\": 0, \"ef\": null, \"interrupt\": false }";
-    let json = preset("mini.json");
+    let json = preset(file);
     assert!(json.contains(fast), "the preset's cf entry changed shape");
     json.replace(
         fast,
@@ -1066,8 +1071,8 @@ fn check_bringup(r: &[u8], console: &str, except: &[(usize, u8)]) {
     }
     let fails = except.iter().filter(|e| e.1 == 1).count() as u8;
     assert_eq!(r[10], fails, "failures");
-    // 48 pool pages less the reserve of 6.
-    assert!(r[13] >= 0x28, "pool pages tested: {:02X}", r[13]);
+    // 45 pool pages less the reserve of 6.
+    assert!(r[13] >= 0x27, "pool pages tested: {:02X}", r[13]);
     assert!(
         console.contains("HELLO FROM SEGMENT 3"),
         "console:\n{console}"
@@ -1220,7 +1225,7 @@ fn overlays_all_fit_in_bank_1_of_the_bank_card() {
 }
 
 /// The kernel's modules (MT1802 kernel spec), linked after the Monitor.
-const KERNEL: [&str; 2] = ["mtkern", "mtkcall"];
+const KERNEL: [&str; 3] = ["mtkern", "mtkfs", "mtkcall"];
 
 #[test]
 fn every_kernel_call_slot_answers_at_its_elf_os_address() {
@@ -1237,8 +1242,9 @@ fn every_kernel_call_slot_answers_at_its_elf_os_address() {
         table.chunks(3).all(|s| s[0] == 0xC0),
         "every slot is an LBR: {table:02X?}"
     );
-    // The 31 slots still stubs (kctest skips the console calls, O_BRKTEST and O_CLDBOOT).
-    let res = m.peek(0x6000, 31 * 2);
+    // The 25 slots still stubs (kctest skips the console calls, O_BRKTEST, O_CLDBOOT and
+    // the file system's calls).
+    let res = m.peek(0x6000, 25 * 2);
     for (i, r) in res.chunks(2).enumerate() {
         assert_eq!(r, [12, 1], "stub {i}: D = E_NOTSUP, DF = 1");
     }
@@ -1318,8 +1324,8 @@ fn the_rom_boots_mt1802_from_an_mtfs_disk() {
 }
 
 /// A blank 1 MB card formatted by real Mini/DOS (from the Mini/ROM's ROM disk, booted
-/// with IN held), with a directory on it.
-fn minidos_formatted_card() -> Option<Vec<u8>> {
+/// with IN held), with a directory on it, then Mini/DOS's `more` command lines.
+fn minidos_formatted_card(more: &[&str]) -> Option<Vec<u8>> {
     let path = std::env::var_os("MINI_ROM").map_or_else(
         || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reference/mini/mini.bin"),
         PathBuf::from,
@@ -1329,12 +1335,17 @@ fn minidos_formatted_card() -> Option<Vec<u8>> {
     m.load_rom("mini", (0x10000 - rom.len()) as u16, &rom)
         .unwrap();
     attach_disk(&mut m, &vec![0; 2048 * 512]);
+    // The clock at 2024-05-17 13:45:10, as the mtdisk reference disk test sets it.
+    assert!(m.set_rtc_unix(1_715_953_510), "the RTC");
     m.press_in(true);
     m.set_switch(Switch::Run, true);
     let mut out = Vec::new();
     let quiet = |m: &mut Machine, out: &mut Vec<u8>| {
+        // Quiet for 2 s at a prompt (the ROM's "> ", Mini/DOS's ": "), however long a
+        // command takes.
         let (mut idle, mut total) = (0u64, 0u64);
-        while idle < 2 * CPS && total < 400 * CPS {
+        let prompt = |out: &[u8]| out.ends_with(b": ") || out.ends_with(b"> ");
+        while (idle < 2 * CPS || !prompt(out)) && total < 400 * CPS {
             let before = out.len();
             total += m.run(50_000).cycles;
             for e in m.events() {
@@ -1351,7 +1362,10 @@ fn minidos_formatted_card() -> Option<Vec<u8>> {
     };
     quiet(&mut m, &mut out);
     m.press_in(false);
-    for line in ["boot rom", "format //1", "YES", "mkdir //1/keep"] {
+    for line in ["boot rom", "format //1", "YES", "mkdir //1/keep"]
+        .iter()
+        .chain(more)
+    {
         m.term_paste(&format!("{line}\r"));
         quiet(&mut m, &mut out);
     }
@@ -1372,7 +1386,7 @@ fn the_rom_boots_mt1802_from_a_mini_dos_disk_with_our_boot_installed() {
     let (Some(loader), Some(system)) = (fs_boot_loader("fsb2"), demo_system("fsd2")) else {
         return;
     };
-    let Some(card) = minidos_formatted_card() else {
+    let Some(card) = minidos_formatted_card(&[]) else {
         eprintln!("skipped: no Mini/ROM image");
         return;
     };
@@ -1457,13 +1471,23 @@ fn the_shell_boots_from_an_mtfs_disk_and_runs_its_built_ins() {
 
 /// The shell booted by the Mini/ROM from an mtfs disk on the kit, at its first prompt.
 fn shell_machine(tag: &str) -> Option<Machine> {
+    shell_machine_with(tag, &preset("mini-exp-rom.json"), |_| {})
+}
+
+/// As [`shell_machine`], on a machine's JSON, with `fill` putting files on the disk.
+fn shell_machine_with(
+    tag: &str,
+    json: &str,
+    fill: impl FnOnce(&mut mtdisk::elfs_write::Image),
+) -> Option<Machine> {
     let loader = fs_boot_loader(&format!("{tag}b"))?;
     let mods: Vec<&str> = KERNEL.iter().copied().chain(["mtshell"]).collect();
     let img = build_mods(&mods, None, tag)?;
     let system = mtdisk::elfs_write::system_file(&img.hex, symbol(&img, "BOOT")).unwrap();
     let mut disk = mtdisk::elfs_write::Image::format(2048, stamp()).unwrap();
+    fill(&mut disk);
     disk.sys(&loader, &system).unwrap();
-    let mut m = rom_machine_on(&disk.bytes, "mini-exp-rom.json")?;
+    let mut m = rom_machine_json(&disk.bytes, json)?;
     let console = run_until_text(&mut m, "\r\nMT1802\r\n> ", 20 * CPS);
     assert!(console.ends_with("MT1802\r\n> "), "the banner:\n{console}");
     Some(m)
@@ -1565,6 +1589,288 @@ fn jobs_run_in_the_foreground_and_the_background_and_can_be_stopped() {
     assert_eq!(m.peek(0x0410, 4), [0; 4], "no jobs, no foreground job");
 }
 
+/// fstest.m18's files (its header lists them).
+const HELLO: &[u8] = b"hello, world\n";
+fn big_bin() -> Vec<u8> {
+    (0..10_000u32).map(|i| (i * 7 + i / 251) as u8).collect()
+}
+fn full_bin() -> Vec<u8> {
+    (0..4096u32).map(|i| (i ^ (i >> 8) ^ 0x5A) as u8).collect()
+}
+
+/// Put fstest.m18's files on `img` (the directories /d1/d2 too, unless they are there).
+fn put_fs_test_files(img: &mut mtdisk::elfs_write::Image) {
+    img.put("/hello.txt", HELLO, 0).unwrap();
+    img.put("/big.bin", &big_bin(), 0).unwrap();
+    img.put("/full.bin", &full_bin(), 0).unwrap();
+    img.put("/d1/d2/deep.txt", b"deep", 0).unwrap();
+}
+
+/// fstest.m18's addresses.
+const T_RES: u16 = 0x9300;
+const T_BUF: u16 = 0x9600;
+const T_CWD: u16 = 0x9700;
+const T_DIR: u16 = 0x9800;
+const T_FULL: u16 = 0x8000;
+const T_BIG: u16 = 0xA000;
+const T_KBUF: u16 = 0xC800;
+const T_STEPS: usize = 50;
+
+/// Run fstest.m18 (loaded straight into RAM on the kit) with `disk` on the card, on
+/// `json`: the machine and its records (D, DF, RC, R8:R7 after each step).
+fn run_fstest(disk: &[u8], json: &str, tag: &str) -> Option<(Machine, Vec<[u8; 8]>)> {
+    let mods: Vec<&str> = KERNEL.iter().copied().chain(["fstest"]).collect();
+    let img = build_mods(&mods, None, tag)?;
+    let mut m = machine_json(&img, json);
+    attach_disk(&mut m, disk);
+    let console = run_until(&mut m, APPDATA, 0xA5, 60 * CPS);
+    assert_eq!(m.peek(APPDATA, 1)[0], 0xA5, "fstest finished:\n{console}");
+    let recs = m
+        .peek(T_RES, T_STEPS * 8)
+        .chunks(8)
+        .map(|c| c.try_into().unwrap())
+        .collect();
+    Some((m, recs))
+}
+
+/// fstest.m18's results, with `kernel` the bytes of its /kernel.
+fn check_fstest(m: &Machine, r: &[[u8; 8]], kernel: &[u8]) {
+    let show = |i: usize| format!("step {i}: {:02X?}", r[i]);
+    let rc = |i: usize| usize::from(u16::from_be_bytes([r[i][2], r[i][3]]));
+    let pos = |i: usize| u32::from_be_bytes([r[i][4], r[i][5], r[i][6], r[i][7]]);
+    let ok = |i: usize| assert_eq!(r[i][..2], [0, 0], "{}: done", show(i));
+    let err = |i: usize, e: u8| assert_eq!(r[i][..2], [e, 1], "{}: error {e}", show(i));
+    let read = |i: usize, n: usize| {
+        ok(i);
+        assert_eq!(rc(i), n, "{}: {n} bytes", show(i));
+    };
+    let (big, full) = (big_bin(), full_bin());
+    // hello.txt: all of it, then the end; then closed.
+    ok(0);
+    read(1, HELLO.len());
+    assert_eq!(m.peek(T_BUF, HELLO.len()), HELLO);
+    read(2, 0);
+    ok(3);
+    err(4, 11);
+    err(5, 11);
+    // Opening what is not there, or not a file.
+    err(6, 2); // /nothere
+    err(7, 3); // /hello.txt/x
+    err(8, 4); // /d1 without OF_DIRS
+    ok(9); // with it
+    err(10, 3); // O_OPENDIR on a file
+    err(11, 12); // OF_TRUNC: writing comes later
+    err(12, 2); // drive 1
+    err(13, 10); // a 20-character name
+                 // big.bin: three lumps, whole; then seeks from the start, the end and the position.
+    ok(14);
+    read(15, big.len());
+    assert!(m.peek(T_BIG, big.len()) == big, "big.bin's bytes");
+    read(16, 0);
+    assert_eq!((r[17][..2].to_vec(), pos(17)), (vec![0, 0], 5000));
+    read(18, 10);
+    assert_eq!(m.peek(T_BUF + 0x10, 10), big[5000..5010]);
+    assert_eq!((r[19][..2].to_vec(), pos(19)), (vec![0, 0], 9980));
+    read(20, 20);
+    assert_eq!(m.peek(T_BUF + 0x20, 20), big[9980..]);
+    assert_eq!(pos(21), 4090);
+    assert_eq!((r[22][..2].to_vec(), pos(22)), (vec![0, 0], 4100));
+    read(23, 4);
+    assert_eq!(m.peek(T_BUF + 0x40, 4), big[4100..4104]);
+    err(24, 14); // past the last lump
+    err(25, 14); // before the start
+    err(26, 14); // whence 3
+                 // full.bin: one full lump (EOF 4096); its end is a position.
+    ok(27);
+    read(28, 4096);
+    assert!(m.peek(T_FULL, 4096) == full, "full.bin's bytes");
+    read(29, 0);
+    assert_eq!((r[30][..2].to_vec(), pos(30)), (vec![0, 0], 4096));
+    read(31, 0);
+    assert_eq!(pos(32), 4095);
+    read(33, 1);
+    assert_eq!(m.peek(T_BUF + 0x50, 1), full[4095..]);
+    // The current directory: relative paths, ".", "..", "//", and copying it out.
+    ok(34);
+    ok(35);
+    assert_eq!(m.peek(T_CWD, 4), b"/d1\0");
+    ok(36);
+    read(37, 4);
+    assert_eq!(m.peek(T_BUF + 0x60, 4), b"deep");
+    ok(38);
+    ok(39);
+    assert_eq!(m.peek(T_CWD + 0x20, 2), b"/\0");
+    ok(40);
+    ok(41); // ../../hello.txt from /d1/d2
+    err(42, 3);
+    err(43, 2);
+    ok(44);
+    assert_eq!(
+        m.peek(T_CWD + 0x40, 7),
+        b"/d1/d2\0",
+        "a failed change keeps it"
+    );
+    // The root directory as a file of entries; the kernel file, whole.
+    ok(45);
+    let n = rc(46);
+    assert!(n > 0 && n % 32 == 0 && r[46][..2] == [0, 0], "{}", show(46));
+    let dir = m.peek(T_DIR, n);
+    let names: Vec<String> = dir
+        .chunks(32)
+        .filter(|e| e[2] != 0 || e[3] != 0)
+        .map(|e| {
+            let name = &e[12..];
+            let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+            String::from_utf8_lossy(&name[..end]).into_owned()
+        })
+        .collect();
+    for want in ["hello.txt", "big.bin", "full.bin", "d1", "kernel"] {
+        assert!(names.iter().any(|n| n == want), "{want} in {names:?}");
+    }
+    ok(47);
+    read(48, kernel.len());
+    assert!(
+        m.peek(T_KBUF, kernel.len()) == kernel,
+        "the kernel file's bytes"
+    );
+    ok(49); // "." in /d1/d2, with OF_DIRS
+    assert_eq!(m.peek(FSLOCK, 1)[0], 0, "FSLOCK is free");
+}
+
+/// kernel.inc's FSLOCK (FSAREA 4700 + 263).
+const FSLOCK: u16 = 0x4963;
+
+#[test]
+fn the_file_system_reads_an_mtfs_disk() {
+    let kernel: Vec<u8> = (0..6000u32).map(|i| (i % 253) as u8).collect();
+    let mut img = mtdisk::elfs_write::Image::format(2048, stamp()).unwrap();
+    img.mkdir("/d1").unwrap();
+    img.mkdir("/d1/d2").unwrap();
+    put_fs_test_files(&mut img);
+    img.put("/kernel", &kernel, 0).unwrap();
+    let Some((m, r)) = run_fstest(&img.bytes, &preset("mini-exp.json"), "fs1") else {
+        return;
+    };
+    check_fstest(&m, &r, &kernel);
+}
+
+#[test]
+fn the_file_system_reads_what_mini_dos_wrote() {
+    let Some(card) = minidos_formatted_card(&[
+        "mkdir //1/d1",
+        "mkdir //1/d1/d2",
+        "copy //0/os/kernel //1/kernel",
+    ]) else {
+        eprintln!("skipped: no Mini/ROM image");
+        return;
+    };
+    let mut img = mtdisk::elfs_write::Image::open(card, stamp()).unwrap();
+    put_fs_test_files(&mut img);
+    let d = img.disk();
+    assert!(d.check().is_empty(), "{:?}", d.check());
+    let kernel = d.read(&d.lookup("/kernel").unwrap()).unwrap();
+    assert!(
+        kernel.len() > 4096,
+        "Mini/DOS's kernel takes two lumps: {} bytes",
+        kernel.len()
+    );
+    let Some((m, r)) = run_fstest(&img.bytes, &preset("mini-exp.json"), "fs2") else {
+        return;
+    };
+    check_fstest(&m, &r, &kernel);
+}
+
+#[test]
+fn the_file_system_waits_for_a_slow_drive() {
+    let kernel: Vec<u8> = (0..3000u32).map(|i| (i % 249) as u8).collect();
+    let mut img = mtdisk::elfs_write::Image::format(2048, stamp()).unwrap();
+    img.mkdir("/d1").unwrap();
+    img.mkdir("/d1/d2").unwrap();
+    put_fs_test_files(&mut img);
+    img.put("/kernel", &kernel, 0).unwrap();
+    // 2 ms a command: every sector read waits, with MTYIELD.
+    let json = slow_cf_on("mini-exp.json", 2_000);
+    let Some((m, r)) = run_fstest(&img.bytes, &json, "fs3") else {
+        return;
+    };
+    check_fstest(&m, &r, &kernel);
+}
+
+#[test]
+fn the_shell_changes_directory_and_jobs_list_and_print_files() {
+    let Some(mut m) = shell_machine_with("fsh1", &preset("mini-exp-rom.json"), |img| {
+        put_fs_test_files(img)
+    }) else {
+        return;
+    };
+    let mut t = |line: &str| type_line(&mut m, &format!("{line}\r"), "> ");
+    assert_eq!(t("cat /hello.txt"), "cat /hello.txt\r\nhello, world\n> ");
+    let ls = t("ls");
+    for name in ["hello.txt", "big.bin", "full.bin", "d1/", "os/"] {
+        assert!(ls.contains(&format!("\r\n{name}\r\n")), "{name}: {ls:?}");
+    }
+    assert_eq!(t("cd"), "cd\r\n/\r\n> ");
+    assert_eq!(t("cd d1"), "cd d1\r\n> ");
+    assert_eq!(t("cd"), "cd\r\n/d1\r\n> ");
+    assert_eq!(t("ls"), "ls\r\nd2/\r\n> ");
+    assert_eq!(t("cat d2/deep.txt"), "cat d2/deep.txt\r\ndeep> ");
+    // A job starts in the shell's directory.
+    let bg = t("ls d2 &");
+    let bg = bg + &run_until_text(&mut m, "done\r\n", 2 * CPS);
+    assert!(
+        bg.contains("[1]\r\n") && bg.contains("deep.txt\r\n") && bg.contains("[1] done\r\n"),
+        "{bg:?}"
+    );
+    let mut t = |line: &str| type_line(&mut m, &format!("{line}\r"), "> ");
+    assert_eq!(t("cd .."), "cd ..\r\n> ");
+    assert_eq!(t("cd nothere"), "cd nothere\r\ncd: not found\r\n> ");
+    assert_eq!(
+        t("cd hello.txt"),
+        "cd hello.txt\r\ncd: not a directory\r\n> "
+    );
+    assert_eq!(t("cat d1"), "cat d1\r\ncat: a directory\r\n> ");
+    assert_eq!(t("cat nothere"), "cat nothere\r\ncat: not found\r\n> ");
+    assert_eq!(
+        t("ls hello.txt"),
+        "ls hello.txt\r\nls: not a directory\r\n> "
+    );
+    assert_eq!(t("cd"), "cd\r\n/\r\n> ");
+    assert_eq!(m.peek(FSLOCK, 1)[0], 0, "FSLOCK is free");
+}
+
+#[test]
+fn two_jobs_read_files_at_once_from_a_slow_drive() {
+    let lines = |c: char| -> String { (1..=600).map(|i| format!("{c}{i:04}\r\n")).collect() };
+    // 2 ms a command: the two jobs' reads wait for the card, and for FSLOCK.
+    let json = slow_cf_on("mini-exp-rom.json", 2_000);
+    let Some(mut m) = shell_machine_with("fsh2", &json, |img| {
+        img.put("/a.txt", lines('a').as_bytes(), 0).unwrap();
+        img.put("/b.txt", lines('b').as_bytes(), 0).unwrap();
+    }) else {
+        return;
+    };
+    let mut all = type_line(&mut m, "cat a.txt &\r", "> ");
+    all += &type_line(&mut m, "cat b.txt &\r", "> ");
+    while !all.contains("[1] done\r\n") || !all.contains("[2] done\r\n") {
+        let more = run_until_text(&mut m, "done\r\n", 20 * CPS);
+        assert!(!more.is_empty(), "the jobs never finished:\n{all}");
+        all += &more;
+    }
+    for c in ['a', 'b'] {
+        // A line may follow the prompt, or keys echoed between two lines.
+        let got: Vec<&str> = all
+            .split("\r\n")
+            .filter(|l| l.len() >= 5 && l.is_char_boundary(l.len() - 5))
+            .map(|l| &l[l.len() - 5..])
+            .filter(|l| l.starts_with(c) && l[1..].bytes().all(|b| b.is_ascii_digit()))
+            .collect();
+        let want = lines(c);
+        let want: Vec<&str> = want.split("\r\n").filter(|l| !l.is_empty()).collect();
+        assert_eq!(got, want, "{c}.txt, whole lines in order");
+    }
+    assert_eq!(m.peek(FSLOCK, 1)[0], 0, "FSLOCK is free");
+}
+
 /// The `mini-rom.json` machine (the Mini/ROM in the HI socket, booting from the CF card)
 /// with `disk` on the card, or None with a message when `reference/mini/mini.bin` (or
 /// `$MINI_ROM`) is not there.
@@ -1574,6 +1880,11 @@ fn rom_machine(disk: &[u8]) -> Option<Machine> {
 
 /// As [`rom_machine`], on another ROM preset.
 fn rom_machine_on(disk: &[u8], file: &str) -> Option<Machine> {
+    rom_machine_json(disk, &preset(file))
+}
+
+/// As [`rom_machine`], on a machine's JSON.
+fn rom_machine_json(disk: &[u8], json: &str) -> Option<Machine> {
     let path = std::env::var_os("MINI_ROM").map_or_else(
         || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reference/mini/mini.bin"),
         PathBuf::from,
@@ -1585,7 +1896,7 @@ fn rom_machine_on(disk: &[u8], file: &str) -> Option<Machine> {
         );
         return None;
     };
-    let mut m = Machine::new(Config::from_json(&preset(file)).unwrap()).unwrap();
+    let mut m = Machine::new(Config::from_json(json).unwrap()).unwrap();
     m.load_rom("mini", (0x10000 - rom.len()) as u16, &rom)
         .unwrap();
     attach_disk(&mut m, disk);

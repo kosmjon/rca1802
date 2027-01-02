@@ -1,0 +1,171 @@
+; FSTEST.M18: the file system test (MT1802 kernel spec, task 4.3). The first task makes
+; itself job 0 (KJINIT) and calls O_OPEN, O_OPENDIR, O_READ, O_SEEK, O_CLOSE and O_CHDIR
+; as a program would, on a disk the test makes (mt1802.rs, put_fs_test_files):
+;   /hello.txt       "hello, world" and a line feed (13 bytes)
+;   /big.bin         10000 bytes (three lumps)
+;   /full.bin        4096 bytes (one full lump)
+;   /kernel          any size up to 8K (on a Mini/DOS card, the file Mini/DOS copied)
+;   /d1/d2/deep.txt  "deep"
+; Each step records 8 bytes from T_RES: D, DF, RC, R8, R7 after the call. The data read
+; goes to T_BUF, T_BIG, T_FULL, T_KBUF and T_DIR, the current directory copied out to
+; T_CWD. T_DONE is A5H at the end. Everything is in the window (the Expander RAM).
+;
+            INCLUDE "mtdefs.inc"
+            INCLUDE "kernel.inc"
+;
+            EXTRN KJINIT
+;
+            PUBLIC APPMAIN
+;
+T_DTA       EQU 0x9000              ; the DTA (512 bytes)
+T_FD        EQU 0x9200              ; the descriptor
+T_RES       EQU 0x9300              ; 8 bytes a step
+T_BUF       EQU 0x9600              ; small reads
+T_CWD       EQU 0x9700              ; the current directory, copied out (32 bytes each)
+T_DIR       EQU 0x9800              ; a directory's entries (512 bytes)
+T_FULL      EQU 0x8000              ; full.bin (4096 bytes)
+T_BIG       EQU 0xA000              ; big.bin (to C710)
+T_KBUF      EQU 0xC800              ; the kernel file (8K)
+T_DONE      EQU APPDATA+0
+;
+            PROC APPMAIN
+;
+; APPMAIN: the first task, reached from BOOT.
+            @KJINIT
+            T_RES:R9
+            T_FD+FD_DTA:R8
+            T_DTA:R7
+            R7:(R8++)
+            @T_OPEN DW P_HELLO, 0           ; 0
+            @T_READ DW T_BUF, 100           ; 1: 13
+            @T_READ DW T_BUF+0x20, 100      ; 2: 0, the end
+            @T_CLOSE                        ; 3
+            @T_CLOSE                        ; 4: E_NOTOPEN
+            @T_READ DW T_BUF, 100           ; 5: E_NOTOPEN
+            @T_OPEN DW P_NONE, 0            ; 6: E_NOTFOUND
+            @T_OPEN DW P_UNDER, 0           ; 7: E_NOTDIR
+            @T_OPEN DW P_D1, 0              ; 8: E_NOTFILE
+            @T_OPEN DW P_D1, OF_DIRS        ; 9
+            @T_OPENDIR DW P_HELLO           ; 10: E_NOTDIR
+            @T_OPEN DW P_HELLO, OF_TRUNC    ; 11: E_NOTSUP
+            @T_OPEN DW P_DRIVE1, 0          ; 12: E_NOTFOUND
+            @T_OPEN DW P_LONG, 0            ; 13: E_INVNAME
+            @T_OPEN DW P_BIG, 0             ; 14 (as //0/big.bin)
+            @T_READ DW T_BIG, 0x3000        ; 15: 10000
+            @T_READ DW T_BUF, 100           ; 16: 0
+            @T_SEEK DW 0, 5000, 0           ; 17: 5000
+            @T_READ DW T_BUF+0x10, 10       ; 18: 10
+            @T_SEEK DW 0xFFFF, -20, 2       ; 19: 9980
+            @T_READ DW T_BUF+0x20, 100      ; 20: 20
+            @T_SEEK DW 0, 4090, 0           ; 21
+            @T_SEEK DW 0, 10, 1             ; 22: 4100
+            @T_READ DW T_BUF+0x40, 4        ; 23: 4
+            @T_SEEK DW 0, 20000, 0          ; 24: E_RANGE
+            @T_SEEK DW 0xFFFF, -1, 0        ; 25: E_RANGE
+            @T_SEEK DW 0, 0, 3              ; 26: E_RANGE
+            @T_OPEN DW P_FULL, 0            ; 27
+            @T_READ DW T_FULL, 5000         ; 28: 4096
+            @T_READ DW T_BUF, 100           ; 29: 0
+            @T_SEEK DW 0, 0, 2              ; 30: 4096
+            @T_READ DW T_BUF, 100           ; 31: 0
+            @T_SEEK DW 0, 4095, 0           ; 32
+            @T_READ DW T_BUF+0x50, 10       ; 33: 1
+            @T_CHDIR DW P_D1REL             ; 34
+            @T_PWD DW T_CWD                 ; 35: "/d1"
+            @T_OPEN DW P_DEEP, 0            ; 36
+            @T_READ DW T_BUF+0x60, 100      ; 37: 4
+            @T_CHDIR DW P_UP                ; 38
+            @T_PWD DW T_CWD+0x20            ; 39: "/"
+            @T_CHDIR DW P_D1D2              ; 40
+            @T_OPEN DW P_UPUP, 0            ; 41
+            @T_CHDIR DW P_HELLO             ; 42: E_NOTDIR
+            @T_CHDIR DW P_NONE              ; 43: E_NOTFOUND
+            @T_PWD DW T_CWD+0x40            ; 44: "/d1/d2"
+            @T_OPENDIR DW P_ROOT            ; 45
+            @T_READ DW T_DIR, 512           ; 46: the root's size
+            @T_OPEN DW P_KERNEL, 0          ; 47
+            @T_READ DW T_KBUF, 0x2000       ; 48: its size
+            @T_OPEN DW P_DOT, OF_DIRS       ; 49 (d2)
+            T_DONE:R7
+            #A5:(R7)
+            while //{               ; idle
+                @V_MTYIELD
+            }
+;
+; T_OPEN: O_OPEN on T_FD, then REC. Inline: DW the path, DW the flags.
+T_OPEN:     (R6++):RF
+            (R6++):R7
+            T_FD:RD
+            @O_OPEN
+            //REC
+;
+; T_OPENDIR: O_OPENDIR on T_FD, then REC. Inline: DW the path.
+T_OPENDIR:  (R6++):RF
+            T_FD:RD
+            @O_OPENDIR
+            //REC
+;
+; T_READ: O_READ from T_FD, then REC. Inline: DW the buffer, DW the count.
+T_READ:     (R6++):RF
+            (R6++):RC
+            T_FD:RD
+            @O_READ
+            //REC
+;
+; T_SEEK: O_SEEK on T_FD, then REC. Inline: DW the offset's high and low words, DW
+; whence.
+T_SEEK:     (R6++):R8
+            (R6++):R7
+            (R6++):RC
+            T_FD:RD
+            @O_SEEK
+            //REC
+;
+; T_CLOSE: O_CLOSE on T_FD, then REC.
+T_CLOSE:    T_FD:RD
+            @O_CLOSE
+            //REC
+;
+; T_CHDIR: O_CHDIR, then REC. Inline: DW the path.
+T_CHDIR:    (R6++):RF
+            @O_CHDIR
+            //REC
+;
+; T_PWD: O_CHDIR with "", copying the current directory out, then REC. Inline: DW the
+; buffer.
+T_PWD:      (R6++):RF
+            0:(RF)
+            @O_CHDIR
+            //REC
+;
+; REC: a step's result.
+; Entry:  D, DF, RC, R8, R7 as the call left them, R9 -> the record
+; Exit:   R9 -> the next record
+; Uses:   D
+;
+REC:        D:(R9++)
+            0:D
+            D<<DF:D                 ; DF
+            D:(R9++)
+            RC:(R9++)
+            R8:(R9++)
+            R7:(R9++)
+            RETN
+;
+P_HELLO:    DB '/hello.txt', 0
+P_NONE:     DB '/nothere', 0
+P_UNDER:    DB '/hello.txt/x', 0
+P_D1:       DB '/d1', 0
+P_DRIVE1:   DB '//1/hello.txt', 0
+P_LONG:     DB '/abcdefghijklmnopqrst', 0
+P_BIG:      DB '//0/big.bin', 0
+P_FULL:     DB '/full.bin', 0
+P_D1REL:    DB 'd1', 0
+P_DEEP:     DB 'd2/./deep.txt', 0
+P_UP:       DB '..', 0
+P_D1D2:     DB '/d1//d2/', 0
+P_UPUP:     DB '../../hello.txt', 0
+P_ROOT:     DB '/', 0
+P_KERNEL:   DB '/kernel', 0
+P_DOT:      DB '.', 0
+            ENDP

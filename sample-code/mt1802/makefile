@@ -135,7 +135,7 @@ $(B)\OVDEMO.IMG: $(B)\ovdemo.hex $(OV)\segs.stamp $(B)\mtboot0.bin
 # Mini/ROM boots. mtkcall (the kernel's call table, ORG 0300) is linked before mtvec;
 # the system goes on the disk as /os/mt1802, and mtfsboot (linked alone, like
 # mtboot0) in sector 0.
-KOBJS    = $(B)\mtkern.obj $(B)\mtshell.obj
+KOBJS    = $(B)\mtkern.obj $(B)\mtkfs.obj $(B)\mtshell.obj
 
 $(B)\mtkcall.obj $(KOBJS): kernel.inc mtdefs.inc
 

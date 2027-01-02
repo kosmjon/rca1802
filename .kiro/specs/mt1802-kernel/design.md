@@ -48,7 +48,8 @@ at least 32).
 | 0500-05FF | MT1802 jump table, globals, application globals, as now |
 | 0600-3FFF | code: Monitor, loader, kernel, file system, shell (14.5K) |
 | 4000-46FF | fixed areas (LDMAP, SEGFT, FTAREA, the first stack, SECBUF), moved from 3000 |
-| 4700-77FF | page pool: 48 pages |
+| 4700-49FF | the file system's area, FSAREA (task 4): its sector buffer, path, state |
+| 4A00-77FF | page pool: its map, then 45 pages (4B-77) |
 | 7800-7FFF | reserved: the RAM copy of mbios (R10) |
 | 8000-EFFF | the window: programs (the Expander RAM) |
 | F000-FFFF | the Mini/ROM (BIOS routines) |
@@ -141,6 +142,44 @@ big-endian.
   close updates the directory entry (EOF, flags, date and time) as Mini/DOS does.
 - `MTSECWR`: the write counterpart of MTSECRD (PIO at first; DMA out later), serialized by
   DMALOCK, with the same timeouts and codes.
+
+### As built (task 4: reading)
+
+`mtkfs.m18` implements `o_open`, `o_opendir`, `o_read`, `o_seek`, `o_close` and `o_chdir`.
+Its state is in FSAREA (4700-49FF): the system buffer FSBUF, which remembers its sector,
+the path being resolved (FSPATH, 64 bytes), the entry found (ENTBUF, with where it is in
+ENTLOC), and a few words for seeks. Every call that reads the disk holds FSLOCK, and
+`kill -9` refuses a job that holds it, as for DMALOCK and LOADLOCK.
+
+- **The descriptor** is Mini/DOS's, read from its kernel: the DTA holds the sector the
+  position is in (FD_SEC); FD_FLAGS has 01 dirty, 04 last lump, 08 open, 10 written, and
+  the entry's directory, executable and write-protect flags at 20, 40, 80. `o_open` reads
+  the first sector into the DTA.
+- **Paths** are made absolute and plain before the lookup: `/a/b`, `a/b` from the job's
+  current directory, `//0/a/b`; `.` and `..` are taken out **(own)**. The current
+  directory is per job **(own)**: a plain absolute path ("/" or "/a/b") in the job's page
+  (JPATH, page:A0, 32 bytes), copied from the parent when a job starts. `o_chdir` with
+  an empty string copies it out. Names are compared exactly; a name over 19 characters
+  or a path over 63 is `e_invname`.
+- **Ends.** `o_read` stops at the EOF in the last lump and returns fewer bytes (0 at the
+  end), DF = 0. A file whose last lump is full reads correctly with EOF 4096 (what `mtfs`
+  writes) or with a next lump and EOF 0.
+- **Differences (own).** `o_opendir` opens into the caller's descriptor in RD, as Elf/OS
+  after 4 does (Mini/DOS's `dir` handles both). `o_open` refuses OF_TRUNC, OF_APPEND, and
+  OF_CREATE for a new file (`e_notsup` 12) until writing comes. `o_seek` before the start,
+  past the file's last lump or with an unknown whence is `e_range` 14 (Mini/DOS extends
+  the file). `o_open` changes RF, as Mini/DOS does; the other calls keep every
+  register but their results.
+- **Check before task 6.** Mini/DOS keeps a 12-bit EOF, so a file `mtfs` writes with an
+  exact multiple of 4096 bytes (EOF 4096) may read as short on real Mini/DOS. The writer
+  should follow what Mini/DOS itself writes for such a file (a further lump with EOF 0,
+  to be confirmed in `minidos.rs`).
+- **Tests.** `fstest.m18` calls every read call and its errors (50 steps) on an `mtfs`
+  disk, on a card Mini/DOS formatted and wrote (its directories and its copy of
+  `/os/kernel`), and under a slow drive. The shell has `cd` and two test jobs, `cat` and
+  `ls`; two `cat` jobs reading at once from a slow drive print their files whole.
+- **Size.** The image ends at 30AC: the kernel 2077 bytes, the file system 2389, the
+  shell 1241, leaving 3.9K below 4000. The system file is 11699 bytes.
 
 ## 4. Jobs
 
@@ -324,11 +363,12 @@ mounts the card in task 4.
 
 ## Risks
 
-- **Memory per job.** With 48 pool pages and the 28K window on the kit, a handful of
+- **Memory per job.** With 45 pool pages and the 28K window on the kit, a handful of
   small jobs fit at once; the shell's `jobs` and the "no room" error make the limit
   visible rather than a fixed count.
-- **Size.** If the kernel and file system pass 8K, the pool shrinks below 48 pages or
-  the shell moves into the window as a program. Measured at stage 4.
+- **Size.** If the kernel and file system pass 8K, the pool shrinks below 45 pages or
+  the shell moves into the window as a program. Measured at stage 4: 4.4K with reading
+  (section 3, "As built"), so no change yet; writing (task 6) is measured again.
 - **Elf/OS details not in `kernel.inc`** (flags, reserved fields, drive handling). The
   verify items and the cross-checks with real Mini/DOS catch them; where the format is
   awkward for us, DK6 allows our own version.

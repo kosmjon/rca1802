@@ -1,0 +1,881 @@
+; MTKFS.M18: the kernel's file system, reading (MT1802 kernel spec, design section 3,
+; task 4): O_OPEN, O_OPENDIR, O_READ, O_SEEK, O_CLOSE and O_CHDIR on the Elf/OS 4 disk
+; format, with the caller's Elf/OS file descriptor (kernel.inc, FD_*) and its DTA, as
+; Mini/DOS has them: the DTA holds the sector the position is in.
+;
+; A call that reads the disk holds FSLOCK from start to end, so one task at a time is
+; in the file system; MTSECRD lets the other tasks run while it waits. Sector 0, the LAT
+; and directory sectors go through one buffer, FSBUF, which remembers its sector (FSSEC).
+;
+; Paths: "/a/b" from the root, "a/b" from the calling job's current directory (JPATH),
+; "//0/a/b" on drive 0 (the CF card, the only one). "." and ".." are taken out of a path
+; before it is looked up, and the current directory is kept as a plain absolute path,
+; "/" or "/a/b". (own: Mini/DOS has no "." or "..", and keeps one "//0/a/b/" for the
+; whole system.) Names are compared exactly, as Mini/DOS does.
+;
+; Other differences (own, DK6): O_OPENDIR opens into the caller's descriptor (RD), as
+; Elf/OS after 4 does (Mini/DOS's `dir` handles both); O_SEEK past the file's last lump
+; is refused (E_RANGE) until writing comes (task 6); a file whose last lump is full may
+; have EOF 4096 (what mtfs writes) or a next lump with EOF 0.
+;
+            INCLUDE "mtdefs.inc"
+            INCLUDE "kernel.inc"
+;
+            EXTRN MTSECRD
+            EXTRN MTRESOURCE
+            EXTRN KMYJOB
+;
+            PUBLIC KFSINIT
+            PUBLIC KOPEN
+            PUBLIC KOPENDIR
+            PUBLIC KREAD
+            PUBLIC KSEEK
+            PUBLIC KCLOSE
+            PUBLIC KCHDIR
+;
+            PROC KFS
+;
+; KFSINIT: the file system's state at the system's start.
+; Entry:  -
+; Exit:   -
+; Uses:   D, R8
+;
+KFSINIT:    FSSEC:R8
+            #FF:(R8++)*3            ; FSBUF holds no sector
+            FSLOCK:R8
+            0:(R8)
+            RETN
+;
+; ---- The calls.
+;
+; KOPEN (O_OPEN): open a file, or with OF_DIRS a directory, for reading.
+; Entry:  RF -> the path, RD -> the descriptor (its FD_DTA set), R7.0 = OF_* flags
+; Exit:   DF = 0: open at the file's start, its first sector in the DTA. DF = 1: D =
+;         E_NOTFOUND, E_NOTDIR, E_NOTFILE (a directory without OF_DIRS), E_INVNAME,
+;         E_DEVERROR, or E_NOTSUP (OF_TRUNC, OF_APPEND, or OF_CREATE for a new file:
+;         writing comes in task 6)
+; Uses:   D, RF (as in Mini/DOS)
+;
+KOPEN:      R7,R8,R9,RA,RB,RC,RD:STK
+            @FSBEGIN
+            R7.0&(OF_TRUNC|OF_APPEND):D<>0? //.nosup
+            FSOFLG:R8
+            R7.0:(R8)               ; the flags, kept from FSFIND
+            @FSFIND
+            D:RC.0                  ; (an error)
+            FSOFLG:R8
+            (R8):R7.0
+            DF=1? //{
+                RC.0:D=E_NOTFOUND? //{
+                    R7.0&OF_CREATE:D<>0? //.nosup
+                }
+                RC.0:D
+                //.end
+            }
+            ENTBUF+6:R9             ; its flags
+            (R9)&FF_DIR:D=0? //{    ; a file
+                R7.0&OF_DIRONLY:D<>0? //.notdir
+            } else //{
+                R7.0&OF_DIRS:D=0? //.notfile
+            }
+            @FSOPENFD
+            DF=1? //.end
+            0:D
+            //.end
+.nosup:     E_NOTSUP:D
+            //.end
+.notdir:    E_NOTDIR:D
+            //.end
+.notfile:   E_NOTFILE:D
+.end:       @FSEND
+            D:RF.0                  ; (RF is not kept)
+            STK:RD,RC,RB,RA,R9,R8,R7
+            RF.0:D
+            //FSRET
+;
+; KOPENDIR (O_OPENDIR): open a directory for reading, as a file of 32-byte entries.
+; Entry:  RF -> the path ("" or "." the current directory, "/" the root), RD -> the
+;         descriptor (its FD_DTA set)
+; Exit:   as KOPEN; E_NOTDIR if it is a file
+; Uses:   D, RF
+;
+KOPENDIR:   R7.0:STK
+            OF_DIRS|OF_DIRONLY:R7.0
+            @KOPEN
+            D:RF.0
+            STK:R7.0
+            RF.0:D
+            RETN
+;
+; KREAD (O_READ): read from an open file.
+; Entry:  RD -> the descriptor, RF -> the buffer, RC = the bytes wanted
+; Exit:   DF = 0: RC = the bytes read (fewer at the end of the file, 0 there), RF
+;         advanced past them. DF = 1: D = E_NOTOPEN or E_DEVERROR, RC = the bytes read
+; Uses:   D
+;
+KREAD:      R2--                    ; the result's byte
+            R7,R8,R9,RA,RB:STK
+            RD:R9
+            R9+=8                   ; FD_FLAGS
+            (R9)&FDF_OPEN:D=0? //{
+                0:RC
+                E_NOTOPEN:D
+                //.out
+            }
+            @FSBEGIN
+            RC:R9                   ; R9 = the bytes still wanted
+            0:RC                    ; RC = the bytes read
+            while //{
+                R9.1:D<>0? //.want
+                R9.0:D=0? //break
+.want:          RD:R8               ; RA = the position in the sector
+                R8+=2
+                (R8++)&#01:RA.1
+                (R8):RA.0
+                #00-RA.0:RB.0       ; RB = the bytes to the sector's end
+                #02-RA.1~DF:RB.1
+                RD:R8
+                R8+=8               ; FD_FLAGS
+                (R8)&FDF_LAST:D<>0? //{  ; the file's last lump: no further than its EOF
+                    @FSLEFT         ; R7 = the bytes to the EOF
+                    R7.1:D<>0? //.some
+                    R7.0:D=0? //break
+.some:              RB.0:(R2)
+                    R7.0-(RX):D
+                    RB.1:(R2)
+                    R7.1-(RX)~DF:D
+                    DF=0? //{
+                        R7:RB       ; RB = the lesser
+                    }
+                }
+                RB.0:(R2)           ; no more than wanted
+                R9.0-(RX):D
+                RB.1:(R2)
+                R9.1-(RX)~DF:D
+                DF=0? //{
+                    R9:RB
+                }
+                RD:R8
+                R8+=4               ; FD_DTA
+                (R8++):R7
+                RA.0:(R2)
+                R7.0+(RX):RA.0
+                RA.1:(R2)
+                R7.1+(RX)+DF:RA.1   ; RA -> the byte in the DTA
+                RB:R7
+.byte:          (RA++):(RF++)
+                R7--<>0? //.byte
+                RB.0:(R2)
+                RC.0+(RX):RC.0
+                RB.1:(R2)
+                RC.1+(RX)+DF:RC.1   ; RC += RB
+                RB.0:(R2)
+                R9.0-(RX):R9.0
+                RB.1:(R2)
+                R9.1-(RX)~DF:R9.1   ; R9 -= RB
+                RD:R8
+                R8+=3               ; FD_OFF += RB
+                RB.0:(R2)
+                (R8)+(RX):(R8--)
+                RB.1:(R2)
+                (R8)+(RX)+DF:(R8--)
+                (R8)+DF:(R8--)
+                (R8)+DF:(R8)
+                R8+=3
+                (R8--)<>0? //continue  ; inside the sector still
+                (R8)&#01:D<>0? //continue
+                @FSSTEP             ; at its end: the next sector
+                DF=1? //.end
+            }
+            0:D
+.end:       @FSEND
+.out:       D:RB.0
+            R2:R8
+            R8+=11
+            RB.0:(R8)               ; in the result's byte
+            STK:RB,RA,R9,R8,R7
+            STK:D
+            //FSRET
+;
+; KSEEK (O_SEEK): set an open file's position.
+; Entry:  RD -> the descriptor, R8:R7 = the offset (signed), RC = whence: 0 from the
+;         start, 1 from the position, 2 from the end
+; Exit:   DF = 0: R8:R7 = the new position, its sector in the DTA. DF = 1: D =
+;         E_NOTOPEN, E_RANGE or E_DEVERROR
+; Uses:   D, R7, R8
+;
+KSEEK:      R2--                    ; the result's byte
+            R9,RA,RB,RC,RF:STK
+            RD:R9
+            R9+=8                   ; FD_FLAGS
+            (R9)&FDF_OPEN:D=0? //{
+                E_NOTOPEN:D
+                //.out
+            }
+            @FSBEGIN
+            FSOFS:R9
+            R8:(R9++)
+            R7:(R9++)               ; FSOFS = the offset
+            FSTGT:R9
+            0:(R9++)*4              ; FSTGT = the base: the start,
+            RC.0:D
+            D? { 0://.add  1://.cur  2://.last  else://.range }
+.cur:       RD:R9                   ; the position,
+            @FSADD4
+            //.add
+.last:      @FSSIZE                 ; or the size
+            DF=1? //.end
+.add:       FSOFS:R9
+            @FSADD4
+            FSTGT:R9
+            (R9)&#F0:D<>0? //.range  ; before the start, or past 2^28
+            @FSFIRST                ; RB = the first lump
+            DF=1? //.end
+            FSTGT:R9                ; RA = the lump's place in the file (27:12)
+            (R9++)<<4:RA.1
+            (R9)>>4:(R2)
+            RA.1|(RX):RA.1
+            (R9++)<<4:RA.0
+            (R9)>>4:(R2)
+            RA.0|(RX):RA.0
+            (R9)>>1&#07:RC.0        ; RC.0 = the sector in the lump
+            while //{               ; along the chain to it
+                RA.1:D<>0? //.step
+                RA.0:D=0? //break
+.step:          RB:RF
+                @FSLAT
+                DF=1? //.end
+                RB.1^#FE:D<>0? //.on
+                RB.0^#FE:D<>0? //.on
+                RA.1:D<>0? //.range  ; past the chain: only the last lump's very end
+                RA.0:D<>1? //.range  ; (EOF 4096) is a position there
+                FSTGT+2:R9
+                (R9++)&#0F:D<>0? //.range
+                (R9)<>0? //.range
+                RF:RB
+                7:RC.0              ; its last sector
+                //break
+.on:            RA--
+            }
+            RC.0:D
+            @FSPLACE
+            DF=1? //.end
+            FSTGT:R9
+            RD:R8
+            (R9++):(R8++)*4         ; FD_OFF
+            FSTGT:R9
+            (R9++):R8
+            (R9++):R7               ; R8:R7 = the position
+            0:D
+            //.end
+.range:     E_RANGE:D
+.end:       @FSEND
+.out:       D:RB.0
+            R2:R9
+            R9+=11
+            RB.0:(R9)               ; in the result's byte
+            STK:RF,RC,RB,RA,R9
+            STK:D
+            //FSRET
+;
+; KCLOSE (O_CLOSE): close a file (nothing to write back: files are only read so far).
+; Entry:  RD -> the descriptor
+; Exit:   DF = 0: closed. DF = 1: D = E_NOTOPEN
+; Uses:   D
+;
+KCLOSE:     RD+=8                   ; FD_FLAGS
+            (RD)&FDF_OPEN:D=0? //.not
+            0:(RD)
+            RD-=8
+            0:D
+            //FSRET
+.not:       RD-=8
+            E_NOTOPEN:D
+            //FSRET
+;
+; KCHDIR (O_CHDIR): change the calling job's current directory, or copy it out.
+; Entry:  RF -> the path, or -> "" in a buffer of JPATHLEN bytes to copy it into
+; Exit:   DF = 0: changed, or copied. DF = 1: D = E_NOTFOUND, E_NOTDIR, E_INVNAME (over
+;         JPATHLEN-1 characters), E_DEVERROR, or E_NOTSUP (the caller is not a job)
+; Uses:   D
+;
+KCHDIR:     R2--                    ; the result's byte
+            R7,R8,R9,RA,RB,RC,RD,RF:STK
+            @KMYJOB
+            DF=1? //{
+                E_NOTSUP:D
+                //.out
+            }
+            JPATH:RB.0              ; RB -> the current directory
+            (RF)=0? //{             ; copy it out
+                while //{
+                    (RB++):(RF++)
+                    D=0? //break
+                }
+                //.out                ; (D = 0)
+            }
+            @FSBEGIN
+            @FSFIND
+            DF=1? //.end
+            ENTBUF+6:R9
+            (R9)&FF_DIR:D=0? //{
+                E_NOTDIR:D
+                //.end
+            }
+            FSPATH:R9
+            while (R9)<>0? //{
+                R9++
+            }
+            R9.0:D>=LOW(FSPATH)+JPATHLEN? //.long
+            @KMYJOB
+            JPATH:RB.0
+            FSPATH:R9
+            while //{
+                (R9++):(RB++)
+                D=0? //break
+            }
+            //.end                    ; (D = 0)
+.long:      E_INVNAME:D
+.end:       @FSEND
+.out:       D:RB.0
+            R2:R9
+            R9+=17
+            RB.0:(R9)               ; in the result's byte
+            STK:RF,RD,RC,RB,RA,R9,R8,R7
+            STK:D
+            //FSRET
+;
+; ---- Inside the file system (FSLOCK held, from here on).
+;
+; FSBEGIN: take FSLOCK, waiting (with MTYIELD) while another task has it.
+; Entry:  -
+; Exit:   -
+; Uses:   D
+;
+FSBEGIN:    R8:STK
+            FSLOCK:R8
+            RES_TAKE:D
+            @MTRESOURCE
+            STK:R8
+            RETN
+;
+; FSEND: give FSLOCK back.
+; Entry:  D, DF: a result
+; Exit:   D and DF kept
+; Uses:   -
+;
+FSEND:      D:STK
+            R8:STK
+            FSLOCK:R8
+            RES_FREE:D
+            @MTRESOURCE
+            STK:R8
+            STK:D
+            RETN
+;
+; FSRET: a call's last step: DF from its result.
+; Entry:  D = 0 (done) or an error code
+; Exit:   D kept; DF = 0 if D = 0, else DF = 1
+; Uses:   DF
+;
+FSRET:      D<>0? //.err
+            0:DF
+            RETN
+.err:       1:DF
+            RETN
+;
+; FSRD: a sector into FSBUF, unless it is there already.
+; Entry:  R8.0:R7 = its LBA (23:0)
+; Exit:   DF = 0. DF = 1: D = E_DEVERROR (FSBUF then holds no sector)
+; Uses:   D, R8.1, M(R2)
+;
+FSRD:       RF:STK
+            FSSEC:RF
+            R8.0:(R2)
+            (RF++)^(RX):D<>0? //.read
+            R7.1:(R2)
+            (RF++)^(RX):D<>0? //.read
+            R7.0:(R2)
+            (RF)^(RX):D=0? //.have
+.read:      FSSEC:RF
+            R8.0:(RF++)
+            R7:(RF++)
+            FSBUF:RF
+            0:R8.1
+            @MTSECRD
+            DF=0? //.have
+            FSSEC:RF
+            #FF:(RF)                ; (no sector has 23:16 = FF on a card we use)
+            STK:RF
+            E_DEVERROR:D
+            RETN
+.have:      STK:RF
+            0:DF
+            RETN
+;
+; FSLAT: a lump's LAT entry.
+; Entry:  RB = the lump
+; Exit:   DF = 0: RB = its entry (the next lump; FEFE the chain's end). DF = 1: D =
+;         E_DEVERROR
+; Uses:   D, R7, R8, M(R2)
+;
+FSLAT:      0:R7.1:R8.0
+            RB.1+LATSEC:R7.0        ; its sector: LATSEC + lump 15:8
+            R7.1+DF:R7.1
+            @FSRD
+            DF=1? //.ret
+            RB.0<<1:R7.0            ; R7 -> the entry: FSBUF + 2 x lump 7:0
+            (HIGH FSBUF):D
+            D+DF:R7.1
+            (R7++):RB
+            0:DF
+.ret:       RETN
+;
+; FSLBA: a sector of a lump.
+; Entry:  RB = the lump, D = the sector in it (0-7)
+; Exit:   R8.0:R7 = its LBA
+; Uses:   D, R7, R8.0, M(R2)
+;
+FSLBA:      D:R7.0
+            RB.1>>5:R8.0
+            RB.0>>5:(R2)
+            RB.1<<3|(RX):R7.1
+            R7.0:(R2)
+            RB.0<<3|(RX):R7.0
+            RETN
+;
+; FSFIND: look a path up.
+; Entry:  RF -> the path
+; Exit:   as FSWALK; or DF = 1, D = as FSNORM
+; Uses:   D, R7, R8, R9, RA, RB, RC, RF, M(R2)
+;
+FSFIND:     @FSNORM
+            DF=0? //FSWALK
+            RETN
+;
+; FSNORM: a path made absolute and plain, in FSPATH: "/" or "/a/b", with "." and ".."
+; taken out (".." at the root stays there).
+; Entry:  RF -> the path ("" the current directory)
+; Exit:   DF = 0: FSPATH. DF = 1: D = E_INVNAME (a name over 19 characters, or the
+;         path over 63) or E_NOTFOUND (a drive other than 0)
+; Uses:   D, R7, R8, R9, RB, M(R2)
+;
+FSNORM:     FSPATH:R7               ; R7 -> FSPATH's end
+            RF:R8
+            (R8)='/'? //{
+                (++R8)<>'/'? //.add  ; "/a": from the root
+                (++R8)<>'0'? //.nodrive  ; "//0" or "//0/a"
+                (++R8)=0? //.add
+                (R8)<>'/'? //.nodrive
+                //.add
+            }
+            @KMYJOB                 ; "a": from the current directory
+            DF=1? //.add            ; (not a job: from the root)
+            JPATH:RB.0
+            RB:R8
+            @FSADD
+            DF=1? //.ret
+            RF:R8
+.add:       @FSADD
+            DF=1? //.ret
+            R7.0:D=LOW(FSPATH)? //{
+                '/':(R7++)          ; the root
+            }
+            0:(R7)
+            0:DF
+.ret:       RETN
+.nodrive:   E_NOTFOUND:D
+            1:DF
+            RETN
+;
+; FSADD: a path's names onto FSPATH, "." and ".." taken out.
+; Entry:  R8 -> the path (names between '/'s, ended by 0), R7 -> FSPATH's end
+; Exit:   DF = 0: R7 -> the new end. DF = 1: D = E_INVNAME
+; Uses:   D, R7, R8, R9, M(R2)
+;
+FSADD:      while //{
+                while (R8)='/'? //{
+                    R8++
+                }
+                (R8)=0? //break
+                (R8)='.'? //{
+                    R8:R9
+                    R9++
+                    @FSTERM
+                    D=0? //{        ; ".": nothing
+                        R9:R8
+                        //continue
+                    }
+                    (R9++)='.'? //{
+                        @FSTERM
+                        D=0? //{    ; "..": back to the parent
+                            R9:R8
+                            while //{
+                                R7.0:D=LOW(FSPATH)? //break
+                                (--R7)='/'? //break
+                            }
+                            //continue
+                        }
+                    }
+                }
+                '/':D
+                @FSPUT
+                DF=1? //.ret
+                20:R9.1             ; room for 19 characters
+                while //{
+                    (R8)=0? //break
+                    (R8)='/'? //break
+                    R9.1-1:R9.1
+                    D=0? //.long
+                    (R8++):D
+                    @FSPUT
+                    DF=1? //.ret
+                }
+            }
+            0:DF
+.ret:       RETN
+.long:      E_INVNAME:D
+            1:DF
+            RETN
+;
+; FSTERM: is this a name's end?
+; Entry:  R9 -> a character
+; Exit:   D = 0 if it is '/' or 0
+; Uses:   D
+;
+FSTERM:     (R9)=0? //.end
+            (R9)^'/':D
+.end:       RETN
+;
+; FSPUT: a character onto FSPATH.
+; Entry:  D = the character, R7 -> FSPATH's end
+; Exit:   DF = 0: R7 advanced. DF = 1: D = E_INVNAME (FSPATH is full)
+; Uses:   D, R7
+;
+FSPUT:      D:(R7)                  ; (FSPATH's last byte at most)
+            R7.0:D>=LOW(FSPATH)+63? //.full
+            R7++
+            0:DF
+            RETN
+.full:      E_INVNAME:D
+            1:DF
+            RETN
+;
+; FSWALK: find FSPATH's entry, from the master directory.
+; Entry:  FSPATH
+; Exit:   DF = 0: ENTBUF = the entry (the master directory's for "/"), ENTLOC = where
+;         it is. DF = 1: D = E_NOTFOUND, E_NOTDIR or E_DEVERROR
+; Uses:   D, R7, R8, R9, RA, RB, RC, RF, M(R2)
+;
+FSWALK:     0:R8.0:R7.1:R7.0
+            @FSRD                   ; sector 0
+            DF=1? //.ret
+            FSBUF+SYSROOT:R9
+            @FSENT
+            ENTBUF+6:R9
+            (R9)|FF_DIR:(R9)        ; (a directory, whatever its flags say)
+            FSPATH:RA
+            while //{
+                while (RA)='/'? //{
+                    RA++
+                }
+                (RA)=0? //break
+                ENTBUF+6:R9
+                (R9)&FF_DIR:D=0? //.notdir
+                @FSSCAN
+                DF=1? //.ret
+            }
+            0:DF
+.ret:       RETN
+.notdir:    E_NOTDIR:D
+            1:DF
+            RETN
+;
+; FSSCAN: look a name up in the directory in ENTBUF, which becomes the name's entry.
+; Entry:  RA -> the name (ended by '/' or 0)
+; Exit:   DF = 0: ENTBUF, ENTLOC; RA -> past the name. DF = 1: D = E_NOTFOUND or
+;         E_DEVERROR
+; Uses:   D, R7, R8, R9, RB, RC, RF, M(R2)
+;
+FSSCAN:     RD:STK
+            ENTBUF+2:R9
+            (R9++):RB               ; RB = its first lump
+.lump:      FSLMP:R9
+            RB:(R9++)
+            @FSLAT
+            DF=1? //.ret
+            FSNEXT:R9
+            RB:(R9++)
+            4096:RD                 ; RD = the bytes to look at in this lump:
+            RB.1^#FE:D<>0? //.full
+            RB.0^#FE:D<>0? //.full
+            ENTBUF+4:R9             ; the last one's EOF
+            (R9++):RD
+            RD.0&#E0:RD.0           ; (whole entries)
+.full:      FSLMP:R9
+            (R9++):RB
+            0:D
+            @FSLBA                  ; R8.0:R7 = its first sector
+.sector:    RD.1:D<>0? //.read
+            RD.0:D=0? //.next
+.read:      @FSRD
+            DF=1? //.ret
+            FSBUF:R9
+            while //{               ; each entry in the sector
+                R9:RC
+                RC+=2               ; its lump (15:0)
+                (RC++):D<>0? //.used
+                (RC)=0? //.skip     ; a free entry
+.used:          RC+=9               ; its name
+                RA:RF
+                while //{
+                    (RF)=0? //break
+                    (RF)='/'? //break
+                    (RC++):(R2)
+                    (RF++)^(RX):D<>0? //.skip
+                }
+                (RC)=0? //.found
+.skip:          R9+=32
+                RD-=32
+                RD.1:D<>0? //.more
+                RD.0:D=0? //.next
+.more:          R9.1:D<>(HIGH FSBUF)+2? //continue
+                //break
+            }
+            R7.0+1:R7.0             ; the lump's next sector
+            //.sector
+.next:      FSNEXT:R9
+            (R9++):RB
+            RB.1^#FE:D<>0? //.lump
+            RB.0^#FE:D<>0? //.lump
+            E_NOTFOUND:D
+            1:DF
+.ret:       D:RC.0
+            STK:RD
+            RC.0:D
+            RETN
+.found:     RF:RA
+            @FSENT
+            STK:RD
+            0:DF
+            RETN
+;
+; FSENT: keep a directory entry: ENTBUF = its 32 bytes, ENTLOC = where it is.
+; Entry:  R9 -> the entry in FSBUF, R8.0:R7 = FSBUF's sector
+; Exit:   -
+; Uses:   D, R9, RC
+;
+FSENT:      ENTLOC:RC
+            R8.0:(RC++)
+            R7:(RC++)
+            R9.1-HIGH(FSBUF):(RC++)
+            R9.0:(RC)
+            ENTBUF:RC
+            do //{
+                (R9++):(RC++)
+                RC.0:D
+            } while //D<>LOW(ENTBUF+32)?
+            RETN
+;
+; FSOPENFD: open a descriptor on ENTBUF's entry: at its start, its first sector in the
+; DTA.
+; Entry:  RD -> the descriptor, ENTBUF, ENTLOC
+; Exit:   DF = 0. DF = 1: D = E_DEVERROR
+; Uses:   D, R7, R8, R9, RB, RC, M(R2)
+;
+FSOPENFD:   RD:R9
+            0:(R9++)*4              ; FD_OFF
+            R9+=2                   ; FD_DTA: the caller's
+            ENTBUF+4:RC
+            (RC++):(R9++)*2         ; FD_EOF
+            (RC)&#07<<5|FDF_OPEN:(R9++)  ; FD_FLAGS: open; dir, exec, write-protect
+            0:(R9++)                ; FD_DIRSEC: drive 0,
+            ENTLOC:RC
+            (RC++):(R9++)*5         ; the sector; FD_DIROFF
+            ENTBUF+2:RC
+            (RC++):RB               ; its first lump
+            0:D
+            //FSPLACE
+;
+; FSPLACE: put a descriptor on sector D of lump RB (FD_SEC, FDF_LAST), the sector read
+; into its DTA.
+; Entry:  RD -> the descriptor, RB = the lump, D = the sector in it (0-7)
+; Exit:   DF = 0. DF = 1: D = E_DEVERROR
+; Uses:   D, R7, R8, RB, M(R2)
+;
+FSPLACE:    @FSLBA                  ; R8.0:R7 = the sector
+            RF:STK
+            RD:RF
+            RF+=15                  ; FD_SEC
+            0:(RF++)
+            R8.0:(RF++)
+            R7:(RF++)
+            @FSLAT                  ; is the lump the last?
+            DF=1? //.ret
+            RD:RF
+            RF+=8                   ; FD_FLAGS
+            (RF)&~FDF_LAST:(RF)
+            RB.1^#FE:D<>0? //.load
+            RB.0^#FE:D<>0? //.load
+            (RF)|FDF_LAST:(RF)
+.load:      @FSDTA
+.ret:       STK:RF
+            DF=0? //.done
+            E_DEVERROR:D
+.done:      RETN
+;
+; FSDTA: read a descriptor's sector (FD_SEC) into its DTA.
+; Entry:  RD -> the descriptor
+; Exit:   DF = 0. DF = 1: D = E_DEVERROR
+; Uses:   D, R7, R8
+;
+FSDTA:      RF:STK
+            RD:RF
+            RF+=16                  ; FD_SEC's LBA 23:0
+            (RF++):R8.0
+            (RF++):R7.1
+            (RF):R7.0
+            RD:RF
+            RF+=4                   ; FD_DTA
+            (RF++):R8.1
+            (RF):RF.0
+            R8.1:RF.1               ; RF -> the DTA
+            0:R8.1
+            @MTSECRD
+            STK:RF
+            DF=0? //.done
+            E_DEVERROR:D
+.done:      RETN
+;
+; FSSTEP: move a descriptor whose position has reached a sector's end on to the next
+; sector: the lump's next, or the next lump's first. At the end of the file's last lump
+; it stays (FSLEFT then counts 0).
+; Entry:  RD -> the descriptor
+; Exit:   DF = 0. DF = 1: D = E_DEVERROR
+; Uses:   D, R7, R8, R9, RB, M(R2)
+;
+FSSTEP:     RD:R8
+            R8+=2
+            (R8)&#0E:D=0? //.lump   ; the position's bits 11:9: the lump's end?
+            RD:R8
+            R8+=18                  ; FD_SEC's last byte
+            (R8)+1:(R8)             ; the lump's next sector
+            //FSDTA
+.lump:      RD:R8
+            R8+=8                   ; FD_FLAGS
+            (R8)&FDF_LAST:D<>0? //.stay
+            @FSLUMP
+            @FSLAT
+            DF=1? //.ret
+            0:D
+            //FSPLACE
+.stay:      0:DF
+.ret:       RETN
+;
+; FSLEFT: the bytes from a descriptor's position to its EOF, in the file's last lump.
+; Entry:  RD -> the descriptor (FDF_LAST set)
+; Exit:   R7 = the bytes (0 at or past the EOF)
+; Uses:   D, R7, R8, M(R2)
+;
+FSLEFT:     RD:R8
+            R8+=2
+            (R8++)&#0F:R7.1         ; R7 = the position in the lump
+            (R8):R7.0
+            R7.1:D<>0? //.eof
+            R7.0:D<>0? //.eof
+            RD:R8                   ; 0: the lump's start, or its end if the DTA
+            R8+=18                  ; still holds its last sector
+            (R8)&#07:D<>#07? //.eof
+            #10:R7.1                ; 4096
+.eof:       RD:R8
+            R8+=7                   ; FD_EOF's low byte
+            R7.0:(R2)
+            (R8--)-(RX):R7.0
+            R7.1:(R2)
+            (R8)-(RX)~DF:R7.1       ; R7 = EOF - the position
+            DF=1? //.ret
+            0:R7                    ; past it
+.ret:       RETN
+;
+; FSLUMP: the lump a descriptor's sector is in.
+; Entry:  RD -> the descriptor
+; Exit:   RB = the lump
+; Uses:   D, R9, RB, M(R2)
+;
+FSLUMP:     RD:R9
+            R9+=16                  ; FD_SEC's LBA 23:16
+            (R9++)<<5:RB.1
+            (R9)>>3:(R2)
+            RB.1|(RX):RB.1
+            (R9++)<<5:RB.0
+            (R9)>>3:(R2)
+            RB.0|(RX):RB.0
+            RETN
+;
+; FSFIRST: a file's first lump, from its directory entry.
+; Entry:  RD -> the descriptor
+; Exit:   DF = 0: RB = the lump. DF = 1: D = E_DEVERROR
+; Uses:   D, R7, R8, RB, RF, M(R2)
+;
+FSFIRST:    RD:RF
+            RF+=10                  ; FD_DIRSEC's LBA 23:0
+            (RF++):R8.0
+            (RF++):R7.1
+            (RF++):R7.0
+            @FSRD
+            DF=1? //.ret
+            (RF++)+HIGH(FSBUF):RB.1  ; RB -> the entry's lump (15:0)
+            (RF)+2:RB.0
+            (RB++):R7.1
+            (RB):RB.0
+            R7.1:RB.1
+            0:DF
+.ret:       RETN
+;
+; FSSIZE: a file's size: (lumps - 1) x 4096 + EOF.
+; Entry:  RD -> the descriptor, FSTGT = 0
+; Exit:   DF = 0: FSTGT = the size. DF = 1: D = E_DEVERROR
+; Uses:   D, R7, R8, R9, RA, RB, RF, M(R2)
+;
+FSSIZE:     @FSFIRST
+            DF=1? //.ret
+            0:RA                    ; RA = the lumps after the first
+            while //{
+                @FSLAT
+                DF=1? //.ret
+                RB.1^#FE:D<>0? //.on
+                RB.0^#FE:D=0? //break
+.on:            RA++
+            }
+            FSTGT:R9
+            RA.1>>4:(R9++)
+            RA.0>>4:(R2)
+            RA.1<<4|(RX):(R9++)
+            RA.0<<4:(R9)            ; RA x 4096
+            FSTMP:R9
+            0:(R9++)*2
+            RD:R8
+            R8+=6                   ; FD_EOF
+            (R8++):(R9++)*2
+            FSTMP:R9
+            //FSADD4
+.ret:       RETN
+;
+; FSADD4: FSTGT += a 4-byte number (big-endian).
+; Entry:  R9 -> the number
+; Exit:   DF = 0
+; Uses:   D, R9, RF, M(R2)
+;
+FSADD4:     R9+=3
+            FSTGT+3:RF
+            (R9--):(R2)
+            (RF)+(RX):(RF--)
+            (R9--):(R2)
+            (RF)+(RX)+DF:(RF--)
+            (R9--):(R2)
+            (RF)+(RX)+DF:(RF--)
+            (R9):(R2)
+            (RF)+(RX)+DF:(RF)
+            0:DF
+            RETN
+            ENDP

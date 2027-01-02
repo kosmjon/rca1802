@@ -13,8 +13,8 @@
 ; Stopping: the stop key (Ctrl-C, seen by KPOLL while a foreground job runs) and `kill`
 ; set a job's stop flag; the job ends at its next console call (a safe point: it holds
 ; no lock there). `kill -9` moves the job's saved program counter to KJSTOP, so it ends
-; as soon as it is switched in, refused while it holds the DMA or loader lock (a
-; resource byte holds its owner's TCB page).
+; as soon as it is switched in, refused while it holds the DMA, loader or file system
+; lock (a resource byte holds its owner's TCB page).
 ;
             INCLUDE "mtdefs.inc"
             INCLUDE "kernel.inc"
@@ -26,6 +26,7 @@
             EXTRN MTSTART
             EXTRN MTEXIT
             EXTRN BOOT
+            EXTRN KFSINIT
 ;
             PUBLIC KNOSUP
             PUBLIC KCLDBOOT
@@ -43,6 +44,7 @@
             PUBLIC KJKILL
             PUBLIC KJLIST
             PUBLIC KDEC
+            PUBLIC KMYJOB
 ;
             PROC KERNEL
 ;
@@ -459,13 +461,15 @@ KISFG:      R8,R9:STK
             1:DF
             RETN
 ;
-; KJINIT: make the calling task job 0 (the shell): its job block on its page, no other
-; jobs, no foreground job, no key waiting.
-; Entry:  the caller's page's top 64 bytes free (the first task's: STACKTOP)
+; KJINIT: start the kernel: the file system's state, and the calling task made job 0
+; (the shell): its job block on its page, its current directory "/", no other jobs, no
+; foreground job, no key waiting.
+; Entry:  the caller's page's top 96 bytes free (the first task's: above STACKTOP)
 ; Exit:   -
 ; Uses:   D, R8
 ;
-KJINIT:     MTCUR:R8
+KJINIT:     @KFSINIT
+            MTCUR:R8
             (R8):R8.1
             JBPAGE:R8.0             ; R8 -> the job block
             'J':(R8++)
@@ -479,13 +483,17 @@ KJINIT:     MTCUR:R8
             'l':(R8++)
             'l':(R8++)
             0:(R8)
+            JPATH:R8.0              ; its current directory: "/"
+            '/':(R8++)
+            0:(R8)
             KJOBS:R8
             0:(R8++)*6              ; KJOBS, KFG, KKEY, KJLOCK
             RETN
 ;
-; KJSTART: start a job: a page from the pool, the job block and the argument line on
-; it, and a task that runs the program with RA -> its argument line (as Mini/DOS runs
-; a command). A foreground job holds the keyboard until it ends.
+; KJSTART: start a job: a page from the pool, the job block, the argument line and the
+; current directory (the caller's) on it, and a task that runs the program with RA ->
+; its argument line (as Mini/DOS runs a command). A foreground job holds the keyboard
+; until it ends.
 ; Entry:  D = JF_BG (a background job) or 0, R9 = the program's start, RA -> its name
 ;         (ended by a space or 0), RB -> the argument line (0-terminated; 0: none)
 ; Exit:   DF = 0: D = the job's number. DF = 1: D = E_NOSPACE (no page or no number)
@@ -542,6 +550,20 @@ KJSTART:    D:RC.1                  ; RC.1 = the flags
                 }
             }
             0:(R7)
+            JPATH:R7.0              ; R7 -> its current directory: the parent's
+            @KMYJOB                 ; (RB is free now)
+            DF=0? //{
+                JPATH:RB.0          ; RB -> the parent's
+                JPATHLEN:R9.0
+                while //{
+                    (RB++):(R7++)
+                    R9.0-1:R9.0
+                    D=0? //break
+                }
+            } else //{
+                '/':(R7++)          ; not a job's: "/"
+                0:(R7)
+            }
             KJOBS:R8
             RD:(R8++)               ; first in the list
             RC.1&JF_BG:D=0? //{
@@ -554,7 +576,7 @@ KJSTART:    D:RC.1                  ; RC.1 = the flags
             RD:R8                   ; the task: its parameter the job block,
             KJOBRUN:R9
             RD.1:RA.1
-            JARGS:RA.0              ; its stack below the argument line
+            JSTACK:RA.0             ; its stack below the current directory
             JSLICE:D
             @MTSTART
             STK:RB,RA,R9
@@ -725,7 +747,7 @@ KJFINDL:    D:RB.0
 ;
 ; KJKILL: stop a job: ask it (its stop flag: it ends at its next safe point), or end it
 ; at once (its saved program counter moved to KJSTOP: it ends as soon as it is switched
-; in), which is refused while it holds the DMA or loader lock.
+; in), which is refused while it holds the DMA, loader or file system lock.
 ; Entry:  D = the job's number, RC.0 = 0 ask, 1 at once
 ; Exit:   DF = 0: done. DF = 1: D = E_NOTFOUND (no such job) or E_BUSY (holds a lock)
 ; Uses:   D, R7, R8, R9, RB, M(R2)
@@ -749,8 +771,10 @@ KJKILL:     D:RB.1                  ; (KJFINDL takes it in D)
             (R8)^(RX):D=0? //.busy
             LOADLOCK:R8
             (R8)^(RX):D=0? //.busy
+            FSLOCK:R8
+            (R8)^(RX):D=0? //.busy
             RB.1:R8.1
-            JARGS-TCBLEN+2:R8.0     ; its TCB_SP (the TCB is below the argument line)
+            JSTACK-TCBLEN+2:R8.0    ; its TCB_SP (the TCB is below the stack's top)
             (R8++):R7               ; R7 = its saved stack: the frame from R7+1
             SEX R3
             DIS                     ; X, P := 2, 3; IE := 0 (no switch while it changes)

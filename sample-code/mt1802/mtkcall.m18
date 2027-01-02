@@ -7,6 +7,7 @@
 ; Every slot is an LBR into the kernel; a slot the kernel does not implement yet goes to
 ; KNOSUP (DF = 1, D = E_NOTSUP).
 ;
+            INCLUDE "mtdefs.inc"
             INCLUDE "kernel.inc"
 ;
             EXTRN KNOSUP
@@ -19,21 +20,27 @@
             EXTRN KTYPE
             EXTRN KMSG
             EXTRN KBRKTEST
+            EXTRN KOPEN
+            EXTRN KOPENDIR
+            EXTRN KREAD
+            EXTRN KSEEK
+            EXTRN KCLOSE
+            EXTRN KCHDIR
 ;
             ORG O_CLDBOOT
             LBR KCLDBOOT            ; O_CLDBOOT
             LBR KNOSUP              ; O_WRMBOOT
-            LBR KNOSUP              ; O_OPEN
-            LBR KNOSUP              ; O_READ
+            LBR KOPEN               ; O_OPEN
+            LBR KREAD               ; O_READ
             LBR KNOSUP              ; O_WRITE
-            LBR KNOSUP              ; O_SEEK
-            LBR KNOSUP              ; O_CLOSE
-            LBR KNOSUP              ; O_OPENDIR
+            LBR KSEEK               ; O_SEEK
+            LBR KCLOSE              ; O_CLOSE
+            LBR KOPENDIR            ; O_OPENDIR
             LBR KNOSUP              ; O_DELETE
             LBR KNOSUP              ; O_RENAME
             LBR KNOSUP              ; O_EXEC
             LBR KNOSUP              ; O_MKDIR
-            LBR KNOSUP              ; O_CHDIR
+            LBR KCHDIR              ; O_CHDIR
             LBR KNOSUP              ; O_RMDIR
             LBR KNOSUP              ; O_RDLUMP
             LBR KNOSUP              ; O_WRLUMP

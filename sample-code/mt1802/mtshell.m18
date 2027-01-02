@@ -8,11 +8,14 @@
 ;   jobs          the jobs
 ;   wait [n]      wait for job n, or for every job (Ctrl-C stops waiting)
 ;   kill [-9] n   ask job n to stop, or (-9) end it at once
+;   cd [path]     change the current directory, or (no path) show it
 ;   exit          restart the system (O_CLDBOOT)
 ; Jobs (built in until programs come, task 5):
 ;   ticker [n]    "tick 1" to "tick n" (default 5), four a second
 ;   keys          "key x" for each key until q (its input's end: "keys: no input")
 ;   spin          a loop that never calls the kernel (for kill -9)
+;   cat file      a file to the console
+;   ls [dir]      a directory's names (a directory's with a '/')
 ; A foreground job holds the keyboard; Ctrl-C asks it to stop, and after a second ends it.
 ;
             INCLUDE "mtdefs.inc"
@@ -24,12 +27,19 @@
             EXTRN KJKILL
             EXTRN KJLIST
             EXTRN KDEC
+            EXTRN KMYJOB
 ;
             PUBLIC APPMAIN
 ;
 LINE        EQU APPDATA             ; the command line
 LINELEN     EQU 80                  ; its size, with the terminating zero
+CWDBUF      EQU LINE+LINELEN        ; `cd`'s copy of the current directory (JPATHLEN)
 STOPWAIT    EQU 16                  ; a stopped job's grace: 16 x 1/16 s
+; The file jobs' buffers, in the window until programs get memory (task 5): 1K a job,
+; by its number (1-8, then again): the DTA, the descriptor at +200, 64 bytes at +220.
+JOBWIN      EQU 0x8000
+JB_FD       EQU 0x200
+JB_DATA     EQU 0x220
 ;
             PROC APPMAIN
 ;
@@ -91,6 +101,9 @@ PROMPT:     @O_INMSG '> ', 0
             WKILL:RA
             @MATCH
             D=0? //DOKILL
+            WCD:RA
+            @MATCH
+            D=0? //DOCD
             TJOBS:RA
             while (RA)<>0? //{
                 @MATCH
@@ -201,10 +214,30 @@ DOKILL:     0:RC.0                  ; ask
 .usage:     @O_INMSG 'usage: kill [-9] n', 0x0D, 0x0A, 0
             //PROMPT
 ;
+;
+; DOCD: cd [path] (RB -> the path): change the current directory, or show it.
+DOCD:       (RB)=0? //{
+                CWDBUF:RF
+                0:(RF)
+                @O_CHDIR            ; copied out
+                @O_MSG
+                @O_INMSG 0x0D, 0x0A, 0
+                //PROMPT
+            }
+            RB:RF
+            @O_CHDIR
+            DF=0? //PROMPT
+            D:RD.0
+            @O_INMSG 'cd: ', 0
+            RD.0:D
+            @FSERR
+            //PROMPT
+;
 WJOBS:      DB 'jobs', 0
 WEXIT:      DB 'exit', 0
 WWAIT:      DB 'wait', 0
 WKILL:      DB 'kill', 0
+WCD:        DB 'cd', 0
 ;
 ; The jobs: a name, its start; 0 ends the table.
 TJOBS:      DB 'ticker', 0
@@ -213,7 +246,33 @@ TJOBS:      DB 'ticker', 0
             DW KEYS
             DB 'spin', 0
             DW SPIN
+            DB 'cat', 0
+            DW CAT
+            DB 'ls', 0
+            DW LS
             DB 0
+;
+; FSERR: why a file system call failed, and the line's end.
+; Entry:  D = the error code (E_*)
+; Exit:   D = 1 (a job's result)
+; Uses:   D, R7
+;
+FSERR:      D:R7.0
+            D? { 2://.nf  3://.nd  4://.df  10://.bn  else://.num }
+.nf:        @O_INMSG 'not found', 0
+            //.end
+.nd:        @O_INMSG 'not a directory', 0
+            //.end
+.df:        @O_INMSG 'a directory', 0
+            //.end
+.bn:        @O_INMSG 'bad name', 0
+            //.end
+.num:       @O_INMSG 'error ', 0
+            R7.0:D
+            @KDEC
+.end:       @O_INMSG 0x0D, 0x0A, 0
+            1:D
+            RETN
 ;
 ; TRIM: drop the spaces before the line's end.
 ; Entry:  R8 -> the line's end (its 0)
@@ -321,4 +380,86 @@ KEYS:       while //{
 SPIN:       while //{
                 R7++
             }
+;
+; CAT: a file (the argument) to the console, 64 bytes a read.
+CAT:        @JOBBUF
+            RA:RF
+            0:R7.0
+            @O_OPEN
+            DF=1? //.err
+            while //{
+                RD:RF
+                RF+=32              ; JB_DATA-JB_FD
+                64:RC
+                @O_READ
+                DF=1? //.err
+                RC.0:D=0? //break   ; the end
+                RD:RF
+                RF+=32              ; JB_DATA-JB_FD
+                while //{
+                    (RF++):D
+                    @O_TYPE
+                    RC.0-1:RC.0
+                    D=0? //break
+                }
+            }
+            @O_CLOSE
+            0:D
+            RETN
+.err:       D:RC.0
+            @O_INMSG 'cat: ', 0
+            RC.0:D
+            //FSERR
+;
+; LS: the names in a directory (the argument; none: the current one), a directory's
+; with a '/'.
+LS:         @JOBBUF
+            RA:RF
+            @O_OPENDIR
+            DF=1? //.err
+            while //{
+                RD:RF
+                RF+=32              ; JB_DATA-JB_FD
+                32:RC
+                @O_READ
+                DF=1? //.err
+                RC.0:D<>32? //break  ; the end
+                RD:RF
+                RF+=34              ; JB_DATA-JB_FD+2: the entry's lump (15:0)
+                (RF++):D<>0? //.used
+                (RF)=0? //continue  ; a free entry
+.used:          RD:RF
+                RF+=44              ; JB_DATA-JB_FD+12: its name
+                @O_MSG
+                RD:RF
+                RF+=38              ; JB_DATA-JB_FD+6: its flags
+                (RF)&FF_DIR:D<>0? //{
+                    '/':D
+                    @O_TYPE
+                }
+                @O_INMSG 0x0D, 0x0A, 0
+            }
+            @O_CLOSE
+            0:D
+            RETN
+.err:       D:RC.0
+            @O_INMSG 'ls: ', 0
+            RC.0:D
+            //FSERR
+;
+; JOBBUF: the calling job's buffers in the window (JOBWIN, 1K by the job's number).
+; Entry:  -
+; Exit:   RD -> its descriptor, the DTA set in it
+; Uses:   D, R7, RB, RD
+;
+JOBBUF:     @KMYJOB
+            RB+=2                   ; JB_NUM
+            (RB)-1&#07<<2+HIGH(JOBWIN):RB.1
+            0:RB.0                  ; RB -> the DTA
+            RB.1+HIGH(JB_FD):RD.1
+            LOW(JB_FD):RD.0         ; RD -> the descriptor
+            RD:R7
+            R7+=4                   ; FD_DTA
+            RB:(R7++)
+            RETN
             ENDP
