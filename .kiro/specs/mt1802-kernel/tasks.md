@@ -6,20 +6,34 @@ and tool tests passing (R8.2), the formatting rules followed, and a suggested co
 Where an Elf/OS interface or format gets in the way, DK6 applies: record the change in
 the design.
 
-- [ ] 1. Facts: the Elf/OS 4 format on real disks (stage 1)
-  - [ ] 1.1 A scripted emulator run of real Mini/DOS (from the Mini/ROM's ROM disk) that
+- [x] 1. Facts: the Elf/OS 4 format on real disks (stage 1)
+  - [x] 1.1 A scripted emulator run of real Mini/DOS (from the Mini/ROM's ROM disk) that
     formats a CF image and writes known files and directories: a small file, a file of
     several lumps, a nested directory, a deleted file. Kept as a test fixture generator,
     repeatable. (M)
     - _Requirements: 3.5, 9.2_
-  - [ ] 1.2 Read those images by hand (a Rust test that dumps them) and confirm every
+    - Done: `crates/mtdisk/tests/minidos.rs` (needs the Mini/ROM image, else skips). The
+      disks are made in memory and never committed: they hold Mini/DOS's kernel and
+      utilities (GPL-3.0, and Mike Riley's non-commercial code). `MINIDOS_REF_OUT=path`
+      writes one out. Script notes: `touch` does not create files; `rename` takes the
+      new name without a path; `crc` is the oracle for file contents.
+  - [x] 1.2 Read those images by hand (a Rust test that dumps them) and confirm every
     (verify) item of design section 3: sector 0's system data, the lump size, the LAT's
     place and end mark, the directory entry fields, the flags, the error codes. Update the
     design with what was found. (S)
     - _Requirements: 3.1, 3.2_
-  - [ ] 1.3 `mtfs` read-only in the `mtdisk` crate: `mtfs list`, `mtfs get`, `mtfs check`
+    - Done: design section 3 rewritten as verified facts. New findings: the year is
+      stored from 2000; `copy` drops the executable flag; names are not cleared after
+      their zero; a program header's size is the memory image, not the file; Mini/DOS's
+      `free` counts one more free lump than the LAT. The files read back give Mini/DOS's
+      own `crc` (CRC-16/KERMIT).
+  - [x] 1.3 `mtfs` read-only in the `mtdisk` crate: `mtfs list`, `mtfs get`, `mtfs check`
     (the LAT against the directories), with tests on the 1.1 images. (M)
     - _Requirements: 9.2_
+    - Done: `mtdisk::elfs` (the reader and `check`) and the `mtfs` binary; unit tests on a
+      hand-made image (reading, listing, errors, and `check` finding a lost lump, a
+      shared lump, a loop and a freed reserved lump), and `mtfs check`, `list` and `get`
+      on the Mini/DOS disk.
 
 - [ ] 2. Memory map, call table and boot (stage 2)
   - [ ] 2.1 The new map in `mtdefs.inc` (design section 1): code to 3FFF, fixed areas at

@@ -82,21 +82,45 @@ list). Calls that wait (the file system, the console) let the other tasks run.
 
 ## 3. File system
 
-### On disk (Elf/OS 4 / Mini/DOS 4.3)
+### On disk (Elf/OS 4 / Mini/DOS 4.3): verified (task 1.2)
 
-- 512-byte sectors, addressed by LBA. Space is allocated in **lumps** of 8 sectors (4K)
-  (verify: the kernel's fixed lump shift of 3).
-- **Sector 0** holds the boot loader (its first bytes) and the system data: the disk size
-  in lumps (at 10Bh) and the master (root) directory's entry (at 12Ch) (verify the other
-  fields).
+Checked on disks that Mini/DOS 4.3.6 formatted and wrote in the emulator
+(`crates/mtdisk/tests/minidos.rs`; the reader is `mtdisk::elfs`). All numbers are
+big-endian.
+
+- 512-byte sectors, addressed by LBA. Space is allocated in **lumps** of 8 sectors (4K);
+  lump n is sectors 8n to 8n+7.
+- **Sector 0**: bytes 000-0FF are the boot loader (all zero after a fast `format`, which
+  writes none). The system data: the size in sectors (100, 4 bytes), a type byte (104,
+  01), the master directory's first sector (105, 2 bytes), the lump size in sectors (10A,
+  08), the size in lumps (10B, 2 bytes), and the master directory's entry (12C, 32
+  bytes). The other bytes to 1FF were zero.
 - Sectors 1-16 are outside the file system (Elf/OS keeps its kernel there).
-- The **lump allocation table** (LAT) starts at sector 17: one 16-bit entry per lump,
-  256 per sector. An entry is 0 for a free lump, the next lump of the file, or an
-  end-of-chain mark (verify the value, FEFEh in Elf/OS).
-- A **directory** is a file of 32-byte entries: the first lump (4 bytes), the bytes used
-  in the last lump (the EOF, 2), flags (1: directory 01h, executable 02h, write-protect
-  04h, hidden 08h, archive 10h), date and time (4), an auxiliary byte (1) and the name
-  (20, zero-terminated). An entry with lump 0 is unused (verify the field offsets).
+- The **LAT** starts at sector 17: one 16-bit entry per lump, 256 per sector. 0000 free,
+  FFFF reserved, FEFE the end of a chain, anything else the next lump. On a 1 MB card
+  lumps 0-2 (sector 0, the kernel area, the LAT) are reserved and the master directory
+  is lump 3.
+- A **directory** is a file of 32-byte entries: the first lump (4 bytes), the EOF (2),
+  flags (1), date (2), time (2), an auxiliary byte (1), the name (20, zero-terminated).
+  An entry whose lump is 0 is free, and a new entry reuses the first free one. Bytes
+  after the name's zero are not cleared (left over from earlier names): a reader stops
+  at the zero, and our writer clears them.
+- A file is `(lumps - 1) * 4096 + EOF` bytes long. Read that way, the two-lump kernel
+  gives the checksum Mini/DOS's `crc` prints (CRC-16/KERMIT).
+- **Flags**: directory 01h, executable 02h, write-protect 04h, hidden 08h, archive 10h.
+  Directories were 11h. Files copied with `copy` had only 10h, so `copy` does not keep
+  the executable flag (whether `o_exec` needs it is checked in task 5).
+- **Date**: 7 bits of year, 4 of month, 5 of day. This Mini/DOS with Mini/BIOS 2.4.0
+  stores the year from 2000 (24 for 2024), not from 1972 as older Elf/OS documents say.
+  **Time**: 5 bits of hour, 6 of minute, 5 of seconds halved (hour and minute checked
+  against the RTC).
+- **Programs**: a 6-byte header, then the image: load address, size, start address. The
+  size is the memory image, which can be larger than the file (`free`: 04A1h in a 653-byte
+  file), so the loader reads the file and clears the rest.
+- Mini/DOS's `free` reported one more free lump than the LAT's zero entries (246 against
+  245): a reporting difference, not a format rule. Ours counts the LAT.
+- Error codes: e_exists 1, e_notfound 2, e_notdir 3, e_notfile 4, e_notempty 5,
+  e_notexec 6, e_nospace 7, e_deverror 8, e_readonly 9, e_invname 10, e_notopen 11.
 
 ### Model
 

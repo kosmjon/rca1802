@@ -11,7 +11,11 @@ path = "src/lib.rs"
 [[bin]]
 name = "mtdisk"
 path = "src/main.rs"
+[[bin]]
+name = "mtfs"
+path = "src/mtfs.rs"
 
 [dev-dependencies]
 asm1802 = { workspace = true }
 mol1802 = { workspace = true }
+elf2 = { workspace = true }

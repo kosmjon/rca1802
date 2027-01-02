@@ -10,3 +10,11 @@ I will handle all commit and push you are free to suggest when is a good time to
 
 # MOL1802
 Write code in tight, expressive, idiomatic MOL1802 unless otherwise specified. The MT1802 source is offers good examples.
+
+# Style
+Semi-colon should immediate at end of statements and then space until comments start in column 37.
+
+Bad
+LABEL:      (R7++):D+(RX):(R2)      ; Comment
+Good
+LABEL:      (R7++):D+(RX):(R2);     Comment

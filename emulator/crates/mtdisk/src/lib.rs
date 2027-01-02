@@ -8,8 +8,11 @@
 //! - [`link`]: a segment's image and fixups, linked and checked with Link/02.
 //! - [`image`]: the program disk (boot sector, catalog, system image, segments), the
 //!   minimum-configuration check, and reading a disk back.
+//! - [`elfs`]: the Elf/OS 4 file system as Mini/DOS writes it (the MT1802 kernel's
+//!   disks), read-only for now.
 
 pub mod def;
+pub mod elfs;
 pub mod gen;
 pub mod image;
 pub mod link;

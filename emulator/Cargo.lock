@@ -489,6 +489,7 @@ name = "mtdisk"
 version = "0.1.0"
 dependencies = [
  "asm1802",
+ "elf2",
  "mol1802",
 ]
 
