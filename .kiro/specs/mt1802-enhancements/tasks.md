@@ -165,3 +165,11 @@ message.
     segments, generated into build\ovdemo. BOOTLBA removed (the disk is always at LBA 0).
     Tests: overlays_are_dropped_least_recently_used_on_the_expander_ram,
     the_rom_boots_the_overlay_demo_on_the_expander_ram, overlays_all_fit_in_bank_1_of_the_bank_card.
+
+- [x] 12. A slow CF drive, LD_NOCAT, and MOL style
+  - Done: elf2 mini.cf.busy_us (BSY for that long after each command: registers read 80h,
+    writes ignored, DMA waits). Tests: cf_reads_wait_for_a_slow_drive_while_a_task_runs,
+    cf_reads_time_out_on_a_drive_that_stays_busy (BOOT stops on CF_TIMEOUT; cftest reads
+    all time out), a_direct_load_boot_stops_on_a_damaged_catalog. MTBOOTLD now names FF
+    for a catalog failure. bringup, ovdemo, ov1-3 and BOOT's memory detection rewritten
+    in MOL1802 sugar; mol1802 fix: a call's quoted arguments may hold : and ?.

@@ -283,7 +283,15 @@ pub struct MiniCfConfig {
     pub ef: Option<u8>,
     /// The card's interrupt output is connected to /INT. Default false.
     pub interrupt: bool,
+    /// A slow drive: after each command the drive is busy for this many
+    /// microseconds (status reads 80h, BSY; register writes are ignored and DMA
+    /// waits). 0, the default, is a drive that finishes every command at once. At
+    /// most 60 000 000 (a minute), enough to outlast any driver timeout.
+    pub busy_us: u32,
 }
+
+/// The longest `busy_us`.
+pub const CF_BUSY_US_MAX: u32 = 60_000_000;
 
 impl Default for MiniCfConfig {
     fn default() -> Self {
@@ -292,6 +300,7 @@ impl Default for MiniCfConfig {
             group: GroupSel::Group(0),
             ef: None,
             interrupt: false,
+            busy_us: 0,
         }
     }
 }
@@ -448,6 +457,12 @@ impl Config {
             }
             group_ok("mini.cf.group", c.group)?;
             ef_ok("mini.cf.ef", c.ef)?;
+            if c.busy_us > CF_BUSY_US_MAX {
+                return bad(
+                    "mini.cf.busy_us",
+                    format!("{}; must be at most {CF_BUSY_US_MAX}", c.busy_us),
+                );
+            }
         }
         if let Some(b) = &m.bank {
             if !port_ok(b.port) {

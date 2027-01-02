@@ -30,137 +30,100 @@ O_LOG       EQU APPDATA+16          ; 4 bytes per call: 0 resident, 1 loaded or 
 ;
             PROC APPMAIN
 ;
-; APPMAIN: the first task, reached from BOOT.
-            @PRINTI
-            DB 0x0D, 0x0A, 'MT1802 OVERLAY DEMO', 0x0D, 0x0A, 0
-            SCRIPT:RD               ; RD -> the next overlay to call
-            0:RF                    ; RF.1 = the pass
-OMNEXT:     LDA RD
-            LBZ OMDONE
-            PLO RF                  ; RF.0 = the overlay
-            GHI RF
-            ADI 0x01
-            PHI RF
-            @PRINTI
-            DB 'CALL OV', 0
-            GLO RF
+; APPMAIN: the first task, reached from BOOT. RD walks SCRIPT, RF.0 is the overlay,
+; RF.1 the pass.
+            @PRINTI 0x0D,0x0A,'MT1802 OVERLAY DEMO',0x0D,0x0A,0
+            SCRIPT:RD
+            0:RF
+OMNEXT:     (RD++):RF.0
+            D=0? //OMDONE
+            RF.1+1:RF.1
+            @PRINTI 'CALL OV',0
+            RF.0:D
             @HEXDIG
-            @PRINTI
-            DB ': ', 0
-            GLO RF
+            @PRINTI ': ',0
+            RF.0:D
             @OVLOAD
-            LBDF OMERR
-            PLO RB                  ; RB.0 = 0 resident, 1 loaded
+            DF=1? //OMERR
+            D:RB.0                  ; 0 resident, 1 loaded
             @LOGAT
-            GLO RB
-            STR R7
-            LBZ OMRES
-            O_LOADS:R7
-            LDN R7
-            ADI 0x01
-            STR R7
-            @PRINTI
-            DB 'LOADED IN ', 0
-            LBR OMWHERE
-OMRES:      O_HITS:R7
-            LDN R7
-            ADI 0x01
-            STR R7
-            @PRINTI
-            DB 'RESIDENT IN ', 0
-OMWHERE:    GLO RF
+            RB.0:(R7)
+            D=0? //{
+                O_HITS:R7
+                (R7)+1:(R7)
+                @PRINTI 'RESIDENT IN ',0
+            } else //{
+                O_LOADS:R7
+                (R7)+1:(R7)
+                @PRINTI 'LOADED IN ',0
+            }
+            RF.0:D
             @V_MTSEGINFO            ; R8 = the base, R9.0 = the bank latch value
             @LOGAT
-            INC R7
-            GLO R9
-            STR R7
-            INC R7
-            GHI R8
-            STR R7
-            GLO R9
+            R7++
+            R9.0:(R7++)
+            R8.1:(R7)
+            R9.0:D
             @PHEX
-            @PRINTI
-            DB ':', 0
-            GHI R8
+            @PRINTI ':',0
+            R8.1:D
             @PHEX
-            GLO R8
+            R8.0:D
             @PHEX
-            @PRINTI
-            DB ', ', 0
-            GHI RF
+            @PRINTI ', ',0
+            RF.1:D
             @OVRUN                  ; D = its number, R9.0 = what its work area held
-            PLO RB                  ; RB.0 = the answer
+            D:RB.0                  ; RB.0 = the answer
             @LOGAT
-            INC R7
-            INC R7
-            INC R7
-            GLO R9
-            STR R7
-            GLO R9
-            LBZ OMFRESH
-            @PRINTI
-            DB 'LEFT BY PASS ', 0
-            GLO R9
+            R7+=3
+            R9.0:(R7)
+            D=0? //{
+                @PRINTI 'FRESH',0
+            } else //{
+                @PRINTI 'LEFT BY PASS ',0
+                R9.0:D
+                @PHEX
+            }
+            @PRINTI ', PASS ',0
+            RF.1:D
             @PHEX
-            LBR OMPASS
-OMFRESH:    @PRINTI
-            DB 'FRESH', 0
-OMPASS:     @PRINTI
-            DB ', PASS ', 0
-            GHI RF
-            @PHEX
-            GLO RB
-            STR R2
-            GLO RF
-            XOR
-            LBNZ OMBAD
-            @PRINTI
-            DB ' OK', 0x0D, 0x0A, 0
-            LBR OMNEXT
-OMBAD:      @PRINTI
-            DB ' BAD', 0x0D, 0x0A, 0
-            LBR OMCOUNT
-OMERR:      PLO RB                  ; RB.0 = the error code
+            RB.0:(R2)
+            RF.0^(RX):D=0? //{
+                @PRINTI ' OK',0x0D,0x0A,0
+                //OMNEXT
+            }
+            @PRINTI ' BAD',0x0D,0x0A,0
+            //OMCOUNT
+OMERR:      D:RB.0                  ; RB.0 = the error code
             @LOGAT
-            LDI 0xFF
-            STR R7
-            @PRINTI
-            DB 'LOAD ERROR ', 0
-            GLO RB
+            #FF:(R7)
+            @PRINTI 'LOAD ERROR ',0
+            RB.0:D
             @PHEX
-            @PRINTI
-            DB 0x0D, 0x0A, 0
+            @PRINTI 0x0D,0x0A,0
 OMCOUNT:    O_ERRS:R7
-            LDN R7
-            ADI 0x01
-            STR R7
-            LBR OMNEXT
+            (R7)+1:(R7)
+            //OMNEXT
 ;
-OMDONE:     @PRINTI
-            DB 'DONE: ', 0
+OMDONE:     @PRINTI 'DONE: ',0
             O_LOADS:R7
-            LDN R7
+            (R7):D
             @PHEX
-            @PRINTI
-            DB ' LOADS, ', 0
+            @PRINTI ' LOADS, ',0
             O_DROPS:R7
-            LDN R7
+            (R7):D
             @PHEX
-            @PRINTI
-            DB ' DROPS, ', 0
+            @PRINTI ' DROPS, ',0
             O_HITS:R7
-            LDN R7
+            (R7):D
             @PHEX
-            @PRINTI
-            DB ' RESIDENT, ', 0
+            @PRINTI ' RESIDENT, ',0
             O_ERRS:R7
-            LDN R7
+            (R7):D
             @PHEX
-            @PRINTI
-            DB ' ERRORS', 0x0D, 0x0A, 0
+            @PRINTI ' ERRORS',0x0D,0x0A,0
             O_DONE:R7
-            LDI 0xA5
-            STR R7
+            #A5:(R7)
             while //{               ; idle
                 @V_MTYIELD
             }
@@ -176,83 +139,59 @@ SCRIPT:     DB 1, 2, 3, 1, 3, 2, 0
 ;         code (LD_NOROOM if dropping every other overlay did not make room)
 ; Uses:   R7, R8, R9, RA, RB, RC
 ;
-OVLOAD:     PLO RA                  ; RA.0 = the overlay
+OVLOAD:     D:RA.0                  ; RA.0 = the overlay
             O_CLK:R7
-            LDN R7
-            ADI 0x01
-            STR R7
-            PHI RA                  ; RA.1 = the time of this call
-            GLO RA
-            ADI LOW(OVUSE)
-            PLO R7
-            LDI HIGH(OVUSE)
-            PHI R7
-            GHI RA
-            STR R7                  ; used now
-            GLO RA
+            (R7)+1:(R7):RA.1        ; the clock ticks: RA.1 = the time of this call
+            RA.0+LOW(OVUSE):R7.0
+            HIGH(OVUSE):R7.1
+            RA.1:(R7)               ; used now
+            RA.0:D
             @V_MTSEGINFO
-            LBDF OLTRY              ; not resident
-            LDI 0x00
-            SHR                     ; DF = 0, D = 0
-            RETN
-OLTRY:      BOOTSRC:R9
-            GLO RA
+            DF=0? //{               ; resident
+                0:D
+                0:DF
+                RETN
+            }
+.try:       BOOTSRC:R9
+            RA.0:D
             @V_MTLOAD
-            LBDF OLNOLD
-            LDI 0x01                ; loaded (DF = 0)
-            RETN
-OLNOLD:     PLO RB                  ; RB.0 = the code
-            XRI LD_NOROOM
-            LBNZ OLFAIL
-            LDI 0xFF
-            PHI RB                  ; RB.1 = the oldest time so far
-            LDI 0x00
-            PLO RB                  ; RB.0 = its overlay: none yet
-            LDI OVCOUNT
-            PLO RC                  ; RC.0 = the overlay looked at
-OLSCAN:     GLO RC
-            STR R2
-            GLO RA
-            XOR
-            LBZ OLSKIP              ; the one wanted
-            GLO RC
-            @V_MTSEGINFO
-            LBDF OLSKIP             ; not resident
-            GLO RC
-            ADI LOW(OVUSE)
-            PLO R7
-            LDI HIGH(OVUSE)
-            PHI R7
-            LDN R7
-            STR R2
-            GHI RB
-            SM                      ; oldest - its time
-            LBNF OLSKIP             ; used later
-            LDN R7
-            PHI RB
-            GLO RC
-            PLO RB
-OLSKIP:     DEC RC
-            GLO RC
-            LBNZ OLSCAN
-            GLO RB
-            LBZ OLFULL              ; nothing left to drop
+            DF=0? //{
+                1:D                 ; loaded (DF = 0)
+                RETN
+            }
+            D:RB.0                  ; RB.0 = the code
+            D<>LD_NOROOM? //.fail
+            #FF:RB.1                ; RB.1 = the oldest time so far
+            0:RB.0                  ; RB.0 = its overlay: none yet
+            OVCOUNT:RC.0            ; RC.0 = the overlay looked at
+.scan:      RC.0:(R2)
+            RA.0^(RX):D<>0? //{     ; not the one wanted
+                RC.0:D
+                @V_MTSEGINFO
+                DF=0? //{           ; resident
+                    RC.0+LOW(OVUSE):R7.0
+                    HIGH(OVUSE):R7.1
+                    (R7):(R2)
+                    RB.1-(RX):D
+                    DF=1? //{       ; used no later than the oldest so far
+                        (R7):RB.1
+                        RC.0:RB.0
+                    }
+                }
+            }
+            RC.0--<>0? //.scan
+            RB.0:D=0? //.full       ; nothing left to drop
             @V_MTDROP
             O_DROPS:R7
-            LDN R7
-            ADI 0x01
-            STR R7
-            @PRINTI
-            DB 'DROPPED OV', 0
-            GLO RB
+            (R7)+1:(R7)
+            @PRINTI 'DROPPED OV',0
+            RB.0:D
             @HEXDIG
-            @PRINTI
-            DB ', ', 0
-            LBR OLTRY
-OLFULL:     LDI LD_NOROOM
-            PLO RB
-OLFAIL:     GLO RB
-            SMI 0x00                ; DF = 1
+            @PRINTI ', ',0
+            //.try
+.full:      LD_NOROOM:RB.0
+.fail:      RB.0:D
+            1:DF                    ; DF = 1, D = the code
             RETN
 ;
 ; OVRUN: far-call overlay RF.0's OVn_RUN with the pass.
@@ -260,20 +199,16 @@ OLFAIL:     GLO RB
 ; Exit:   as OVn_RUN: D = n if its work area took the pass, R9.0 = what it held
 ; Uses:   RC.1, and the overlay's R7, R8, R9
 ;
-OVRUN:      PHI RC                  ; RC.1 = the pass
-            GLO RF
-            XRI 0x01
-            LBZ ORUN1
-            GLO RF
-            XRI 0x02
-            LBZ ORUN2
-            GHI RC
+OVRUN:      D:RC.1                  ; RC.1 = the pass
+            RF.0:D
+            D? { 1://.one 2://.two }
+            RC.1:D
             FCALL OV3_RUN
             RETN
-ORUN1:      GHI RC
+.one:       RC.1:D
             FCALL OV1_RUN
             RETN
-ORUN2:      GHI RC
+.two:       RC.1:D
             FCALL OV2_RUN
             RETN
 ;
@@ -282,14 +217,8 @@ ORUN2:      GHI RC
 ; Exit:   R7 -> the entry
 ; Uses:   D, R7
 ;
-LOGAT:      GHI RF
-            SMI 0x01
-            SHL
-            SHL
-            ADI LOW(O_LOG)
-            PLO R7
-            LDI HIGH(O_LOG)
-            PHI R7
+LOGAT:      RF.1-1<<2+LOW(O_LOG):R7.0
+            HIGH(O_LOG):R7.1
             RETN
 ;
 ; PRINTI: print the 0-terminated string that follows the call.
@@ -297,24 +226,22 @@ LOGAT:      GHI RF
 ; Exit:   returns after the string's 0, D = 0
 ; Uses:   D
 ;
-PRINTI:     LDA R6
-            LBZ PIEND
-            @V_MTPUTC
-            LBR PRINTI
-PIEND:      RETN
+PRINTI:     while //{
+                (R6++):D
+                D=0? //break
+                @V_MTPUTC
+            }
+            RETN
 ;
 ; PHEX: print a byte as two hex digits.
 ; Entry:  D = the byte
 ; Exit:   -
 ; Uses:   D, RB.1
 ;
-PHEX:       PHI RB
-            SHR
-            SHR
-            SHR
-            SHR
+PHEX:       D:RB.1
+            D>>4:D
             @HEXDIG
-            GHI RB
+            RB.1:D
             @HEXDIG
             RETN
 ;
@@ -323,11 +250,12 @@ PHEX:       PHI RB
 ; Exit:   -
 ; Uses:   D
 ;
-HEXDIG:     ANI 0x0F
-            SMI 0x0A
-            LBNF HDNUM              ; 0-9
-            ADI 0x07                ; A-F
-HDNUM:      ADI 0x3A
+HEXDIG:     D&#0F:D
+            D-#0A:D
+            DF=1? //{
+                D+#07:D             ; A-F
+            }
+            D+#3A:D
             @V_MTPUTC
             RETN
             ENDP

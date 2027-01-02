@@ -9,6 +9,7 @@
   "activationEvents": [
     "workspaceContains:**/*.asm",
     "workspaceContains:**/*.m18",
+    "workspaceContains:**/*.lst",
     "onLanguage:asm",
     "onLanguage:plaintext"
   ],

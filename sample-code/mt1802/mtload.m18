@@ -150,12 +150,16 @@ MBLOOP:     LDMODE:RA
             LDI 0xFF
             STR RA
             @LDSCAN
-            LBDF MBFAIL
+            DF=1? //MBCAT
             LDFOUND:RA
-            LDN RA
-            LBZ LDOK                ; none left
+            (RA)=0? //LDOK          ; none left
             @LDLOAD
-            LBNF MBLOOP
+            DF=0? //MBLOOP
+            //MBFAIL
+MBCAT:      D:RC.0                  ; the catalog failed: no segment to name (LDSCAN
+            LDSEG:RA                ; set LDSEG to the entries it looked at)
+            #FF:(RA)
+            RC.0:D
 MBFAIL:     PLO RC                  ; RC.0 = the code
             XRI CF_NOCARD
             LBZ MBQUIET             ; no card: nothing to say

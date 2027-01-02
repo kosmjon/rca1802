@@ -56,7 +56,7 @@ impl MiniSystem {
             group: GroupReg::default(),
             mem: MiniMemory::new(cfg, floating),
             serial: cfg.serial_1854.as_ref().map(|c| Mini1854::new(c, cps)),
-            cf: cfg.cf.as_ref().map(MiniCf::new),
+            cf: cfg.cf.as_ref().map(|c| MiniCf::new(c, cps)),
             rtc: cfg.expander.as_ref().map(|e| MiniRtc::new(e, cps)),
         }
     }

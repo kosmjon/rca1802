@@ -610,6 +610,51 @@ fn clear_resets_the_latch_the_counter_and_the_drive_but_keeps_the_image() {
 }
 
 #[test]
+fn a_slow_drive_is_busy_after_each_command_and_then_delivers() {
+    // 1000 us at 4 MHz is 500 machine cycles.
+    let slow = MiniCfConfig {
+        busy_us: 1000,
+        ..MiniCfConfig::default()
+    };
+    let (mut m, _) = with_disk(slow, 4);
+    park(&mut m);
+    command(&mut m, 2, CMD_READ);
+    assert_eq!(rd(&mut m, R_STAT), 0x80, "BSY, nothing else");
+    assert_eq!(rd(&mut m, R_LBA0), 0x80, "every register reads BSY");
+    wr(&mut m, R_LBA0, 0x33);
+    // DMA waits while busy.
+    set_r0(&mut m, 0x4000);
+    sel(&mut m, COUNT | 1);
+    sel(&mut m, DMA_IN | R_DATA);
+    m.run(200);
+    assert_eq!(r0(&m), 0x4000, "no DMA while busy");
+    m.run(2000);
+    assert_eq!(r0(&m), 0x4200, "one sector by DMA once ready");
+    assert_eq!(ram(&m, 0x4000, BLOCK_SIZE), block(2), "sector 2");
+    assert_eq!(rd(&mut m, R_LBA0), 2, "the write while busy was ignored");
+    assert_eq!(rd(&mut m, R_STAT) & 0x80, 0, "not busy");
+}
+
+#[test]
+fn a_slow_drive_without_an_image_is_never_busy() {
+    let mut m = machine(MiniCfConfig {
+        busy_us: 1000,
+        ..MiniCfConfig::default()
+    });
+    command(&mut m, 0, CMD_READ);
+    assert_eq!(rd(&mut m, R_STAT), 0x00, "no drive: status 00, as before");
+}
+
+#[test]
+fn busy_us_is_limited_to_a_minute() {
+    let c = config(MiniCfConfig {
+        busy_us: crate::mini::config::CF_BUSY_US_MAX + 1,
+        ..MiniCfConfig::default()
+    });
+    assert!(Machine::new(c).is_err());
+}
+
+#[test]
 fn a_machine_with_a_cf_card_uses_it_as_the_ide_drive() {
     let mut m = machine(MiniCfConfig::default());
     assert!(!m.sd_present());

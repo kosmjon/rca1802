@@ -47,494 +47,341 @@ B_LIST      EQU APPDATA+32          ; the pool pages taken by LOW RAM (up to 96)
 ;
             PROC APPMAIN
 ;
-; APPMAIN: the first task, reached from BOOT (bank 0 selected, SEG1 loaded).
-            @PRINTI
-            DB 0x0D, 0x0A, 'MT1802 BRING-UP', 0x0D, 0x0A, 0
+; APPMAIN: the first task, reached from BOOT (bank 0 selected, SEG1 loaded). Each
+; part below ends with VERDICT, whose inline byte names its result.
+TMEM:       @PRINTI 0x0D,0x0A,'MT1802 BRING-UP',0x0D,0x0A,'WINDOW MEMORY:  ',0
             MTMEM:R7
-            LDN R7
-            PLO RD
+            (R7):RD.0
             B_MEM:R7
-            GLO RD
-            STR R7
-            @PRINTI
-            DB 'WINDOW MEMORY:  ', 0
-            GLO RD
-            LBZ MMNONE
-            XRI MEM_BANKCARD
-            LBZ MMBANK
-            @PRINTI
-            DB 'EXPANDER RAM', 0x0D, 0x0A, 0
-            LBR CLOCK
-MMBANK:     @PRINTI
-            DB 'BANK CARD', 0x0D, 0x0A, 0
-            LBR CLOCK
-MMNONE:     @PRINTI
-            DB 'NONE', 0x0D, 0x0A, 0
+            RD.0:(R7)
+            D? { 0://.none 1://.bank }
+            @PRINTI 'EXPANDER RAM',0x0D,0x0A,0
+            //TTICK
+.bank:      @PRINTI 'BANK CARD',0x0D,0x0A,0
+            //TTICK
+.none:      @PRINTI 'NONE',0x0D,0x0A,0
 ;
-; CLOCK TICK: count the ticks during a busy loop of 64K passes.
-CLOCK:      @PRINTI
-            DB 'CLOCK TICK:     ', 0
+; CLOCK TICK: the ticks during a busy loop of 64K passes.
+TTICK:      @PRINTI 'CLOCK TICK:     ',0
             MTCLOCK3:R9
-            LDN R9
-            PLO RD                  ; RD.0 = the first tick
+            (R9):RD.0               ; the first tick
             0:R7
-CKLOOP:     DEC R7
-            GLO R7
-            LBNZ CKLOOP
-            GHI R7
-            LBNZ CKLOOP
-            LDN R9
-            STR R2
-            GLO RD
-            SD                      ; now - first
-            PLO RD
+.spin:      R7--<>0? //.spin
+            RD.0:(R2)
+            (R9)-(RX):RD.0          ; now - first
             B_TICKS:R7
-            GLO RD
-            STR R7
+            RD.0:(R7)
             @PHEX
-            @PRINTI
-            DB ' TICKS IN 64K LOOPS ', 0
-            GLO RD
-            LBNZ CKOK
+            @PRINTI ' TICKS IN 64K LOOPS ',0
+            RD.0:D<>0? //.ok
             B_NOTICK:R7
-            LDI 0x01
-            STR R7
-            LBR CKV
-CKOK:       LDI 0x00
-CKV:        PLO RD
-            B_TICK:RF
-            GLO RD
-            @VERDICT
+            1:(R7)
+            1:D
+            //.v
+.ok:        0:D
+.v:         @VERDICT B_TICK-APPDATA
 ;
 ; LOW RAM: take pool pages until only the reserve is left, test each, give them back.
-            @PRINTI
-            DB 'LOW RAM:        ', 0
+TLOW:       @PRINTI 'LOW RAM:        ',0
             B_LIST:RC               ; RC -> the next list byte
             0:RD                    ; RD.0 = pages, RD.1 = the result
-LRNEXT:     LDI ALC_TRY
-            @V_MTALLOC
-            LBNZ LRFREE             ; down to the reserve
-            GHI R8
-            STR RC
-            INC RC
-            INC RD
-            GHI R8
-            PHI RA
-            @PGTEST
-            LBNF LRNEXT
-            LDI 0x01
-            PHI RD                  ; bad: RA = the address
-LRFREE:     GLO RD
-            PLO R9                  ; R9.0 = the pages to give back
-LRREL:      GLO R9
-            LBZ LRSUM
-            DEC RC
-            LDN RC
-            PHI R8
-            LDI ALC_FREE
-            @V_MTALLOC
-            DEC R9
-            LBR LRREL
-LRSUM:      GLO RD
+            while //{
+                ALC_TRY:D
+                @V_MTALLOC
+                D<>0? //break       ; down to the reserve
+                R8.1:(RC++)
+                RD++
+                R8.1:RA.1
+                @PGTEST
+                DF=1? //{
+                    1:RD.1          ; bad: RA = the address
+                    //break
+                }
+            }
+            RD.0:R9.0               ; R9.0 = the pages to give back
+            while R9.0<>0? //{
+                (--RC):R8.1
+                ALC_FREE:D
+                @V_MTALLOC
+                R9--
+            }
+            B_LOWPG:R7
+            RD.0:(R7)
             @PHEX
-            @PRINTI
-            DB ' PAGES ', 0
-            GHI RD
-            LBZ LRV
-            @BADAT
-LRV:        B_LOWPG:R7
-            GLO RD
-            STR R7
-            B_LOWRAM:RF
-            GHI RD
-            @VERDICT
+            @PRINTI ' PAGES ',0
+            RD.1:D
+            D<>0? //{
+                @BADAT
+            }
+            RD.1:D
+            @VERDICT B_LOWRAM-APPDATA
 ;
 ; WINDOW RAM: every page of every bank in LDBANKS that the loader's map shows free
 ; (not a segment, and RAM: BOOT marks the rest used).
-            @PRINTI
-            DB 'WINDOW RAM:     ', 0
+TWIN:       @PRINTI 'WINDOW RAM:     ',0
             0:RD                    ; RD = pages tested
-            LDI 0x00
-            PHI RC                  ; RC.1 = the result
+            0:RC.1                  ; RC.1 = the result
             LDBANKS:R7
-            LDN R7
-            SHR                     ; bank 1 in bit 0
-            PHI R9                  ; R9.1 = the banks still to look at
-            LBNZ WBSTART
-            LDI 0x02
-            PHI RC                  ; no bank: SKIP
-            LBR WSUM
-WBSTART:    LDI 0x01
-            PLO R9                  ; R9.0 = the bank
-WBANK:      GHI R9
-            SHR
-            PHI R9
-            LBNF WBNEXT             ; not in LDBANKS
-            GLO R9
-            ORI BANKON
-            @V_MTBANK
-            GLO R9
-            SHL
-            SHL
-            SHL
-            SHL
-            PLO R8
-            LDI HIGH(LDMAP)
-            PHI R8                  ; R8 -> the bank's map
-            LDI 0x01
-            PLO R7                  ; R7.0 = the page's bit
-            LDI 0x80
-            PHI R7                  ; R7.1 = the page
-WPAGE:      LDN R8
-            STR R2
-            GLO R7
-            AND
-            LBNZ WSTEP              ; used
-            GHI R7
-            PHI RA
-            @PGTEST
-            LBDF WBAD
-            INC RD
-            B_FREEPG:RF
-            LDN RF
-            LBNZ WSTEP
-            GHI R7
-            STR RF                  ; the first free page, for ROM/RAM SWITCH
-WSTEP:      GLO R7
-            SHL
-            PLO R7
-            LBNZ WNEXT
-            INC R8                  ; the next map byte
-            LDI 0x01
-            PLO R7
-WNEXT:      GHI R7
-            ADI 0x01
-            PHI R7
-            LBNZ WPAGE
-WBNEXT:     INC R9
-            GLO R9
-            XRI 0x08
-            LBNZ WBANK
-            LBR WBDONE
-WBAD:       LDI 0x01
-            PHI RC
-WBDONE:     LDI BANKON
-            @V_MTBANK               ; bank 0 again
-WSUM:       GHI RD
+            (R7)>>1:R9.1            ; R9.1 = the banks still to look at, bank 1 in bit 0
+            D=0? //{
+                2:RC.1              ; no bank: SKIP
+            } else //{
+                1:R9.0              ; R9.0 = the bank
+                do //{
+                    R9.1>>1:R9.1    ; DF = this bank's bit
+                    DF=1? //{
+                        @WBANK
+                        DF=1? //{
+                            1:RC.1  ; bad: RA = the address
+                            //break
+                        }
+                    }
+                    R9++
+                } while //R9.0<>#08?
+                BANKON:D
+                @V_MTBANK           ; bank 0 again
+            }
+            RD.1:D
             @PHEX
-            GLO RD
+            RD.0:D
             @PHEX
-            @PRINTI
-            DB ' PAGES ', 0
-            GHI RC
-            XRI 0x01
-            LBNZ WSV
-            @BADAT
-WSV:        B_WINPG:R7
-            GHI RD
-            STR R7
-            INC R7
-            GLO RD
-            STR R7
-            B_WINRAM:RF
-            GHI RC
-            @VERDICT
+            @PRINTI ' PAGES ',0
+            RC.1:D
+            D=#01? //{
+                @BADAT
+            }
+            B_WINPG:R7
+            RD:(R7++)
+            RC.1:D
+            @VERDICT B_WINRAM-APPDATA
 ;
 ; ROM/RAM SWITCH (the Expander RAM only): 5AH in a free window byte; the RAM off:
 ; that byte must not take a write; the RAM on: 5AH again.
-            @PRINTI
-            DB 'ROM/RAM SWITCH: ', 0
-            LDI 0x02
-            PHI RC                  ; RC.1 = the result: SKIP
+TSWITCH:    @PRINTI 'ROM/RAM SWITCH: ',0
+            2:RC.1                  ; RC.1 = the result: SKIP
             MTMEM:R7
-            LDN R7
-            XRI MEM_EXPANDER
-            LBNZ SWV
+            (R7)<>MEM_EXPANDER? //.v
             B_FREEPG:R7
-            LDN R7
-            LBZ SWV                 ; no free page
-            PHI RA
-            LDI 0x00
-            PLO RA                  ; RA -> the byte
-            LDI 0x01
-            PHI RC                  ; FAIL unless every step holds
-            LDI 0x5A
-            STR RA
-            LDI MEMOFF
+            (R7):RA.1
+            D=0? //.v               ; no free page
+            0:RA.0                  ; RA -> the byte
+            1:RC.1                  ; FAIL unless every step holds
+            #5A:(RA)
+            MEMOFF:D
             @RTCOUT
-            LDN RA
-            PLO RB                  ; what the HI socket shows
-            XRI 0xFF
-            STR RA                  ; try to change it
-            LDN RA
-            STR R2
-            GLO RB
-            XOR
-            PLO RD                  ; RD.0 = 0 if it did not change
-            LDI MEMON
+            (RA):RB.0               ; what the HI socket shows
+            ~D:(RA)                 ; try to change it
+            (RA):(R2)
+            RB.0^(RX):RD.0          ; RD.0 = 0 if it did not change
+            MEMON:D
             @RTCOUT
-            @PRINTI
-            DB 'OFF: ', 0
-            GLO RB
+            @PRINTI 'OFF: ',0
+            RB.0:D
             @PHEX
-            @PRINTI
-            DB ' ', 0
-            GLO RD
-            LBNZ SWV                ; it took the write: still RAM
-            LDN RA
-            XRI 0x5A
-            LBNZ SWV                ; the RAM lost its byte
-            LDI 0x00
-            PHI RC
-SWV:        B_SWITCH:RF
-            GHI RC
-            @VERDICT
+            @PRINTI ' ',0
+            RD.0:D<>0? //.v         ; it took the write: still RAM
+            (RA)<>#5A? //.v         ; the RAM lost its byte
+            0:RC.1
+.v:         RC.1:D
+            @VERDICT B_SWITCH-APPDATA
 ;
 ; FAR CALL: S1_ADD of 41H is 42H, with SEG1's signature in R8.0.
-            @PRINTI
-            DB 'FAR CALL:       ', 0
-            LDI 0x41
+TFAR:       @PRINTI 'FAR CALL:       ',0
+            #41:D
             FCALL S1_ADD
-            XRI 0x42
-            STR R2
-            GLO R8
-            XRI SIG1
-            OR
-            LBZ FCV
-            LDI 0x01
-FCV:        PLO RD
-            B_FAR:RF
-            GLO RD
-            @VERDICT
+            D^#42:(R2)
+            R8.0^SIG1|(RX):D<>0? //{
+                1:D
+            }
+            @VERDICT B_FAR-APPDATA
 ;
 ; DEMAND LOAD: SEG3 from the boot disk; S3_HELLO prints a line and returns SIG3.
-            BOOTSRC:R9
-            LDI SEG_SEG3
+TLOAD:      BOOTSRC:R9
+            SEG_SEG3:D
             @V_MTLOAD
-            LBDF DLERR
+            DF=1? //.err
             FCALL S3_HELLO
-            XRI SIG3
-            PLO RD                  ; RD.0 = 0 if it answered
-            LDI SEG_SEG3
+            D^SIG3:RD.0             ; RD.0 = 0 if it answered
+            SEG_SEG3:D
             @V_MTDROP
-            LBDF DLERR
-            GLO RD
-            LBZ DLOK
-            LDI 0x20                ; S3_HELLO did not answer
-DLERR:      PHI RD                  ; RD.1 = the error code
-            @PRINTI
-            DB 'DEMAND LOAD:    ERROR ', 0
-            GHI RD
+            DF=1? //.err
+            RD.0:D=0? //.ok
+            #20:D                   ; S3_HELLO did not answer
+.err:       D:RD.1                  ; RD.1 = the error code
+            @PRINTI 'DEMAND LOAD:    ERROR ',0
+            RD.1:D
             @PHEX
-            @PRINTI
-            DB ' ', 0
-            LDI 0x01
-            LBR DLV
-DLOK:       @PRINTI
-            DB 'DEMAND LOAD:    SEG3 LOADED, CALLED, DROPPED ', 0
-            LDI 0x00
-DLV:        PLO RD
-            B_LOAD:RF
-            GLO RD
-            @VERDICT
+            @PRINTI ' ',0
+            1:D
+            //.v
+.ok:        @PRINTI 'DEMAND LOAD:    SEG3 LOADED, CALLED, DROPPED ',0
+            0:D
+.v:         @VERDICT B_LOAD-APPDATA
 ;
 ; CF: LBA 0 by DMA and by PIO into SECBUF (under LOADLOCK, the loader's buffer), the
 ; same sum both ways; then 32 reads by DMA, timed.
-            @PRINTI
-            DB 'CF:             ', 0
+TCF:        @PRINTI 'CF:             ',0
             LOADLOCK:R8
-            LDI RES_TAKE
+            RES_TAKE:D
             @V_MTRESOURCE
             CFPIO:R7
-            LDI 0x00
-            STR R7
+            0:(R7)                  ; DMA
             @CFSUM
-            LBDF CFERR
-            GHI RB
-            PHI RC
-            GLO RB
-            PLO RC                  ; RC = the sum by DMA
+            DF=1? //.err
+            RB:RC                   ; RC = the sum by DMA
             CFPIO:R7
-            LDI 0x01
-            STR R7
+            1:(R7)                  ; PIO
             @CFSUM
-            LBDF CFERR
-            GLO RB
-            STR R2
-            GLO RC
-            XOR
-            LBNZ CFDIFF
-            GHI RB
-            STR R2
-            GHI RC
-            XOR
-            LBNZ CFDIFF
+            DF=1? //.err
+            RB.0:(R2)
+            RC.0^(RX):D<>0? //.diff
+            RB.1:(R2)
+            RC.1^(RX):D<>0? //.diff
             CFPIO:R7
-            LDI 0x00
-            STR R7                  ; DMA again
+            0:(R7)                  ; DMA again
             MTCLOCK3:R9
-            LDN R9
-            PLO RD                  ; RD.0 = the first tick
-            LDI 32
-            PHI RD                  ; RD.1 = reads left
-CFTIME:     0:R8
+            (R9):RD.0               ; RD.0 = the first tick
+            32:RC.0                 ; RC.0 = reads left
+.time:      0:R8
             0:R7
             SECBUF:RF
             @V_MTSECRD
-            LBDF CFERR
-            GHI RD
-            SMI 0x01
-            PHI RD
-            LBNZ CFTIME
-            LDN R9
-            STR R2
-            GLO RD
-            SD                      ; now - first
-            PLO RD
+            DF=1? //.err
+            RC.0--<>0? //.time
+            RD.0:(R2)
+            (R9)-(RX):RD.0          ; ticks for 32 reads
             B_CFT:R7
-            GLO RD
-            STR R7
+            RD.0:(R7)
             @CFFREE
-            @PRINTI
-            DB 'DMA = PIO, 32 READS IN ', 0
-            GLO RD
+            @PRINTI 'DMA = PIO, 32 READS IN ',0
+            RD.0:D
             @PHEX
-            @PRINTI
-            DB ' TICKS ', 0
-            LDI 0x00
-            LBR CFV
-CFDIFF:     LDI 0x11                ; DMA and PIO differ
-CFERR:      PHI RD                  ; RD.1 = the error code
+            @PRINTI ' TICKS ',0
+            0:D
+            //.v
+.diff:      #11:D                   ; DMA and PIO differ
+.err:       D:RD.1                  ; RD.1 = the error code
             CFPIO:R7
-            LDI 0x00
-            STR R7
+            0:(R7)
             @CFFREE
-            @PRINTI
-            DB 'ERROR ', 0
-            GHI RD
+            @PRINTI 'ERROR ',0
+            RD.1:D
             @PHEX
-            @PRINTI
-            DB ' ', 0
-            LDI 0x01
-CFV:        PLO RD
-            B_CF:RF
-            GLO RD
-            @VERDICT
+            @PRINTI ' ',0
+            1:D
+.v:         @VERDICT B_CF-APPDATA
 ;
 ; RTC: the date and time; then the seconds must move 1 to 3 in a 2 s MTWAIT.
-            @PRINTI
-            DB 'RTC:            ', 0
+TRTC:       @PRINTI 'RTC:            ',0
             @PRTIME
             B_NOTICK:R7
-            LDN R7
-            LBNZ RTBAD              ; no tick: MTWAIT would never return
+            (R7)<>0? //.bad         ; no tick: MTWAIT would never return
             @RDSEC
-            PLO RD                  ; RD.0 = the seconds
+            D:RD.0                  ; RD.0 = the seconds
             2:R8.1
             0:R8.0
             @V_MTWAIT
             @RDSEC
-            STR R2
-            GLO RD
-            SD                      ; new - old
-            LBDF RTPOS
-            ADI 60                  ; across a minute
-RTPOS:      PLO RD
+            D:(R2)
+            (RX)-RD.0:RD.0          ; new - old
+            DF=0? //{
+                RD.0+60:RD.0        ; across a minute
+            }
             B_RTCD:R7
-            GLO RD
-            STR R7
-            @PRINTI
-            DB '+', 0
-            GLO RD
+            RD.0:(R7)
+            @PRINTI '+',0
+            RD.0:D
             @PHEX
-            @PRINTI
-            DB ' S IN 2 S ', 0
-            GLO RD
-            SMI 0x01
-            LBNF RTBAD              ; 0: stopped
-            SMI 0x03
-            LBDF RTBAD              ; 4 or more
-            LDI 0x00
-            LBR RTV
-RTBAD:      LDI 0x01
-RTV:        PLO RD
-            B_RTC:RF
-            GLO RD
-            @VERDICT
+            @PRINTI ' S IN 2 S ',0
+            RD.0-1:D
+            DF=0? //.bad            ; 0: stopped
+            D-3:D
+            DF=1? //.bad            ; 4 or more
+            0:D
+            //.v
+.bad:       1:D
+.v:         @VERDICT B_RTC-APPDATA
 ;
 ; UART: wait up to 10 s (640 ticks) for a key.
-            @PRINTI
-            DB 'UART:           PRESS A KEY WITHIN 10 S ', 0
-            LDI 0x02
-            PHI RD                  ; RD.1 = the result: SKIP unless a key comes
+TUART:      @PRINTI 'UART:           PRESS A KEY WITHIN 10 S ',0
+            2:RD.1                  ; RD.1 = the result: SKIP unless a key comes
             B_NOTICK:R7
-            LDN R7
-            LBNZ UDONE
+            (R7)<>0? //.v
             640:R9
-UWAIT:      INP P_UARTC             ; D and M(R2) := the status
-            ANI 0x01
-            LBNZ UGOT               ; DA
+.wait:      INP P_UARTC             ; D and M(R2) := the status
+            D&#01:D<>0? //.got      ; DA
             0:R8.1
             1:R8.0
             @V_MTWAIT               ; one tick
-            DEC R9
-            GLO R9
-            LBNZ UWAIT
-            GHI R9
-            LBNZ UWAIT
-            @PRINTI
-            DB 'NONE ', 0
-            LBR UDONE
-UGOT:       INP P_UARTD             ; the key
-            PLO RD
+            R9--<>0? //.wait
+            @PRINTI 'NONE ',0
+            //.v
+.got:       INP P_UARTD             ; the key
+            D:RD.0
             B_KEY:R7
-            GLO RD
-            STR R7
-            @PRINTI
-            DB 'GOT ', 0
-            GLO RD
+            RD.0:(R7)
+            @PRINTI 'GOT ',0
+            RD.0:D
             @PHEX
-            @PRINTI
-            DB ' ', 0
-            LDI 0x00
-            PHI RD
-UDONE:      B_UART:RF
-            GHI RD
-            @VERDICT
+            @PRINTI ' ',0
+            0:RD.1
+.v:         RD.1:D
+            @VERDICT B_UART-APPDATA
 ;
 ; SPEAKER: about 0.6 s of 800 Hz on Q. Not judged: listen.
-            @PRINTI
-            DB 'SPEAKER:        A SHORT TONE ON Q ', 0
+TSPKR:      @PRINTI 'SPEAKER:        A SHORT TONE ON Q ',0
             500:RF
-SPCYC:      SEQ
-            LDI 60
-SPHI:       SMI 0x01
-            LBNZ SPHI
-            REQ
-            LDI 60
-SPLO:       SMI 0x01
-            LBNZ SPLO
-            DEC RF
-            GLO RF
-            LBNZ SPCYC
-            GHI RF
-            LBNZ SPCYC
-            @PRINTI
-            DB 'PLAYED', 0x0D, 0x0A, 0
-;
-            @PRINTI
-            DB 'BRING-UP DONE, FAILED: ', 0
+.cycle:     1:Q
+            60:D
+.high:      D-1:D<>0? //.high
+            0:Q
+            60:D
+.low:       D-1:D<>0? //.low
+            RF--<>0? //.cycle
+            @PRINTI 'PLAYED',0x0D,0x0A,'BRING-UP DONE, FAILED: ',0
             B_FAILS:R7
-            LDN R7
+            (R7):D
             @PHEX
-            @PRINTI
-            DB 0x0D, 0x0A, 0
+            @PRINTI 0x0D,0x0A,0
             B_DONE:R7
-            LDI 0xA5
-            STR R7
+            #A5:(R7)
             while //{               ; idle
                 @V_MTYIELD
             }
+;
+; WBANK: test every page of one bank that its map shows free.
+; Entry:  R9.0 = the bank, RD = pages tested so far
+; Exit:   the bank selected. DF = 0: RD counts this bank's pages too. DF = 1: RA = the
+;         first byte that did not hold
+; Uses:   D, R7, R8, RA, RB.0, RF
+;
+WBANK:      R9.0|BANKON:D
+            @V_MTBANK
+            R9.0<<4:R8.0
+            HIGH(LDMAP):R8.1        ; R8 -> the bank's map
+            1:R7.0                  ; R7.0 = the page's bit
+            #80:R7.1                ; R7.1 = the page
+            do //{
+                (R8):(R2)
+                R7.0&(RX):D=0? //{  ; free
+                    R7.1:RA.1
+                    @PGTEST
+                    DF=1? //.bad
+                    RD++
+                    B_FREEPG:RF
+                    (RF)=0? //{
+                        R7.1:(RF)   ; the first free page, for ROM/RAM SWITCH
+                    }
+                }
+                R7.0<<1:R7.0
+                D=0? //{
+                    R8++            ; the next map byte
+                    1:R7.0
+                }
+                R7.1+1:R7.1
+            } while //D<>0?
+            0:DF
+.bad:       RETN
 ;
 ; PGTEST: test one page of RAM: each byte written with its address (low XOR high byte)
 ; and read back, then the same inverted.
@@ -543,45 +390,27 @@ SPLO:       SMI 0x01
 ;         that did not hold
 ; Uses:   D, RA, RB.0, M(R2)
 ;
-PGTEST:     LDI 0x00
-            PLO RB                  ; RB.0 = the pattern: 00, then FF
-PTPASS:     LDI 0x00
-            PLO RA
-PTWR:       GLO RA
-            STR R2
-            GHI RA
-            XOR
-            STR R2
-            GLO RB
-            XOR
-            STR RA
-            GLO RA
-            ADI 0x01
-            PLO RA
-            LBNZ PTWR
-PTRD:       GLO RA
-            STR R2
-            GHI RA
-            XOR
-            STR R2
-            GLO RB
-            XOR
-            STR R2                  ; what the byte should hold
-            LDN RA
-            XOR
-            LBNZ PTBAD
-            GLO RA
-            ADI 0x01
-            PLO RA
-            LBNZ PTRD
-            GLO RB
-            XRI 0xFF
-            PLO RB
-            LBNZ PTPASS             ; the inverted pass
-            SHR                     ; D = 0: DF = 0
+PGTEST:     0:RB.0                  ; RB.0 = the pattern: 00, then FF
+            do //{
+                0:RA.0
+                do //{              ; write
+                    RA.0:(R2)
+                    RA.1^(RX):(R2)
+                    RB.0^(RX):(RA)
+                    RA.0+1:RA.0
+                } while //D<>0?
+                do //{              ; read back
+                    RA.0:(R2)
+                    RA.1^(RX):(R2)
+                    RB.0^(RX):(R2)  ; what the byte should hold
+                    (RA)^(RX):D<>0? //.bad
+                    RA.0+1:RA.0
+                } while //D<>0?
+                ~RB.0:RB.0
+            } while //D<>0?         ; the inverted pass, then done
+            0:DF
             RETN
-PTBAD:      LDI 0x01
-            SHR                     ; DF = 1
+.bad:       1:DF
             RETN
 ;
 ; BADAT: print "BAD AT " and the address in RA.
@@ -589,14 +418,12 @@ PTBAD:      LDI 0x01
 ; Exit:   -
 ; Uses:   D, RB.1
 ;
-BADAT:      @PRINTI
-            DB 'BAD AT ', 0
-            GHI RA
+BADAT:      @PRINTI 'BAD AT ',0
+            RA.1:D
             @PHEX
-            GLO RA
+            RA.0:D
             @PHEX
-            @PRINTI
-            DB ' ', 0
+            @PRINTI ' ',0
             RETN
 ;
 ; CFSUM: read LBA 0 into SECBUF (DMA or PIO, as CFPIO says), check it starts with
@@ -609,39 +436,24 @@ CFSUM:      0:R8
             0:R7
             SECBUF:RF
             @V_MTSECRD
-            LBDF CSEND
+            DF=1? //.end
             SECBUF:RA
             MTSIG:R8
-            LDI 0x06
-            PLO R7
-CSSIG:      LDA R8
-            STR R2
-            LDA RA
-            XOR
-            LBNZ CSBAD
-            DEC R7
-            GLO R7
-            LBNZ CSSIG
+            6:R7.0
+.sig:       (R8++):(R2)
+            (RA++)^(RX):D<>0? //.bad
+            R7.0--<>0? //.sig
             SECBUF:RA
             0:RB
             512:R7
-CSSUM:      LDA RA
-            STR R2
-            GLO RB
-            ADD
-            PLO RB
-            GHI RB
-            ADCI 0x00
-            PHI RB
-            DEC R7
-            GLO R7
-            LBNZ CSSUM
-            GHI R7
-            LBNZ CSSUM
-            SHR                     ; D = 0: DF = 0
-CSEND:      RETN
-CSBAD:      LDI 0x10
-            SMI 0x00                ; DF = 1
+.sum:       (RA++):(R2)
+            RB.0+(RX):RB.0
+            RB.1+DF:RB.1
+            R7--<>0? //.sum
+            0:DF
+.end:       RETN
+.bad:       #10:D
+            1:DF
             RETN
 MTSIG:      DB 'MT1802'
 ;
@@ -651,7 +463,7 @@ MTSIG:      DB 'MT1802'
 ; Uses:   D, R8
 ;
 CFFREE:     LOADLOCK:R8
-            LDI RES_FREE
+            RES_FREE:D
             @V_MTRESOURCE
             RETN
 ;
@@ -661,7 +473,7 @@ CFFREE:     LOADLOCK:R8
 ; Exit:   group 0, interrupts on
 ; Uses:   M(R2)
 ;
-RTCOUT:     STR R2                  ; the byte, for OUT
+RTCOUT:     D:(R2)                  ; the byte, for OUT
             SEX R3
             DIS
             DB 0x23                 ; X = 2, P = 3, IE = 0
@@ -670,7 +482,7 @@ RTCOUT:     STR R2                  ; the byte, for OUT
             DB 0x01
             SEX R2
             OUT P_RTC               ; M(R2). R2 moves up one
-            DEC R2
+            R2--
             SEX R3
             OUT P_GROUP
             DB 0x00
@@ -683,8 +495,7 @@ RTCOUT:     STR R2                  ; the byte, for OUT
 ; Exit:   D = its value (0-F). Group 0, interrupts on
 ; Uses:   M(R2)
 ;
-RTCIN:      ORI 0x20                ; RTCAD: select the register
-            STR R2
+RTCIN:      D|#20:(R2)              ; RTCAD: select the register
             SEX R3
             DIS
             DB 0x23                 ; X = 2, P = 3, IE = 0
@@ -693,14 +504,14 @@ RTCIN:      ORI 0x20                ; RTCAD: select the register
             DB 0x01
             SEX R2
             OUT P_RTC               ; M(R2). R2 moves up one
-            DEC R2
+            R2--
             INP P_RTC               ; D and M(R2) := the register
             SEX R3
             OUT P_GROUP
             DB 0x00
             RET
             DB 0x23                 ; X = 2, P = 3, IE = 1
-            ANI 0x0F
+            D&#0F:D
             RETN
 ;
 ; RDSEC: the RTC's seconds, read until the tens digit is the same on both sides of the
@@ -709,27 +520,21 @@ RTCIN:      ORI 0x20                ; RTCAD: select the register
 ; Exit:   D = the seconds, 0-59
 ; Uses:   RB, M(R2)
 ;
-RDSEC:      LDI 0x01
-            @RTCIN
-            PHI RB                  ; S10
-            LDI 0x00
-            @RTCIN
-            PLO RB                  ; S1
-            LDI 0x01
-            @RTCIN
-            STR R2
-            GHI RB
-            XOR
-            LBNZ RDSEC              ; the tens moved: again
-            GHI RB
-            SHL
-            STR R2                  ; tens * 2
-            SHL
-            SHL                     ; tens * 8
-            ADD
-            STR R2                  ; tens * 10
-            GLO RB
-            ADD
+RDSEC:      do //{
+                1:D
+                @RTCIN
+                D:RB.1              ; S10
+                0:D
+                @RTCIN
+                D:RB.0              ; S1
+                1:D
+                @RTCIN
+                D:(R2)
+                RB.1^(RX):D
+            } while //D<>0?         ; the tens moved: again
+            RB.1<<1:(R2)            ; tens * 2
+            D<<2+(RX):(R2)          ; tens * 10
+            RB.0+(RX):D
             RETN
 ;
 ; PRTIME: print the RTC's date and time, "20YY-MM-DD HH:MM:SS ", from TMTAB: a byte
@@ -739,44 +544,40 @@ RDSEC:      LDI 0x01
 ; Uses:   D, RB.0, RC
 ;
 PRTIME:     TMTAB:RC
-PTLOOP:     LDA RC
-            LBZ PTEND
-            PLO RB
-            ANI 0x80
-            LBNZ PTREG
-            GLO RB
-            @V_MTPUTC
-            LBR PTLOOP
-PTREG:      GLO RB
-            ANI 0x0F
-            @RTCIN
-            @HEXDIG                 ; a digit, or A-F if the clock holds nonsense
-            LBR PTLOOP
-PTEND:      RETN
+            while //{
+                (RC++):RB.0
+                D=0? //break
+                D&#80:D<>0? //{
+                    RB.0&#0F:D
+                    @RTCIN
+                    @HEXDIG         ; a digit, or A-F if the clock holds nonsense
+                    //continue
+                }
+                RB.0:D
+                @V_MTPUTC
+            }
+            RETN
 TMTAB:      DB '20', 0x8B, 0x8A, '-', 0x89, 0x88, '-', 0x87, 0x86, ' '
             DB 0x85, 0x84, ':', 0x83, 0x82, ':', 0x81, 0x80, ' ', 0
 ;
 ; VERDICT: record a result and print it with the line's end.
-; Entry:  D = 0 PASS, 1 FAIL, 2 SKIP; RF -> the result byte
-; Exit:   (RF) = D; B_FAILS counts a FAIL
-; Uses:   D, RF
+; Entry:  D = 0 PASS, 1 FAIL, 2 SKIP; the byte after the call = the result's offset
+;         from APPDATA
+; Exit:   the result stored; B_FAILS counts a FAIL
+; Uses:   D, RB.0, RF
 ;
-VERDICT:    STR RF
-            LBZ VDPASS
-            XRI 0x01
-            LBZ VDFAIL
-            @PRINTI
-            DB 'SKIP', 0x0D, 0x0A, 0
+VERDICT:    D:RB.0                  ; RB.0 = the result
+            (R6++)+LOW(APPDATA):RF.0
+            HIGH(APPDATA):RF.1      ; RF -> its byte
+            RB.0:(RF)
+            D? { 0://.pass 1://.fail }
+            @PRINTI 'SKIP',0x0D,0x0A,0
             RETN
-VDPASS:     @PRINTI
-            DB 'PASS', 0x0D, 0x0A, 0
+.pass:      @PRINTI 'PASS',0x0D,0x0A,0
             RETN
-VDFAIL:     B_FAILS:RF
-            LDN RF
-            ADI 0x01
-            STR RF
-            @PRINTI
-            DB 'FAIL', 0x0D, 0x0A, 0
+.fail:      B_FAILS:RF
+            (RF)+1:(RF)
+            @PRINTI 'FAIL',0x0D,0x0A,0
             RETN
 ;
 ; PRINTI: print the 0-terminated string that follows the call.
@@ -784,24 +585,22 @@ VDFAIL:     B_FAILS:RF
 ; Exit:   returns after the string's 0, D = 0
 ; Uses:   D
 ;
-PRINTI:     LDA R6
-            LBZ PIEND
-            @V_MTPUTC
-            LBR PRINTI
-PIEND:      RETN
+PRINTI:     while //{
+                (R6++):D
+                D=0? //break
+                @V_MTPUTC
+            }
+            RETN
 ;
 ; PHEX: print a byte as two hex digits.
 ; Entry:  D = the byte
 ; Exit:   -
 ; Uses:   D, RB.1
 ;
-PHEX:       PHI RB
-            SHR
-            SHR
-            SHR
-            SHR
+PHEX:       D:RB.1
+            D>>4:D
             @HEXDIG
-            GHI RB
+            RB.1:D
             @HEXDIG
             RETN
 ;
@@ -810,11 +609,12 @@ PHEX:       PHI RB
 ; Exit:   -
 ; Uses:   D
 ;
-HEXDIG:     ANI 0x0F
-            SMI 0x0A
-            LBNF HDNUM              ; 0-9
-            ADI 0x07                ; A-F
-HDNUM:      ADI 0x3A
+HEXDIG:     D&#0F:D
+            D-#0A:D
+            DF=1? //{
+                D+#07:D             ; A-F
+            }
+            D+#3A:D
             @V_MTPUTC
             RETN
             ENDP

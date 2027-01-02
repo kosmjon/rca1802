@@ -292,6 +292,12 @@ feature 01 for 8-bit mode). One drive, LBA only. B
   output (`ef`, none) is the same condition while the card's group is selected.
 - /CLEAR: latch and counter cleared, the drive reset; an inserted image stays. The CLI
   `--ide` option and the web Disks tab insert the CF image. There is no SD card.
+- **Slow drive** (`cf.busy_us`, 0 in the presets; a test aid, not a card feature). The
+  drive normally finishes each command at once, so BSY is never seen. With `busy_us`
+  set it stays busy that many microseconds after each command to a drive that is
+  there: every register reads 80 (BSY), register writes are ignored and DMA waits, as
+  an ATA drive does while BSY is set. A value past the driver's timeout (MT1802's is
+  3 s) makes every read time out. At most 60 000 000.
 
 ## Processor card serial input and the IN button
 

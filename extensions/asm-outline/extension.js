@@ -1,20 +1,34 @@
 const vscode = require('vscode');
 
-const FILE_SELECTOR = [{ pattern: '**/*.{asm,m18}' }];
+const FILE_SELECTOR = [{ pattern: '**/*.{asm,m18,lst}' }];
 const LABEL_DEF_REGEX = /^(\.?[A-Za-z_$][A-Za-z0-9_.$]*):/;
+
+// Listing files (LINE ADDR CODE SOURCE): the source text starts at this column.
+const LST_SOURCE_COL = 26;
+
+// Column where source text starts on each line: 0 for source files, 26 for listings.
+function sourceCol(document) {
+  return document.uri.path.toLowerCase().endsWith('.lst') ? LST_SOURCE_COL : 0;
+}
+
+// Source text of a line, with the listing prefix removed for .lst files.
+function sourceText(document, i) {
+  return document.lineAt(i).text.substring(sourceCol(document));
+}
 
 function parseSymbols(document) {
   const topLevelSymbols = [];
   let currentParent = null;
+  const col = sourceCol(document);
 
   for (let i = 0; i < document.lineCount; i++) {
     const line = document.lineAt(i);
-    const match = LABEL_DEF_REGEX.exec(line.text);
+    const match = LABEL_DEF_REGEX.exec(line.text.substring(col));
 
     if (match) {
       const name = match[1];
       const isLocal = name.startsWith('.');
-      const nameRange = new vscode.Range(i, 0, i, name.length);
+      const nameRange = new vscode.Range(i, col, i, col + name.length);
 
       const symbol = new vscode.DocumentSymbol(
         name,
@@ -86,10 +100,11 @@ function activate(context) {
       const exactRegex = new RegExp(`^${escaped}:`);
 
       for (let i = 0; i < document.lineCount; i++) {
-        if (exactRegex.test(document.lineAt(i).text)) {
+        if (exactRegex.test(sourceText(document, i))) {
+          const col = sourceCol(document);
           return new vscode.Location(
             document.uri,
-            new vscode.Range(i, 0, i, targetName.length)
+            new vscode.Range(i, col, i, col + targetName.length)
           );
         }
       }

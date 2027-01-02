@@ -588,6 +588,78 @@ fn cf_without_a_card_reports_no_card() {
     assert_eq!(m.peek(DMALOCK, 1)[0], 0, "DMALOCK is free again");
 }
 
+/// mini.json with a slow CF drive: busy `us` microseconds after each command.
+fn slow_cf(us: u32) -> String {
+    let fast = "\"cf\": { \"ports\": 2, \"group\": 0, \"ef\": null, \"interrupt\": false }";
+    let json = preset("mini.json");
+    assert!(json.contains(fast), "the preset's cf entry changed shape");
+    json.replace(
+        fast,
+        &format!(
+            "\"cf\": {{ \"ports\": 2, \"group\": 0, \"ef\": null, \"interrupt\": false, \"busy_us\": {us} }}"
+        ),
+    )
+}
+
+#[test]
+fn cf_reads_wait_for_a_slow_drive_while_a_task_runs() {
+    let Some(img) = build("cftest", "cfslow") else {
+        return;
+    };
+    // 100 ms a command: each read waits, with MTYIELD, well inside the 3 s timeout.
+    // (BOOT's catalog read waits too, then finds the card is not a program disk.)
+    let mut m = machine_json(&img, &slow_cf(100_000));
+    m.attach_ide(Box::new(elf2::MemStore::new(card()).unwrap()))
+        .unwrap();
+    run_until(&mut m, APPDATA + 6, 0xA5, 3 * CPS);
+    let (codes, count, done) = cftest_results(&m);
+    assert_eq!(done, 0xA5, "the test finished");
+    assert_eq!(codes, [0, 0, 0, 3], "the same results as a fast drive");
+    for (lba, buf) in [(1, 0x6000u16), (2, 0x6400), (0x01_0005, 0x6800)] {
+        let want: Vec<u8> = (0..512).map(|i| card_byte(lba, i)).collect();
+        assert_eq!(m.peek(buf, 512), want, "sector {lba:06X}");
+    }
+    let ticks = word(&m, MTCLOCK + 2);
+    assert!(ticks >= 4 * 6, "four commands of 100 ms: {ticks} ticks");
+    assert!(
+        count > 100,
+        "the counter ran while the reads waited: {count}"
+    );
+    assert_eq!(m.peek(DMALOCK, 1)[0], 0, "DMALOCK is free again");
+}
+
+#[test]
+fn cf_reads_time_out_on_a_drive_that_stays_busy() {
+    let Some(img) = build("cftest", "cfbusy") else {
+        return;
+    };
+    // 4 s a command: longer than MTSECRD's 3 s (CFTICKS).
+    let json = slow_cf(4_000_000);
+    let slow_card = || Box::new(elf2::MemStore::new(card()).unwrap());
+    // With the card in from the start, BOOT's catalog read times out: a card that is
+    // there but does not answer is an error, and the boot stops.
+    let mut m = machine_json(&img, &json);
+    m.attach_ide(slow_card()).unwrap();
+    let console = run(&mut m, 5 * CPS);
+    assert_eq!(console, "SEG FF: error 02\r\n", "BOOT: CF_TIMEOUT");
+    assert_eq!(m.peek(APPDATA + 6, 1)[0], 0, "APPMAIN never ran");
+    // Inserted once APPMAIN runs (BOOT found no card), every cftest read times out.
+    let mut m = machine_json(&img, &json);
+    let app = symbol(&img, "APPMAIN");
+    let mut total = 0;
+    while m.cpu().r[3] != app && total < 2 * CPS {
+        total += m.run(1).cycles.max(1);
+    }
+    assert!(total < 2 * CPS, "APPMAIN never started");
+    m.attach_ide(slow_card()).unwrap();
+    run_until(&mut m, APPDATA + 6, 0xA5, 30 * CPS);
+    let (codes, _, done) = cftest_results(&m);
+    assert_eq!(done, 0xA5, "the test finished");
+    assert_eq!(codes, [2, 2, 2, 2], "CF_TIMEOUT for every read");
+    assert_eq!(m.peek(DMALOCK, 1)[0], 0, "DMALOCK is free again");
+    assert_eq!(m.peek(0x6000, 4), vec![0; 4], "nothing was read");
+}
+
 /// The loader tests' disk: segments 1 and 2 of the bank demo, SEG2 apart SEG1.
 const LOADER_DEF: &str = "\
 segment 01h SEG1 demand
@@ -769,6 +841,27 @@ fn a_boot_segment_that_cannot_load_stops_the_boot() {
         0,
         "SEG1, the larger, was loaded first"
     );
+}
+
+#[test]
+fn a_direct_load_boot_stops_on_a_damaged_catalog() {
+    let Some(img) = build_mods(&["bltest"], Some(BOOT_DEF), "dbad") else {
+        return;
+    };
+    // The catalog is LBA 1: "MTCD", then the version at +4; +40 is inside an entry.
+    for (at, what) in [(4, "the version"), (40, "an entry: the checksum fails")] {
+        let mut disk = img.disk.clone();
+        disk[512 + at] ^= 0xFF;
+        let mut m = machine(&img);
+        attach_disk(&mut m, &disk);
+        let console = run(&mut m, 3 * CPS);
+        assert_eq!(
+            console, "SEG FF: error 04\r\n",
+            "{what}: MTBOOTLD reports LD_NOCAT for the catalog"
+        );
+        assert_eq!(m.peek(APPDATA + 6, 1)[0], 0, "{what}: APPMAIN never ran");
+        assert_eq!(m.peek(SEGFT + 1, 2), vec![0, 0], "{what}: nothing loaded");
+    }
 }
 
 #[test]

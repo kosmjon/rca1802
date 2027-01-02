@@ -17,35 +17,20 @@ WORKLEN     EQU 0x2800              ; its work area: 10K
 ;         area's first byte on entry: 0 if just loaded, else the pass that last ran it
 ; Uses:   R7, R8, R9, M(R2)
 ;
-OV1_RUN_E:  PHI R9                  ; R9.1 = the pass
+OV1_RUN_E:  D:R9.1                  ; R9.1 = the pass
             WORK:R8
-            LDN R8
-            PLO R9                  ; R9.0 = what the last run left
+            (R8):R9.0               ; R9.0 = what the last run left
             WORKLEN:R7
-ORFILL:     GHI R9
-            STR R8
-            INC R8
-            DEC R7
-            GLO R7
-            LBNZ ORFILL
-            GHI R7
-            LBNZ ORFILL
+.fill:      R9.1:(R8++)
+            R7--<>0? //.fill
             WORK:R8
             WORKLEN:R7
-ORCHK:      GHI R9
-            STR R2
-            LDN R8
-            XOR
-            LBNZ ORBAD
-            INC R8
-            DEC R7
-            GLO R7
-            LBNZ ORCHK
-            GHI R7
-            LBNZ ORCHK
-            LDI OVNUM
+.check:     R9.1:(R2)
+            (R8++)^(RX):D<>0? //.bad
+            R7--<>0? //.check
+            OVNUM:D
             RETN
-ORBAD:      LDI 0xFF
+.bad:       #FF:D
             RETN
 ;
 WORK:       DS WORKLEN              ; last: not stored on the disk, zero-filled at load

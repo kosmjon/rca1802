@@ -5,9 +5,9 @@
 //! Peripherals are added in tasks 6-10; until then ports read the floating-bus
 //! value and outputs are ignored.
 
+use crate::blockstore::BlockStore;
 use crate::config::{Config, RomSlot};
 use crate::error::{ConfigError, MachineError};
-use crate::blockstore::BlockStore;
 use crate::event::{Event, MediaDevice, RunResult, StopReason};
 use crate::keypad::{HexDisplay, HexKeypad};
 use crate::memory::{sha256_hex, MemoryMap};
@@ -100,6 +100,7 @@ impl System {
             return;
         };
         if let Some(c) = m.cf.as_mut() {
+            c.advance(cycle);
             if c.take_error() {
                 self.events.push(Event::StoreError(MediaDevice::Ide));
             }
@@ -153,7 +154,10 @@ impl System {
             Some(m) => bytes
                 .iter()
                 .enumerate()
-                .filter(|&(k, &b)| m.mem.poke_byte(&mut self.mem, addr.wrapping_add(k as u16), b))
+                .filter(|&(k, &b)| {
+                    m.mem
+                        .poke_byte(&mut self.mem, addr.wrapping_add(k as u16), b)
+                })
                 .count(),
             None => self.mem.poke(addr, bytes),
         }
@@ -381,10 +385,19 @@ impl Bus for System {
                 self.uart.as_mut().map_or(floating, |u| u.status_in(cycle))
             }
             Dev::ExpSelect => self.expander.as_ref().map_or(floating, |e| e.group()),
-            Dev::ExpA => self.expander.as_mut().map_or(floating, |e| e.a_in(floating)),
-            Dev::ExpB => self.expander.as_mut().map_or(floating, |e| e.b_in(floating)),
+            Dev::ExpA => self
+                .expander
+                .as_mut()
+                .map_or(floating, |e| e.a_in(floating)),
+            Dev::ExpB => self
+                .expander
+                .as_mut()
+                .map_or(floating, |e| e.b_in(floating)),
             Dev::Bank => self.mem.bank_read(),
-            Dev::MiniGroup => self.mini.as_ref().map_or(floating, |m| m.group.read(floating)),
+            Dev::MiniGroup => self
+                .mini
+                .as_ref()
+                .map_or(floating, |m| m.group.read(floating)),
             // The other Mini cards are modelled by later tasks of the Mini spec.
             Dev::Mini1854Data => {
                 let cycle = self.cycle + 1;
@@ -664,12 +677,9 @@ impl Machine {
         let speaker = config
             .speaker
             .map(|s| crate::speaker::Speaker::new(&s, cycles_per_second, 0));
-        let mini = config
-            .mini
-            .as_ref()
-            .map(|m| {
-                crate::mini::MiniSystem::new(m, config.unmapped_read, config.cycles_per_second())
-            });
+        let mini = config.mini.as_ref().map(|m| {
+            crate::mini::MiniSystem::new(m, config.unmapped_read, config.cycles_per_second())
+        });
         let mut sys = System {
             config,
             mem,
@@ -836,7 +846,10 @@ impl Machine {
     /// Insert an SD card. Works while the machine runs. The controller returns to
     /// its power-on state. The result is a warning if the image was rounded down to
     /// the size the card reports.
-    pub fn attach_sd(&mut self, store: Box<dyn BlockStore>) -> Result<Option<String>, MachineError> {
+    pub fn attach_sd(
+        &mut self,
+        store: Box<dyn BlockStore>,
+    ) -> Result<Option<String>, MachineError> {
         let sd = self
             .spi_sd()
             .ok_or_else(|| MachineError::Media("no sd_card is configured".into()))?;
@@ -1378,6 +1391,10 @@ impl Machine {
     /// Empty when no speaker is fitted. Samples not taken are kept for a few seconds,
     /// then the oldest are dropped.
     pub fn take_speaker_samples(&mut self) -> Vec<f32> {
-        self.sys.speaker.as_mut().map(|s| s.take()).unwrap_or_default()
+        self.sys
+            .speaker
+            .as_mut()
+            .map(|s| s.take())
+            .unwrap_or_default()
     }
 }

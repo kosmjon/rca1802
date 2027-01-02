@@ -76,21 +76,17 @@ BOOT3:      MTDATA:R7
             OUT P_BANK
             DB BANKON+1
             SEX R2
-            LDN R8
-            XRI 0x55
-            LBNZ NOBANK             ; bank 1 did not keep it
+            (R8)<>#55? //NOBANK     ; bank 1 did not keep it
             SEX R3
             OUT P_BANK
             DB BANKON+2
             SEX R2
-            LDN R8
-            XRI 0xAA
-            LBNZ NOBANK
+            (R8)<>#AA? //NOBANK
             MTMEM:R7
             MEM_BANKCARD:(R7)
             LDBANKS:R7
             #FE:(R7)                ; banks 1-7
-            LBR MEMDONE
+            //MEMDONE
 ;
 ; No bank card: the Expander card's RAM, jumpered to the high half, switched on
 ; (MEMWR, on the RTC port in group 1). If 8000 is RAM now, it is one bank, bank 1.
@@ -103,13 +99,9 @@ NOBANK:     SEX R3
             DB 0x00
             SEX R2
             #55:(R8)
-            LDN R8
-            XRI 0x55
-            LBNZ NOMEM
+            (R8)<>#55? //NOMEM
             #AA:(R8)
-            LDN R8
-            XRI 0xAA
-            LBNZ NOMEM
+            (R8)<>#AA? //NOMEM
             MTMEM:R7
             MEM_EXPANDER:(R7)
             LDBANKS:R7
@@ -120,31 +112,22 @@ NOBANK:     SEX R3
 ; bank 1's map, so no segment is placed there. R8 = 8000.
             LDMAP+16:RA             ; bank 1's map: page n is bit n&7 of byte n/8
             1:RB.0                  ; RB.0 = the page's bit
-EXPAGE:     #55:(R8)
-            LDN R8
-            XRI 0x55
-            LBNZ EXROM
-            #AA:(R8)
-            LDN R8
-            XRI 0xAA
-            LBZ EXSTEP              ; RAM
-EXROM:      GLO RB
-            SEX RA
-            OR
-            STR RA                  ; used
-            SEX R2
-EXSTEP:     GLO RB
-            SHL
-            PLO RB
-            LBNZ EXNEXT
-            INC RA                  ; the next byte of the map
-            LDI 0x01
-            PLO RB
-EXNEXT:     GHI R8
-            ADI 0x01
-            PHI R8
-            LBNZ EXPAGE             ; up to FF00
-            LBR MEMDONE
+            do //{
+                #55:(R8)
+                (R8)=#55? //{
+                    #AA:(R8)
+                    (R8)=#AA? //.ram
+                }
+                (RA):(R2)
+                RB.0|(RX):(RA)      ; not RAM: used
+.ram:           RB.0<<1:RB.0
+                D=0? //{
+                    RA++            ; the next byte of the map
+                    1:RB.0
+                }
+                R8.1+1:R8.1
+            } while //D<>0?         ; up to FF00
+            //MEMDONE
 ;
 ; Neither: no RAM in the window, so no bank for segments (MTMEM and LDBANKS stay 0).
 ; The Expander memory goes off again, in case it is fitted in the low half.

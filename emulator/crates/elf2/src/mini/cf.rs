@@ -18,7 +18,10 @@
 //!   is zero and INTRQ is up; the output goes to /INT and to the jumpered EF line.
 //!
 //! The drive is the generic ATA engine in `ide.rs` (the register encoding is the
-//! same: address in bits 0-2, control block in bit 3).
+//! same: address in bits 0-2, control block in bit 3). That engine finishes every
+//! command at once; `busy_us` (a slow drive, for testing driver timeouts) keeps the
+//! drive busy after each command: every register reads 80h (BSY), register writes
+//! are ignored, and DMA waits, as an ATA drive behaves while BSY is set.
 
 use serde::{Deserialize, Serialize};
 
@@ -41,6 +44,8 @@ pub(crate) struct CfRecord {
     dma_out_en: bool,
     count: u32,
     intrq: bool,
+    /// The slow drive is busy until this machine cycle.
+    busy_until: u64,
 }
 
 pub(crate) struct MiniCf {
@@ -54,10 +59,17 @@ pub(crate) struct MiniCf {
     /// DMA bytes still to move.
     count: u32,
     intrq: bool,
+    /// Machine cycles a command keeps the drive busy (`busy_us`).
+    busy_cycles: u64,
+    /// The machine cycle, as of the last `advance`.
+    now: u64,
+    /// The drive is busy until this cycle.
+    busy_until: u64,
 }
 
 impl MiniCf {
-    pub(crate) fn new(cfg: &MiniCfConfig) -> MiniCf {
+    /// `cps` is machine cycles per second.
+    pub(crate) fn new(cfg: &MiniCfConfig, cps: u32) -> MiniCf {
         MiniCf {
             cfg: *cfg,
             drive: Ide::new(),
@@ -67,7 +79,20 @@ impl MiniCf {
             dma_out_en: false,
             count: 0,
             intrq: false,
+            busy_cycles: u64::from(cfg.busy_us) * u64::from(cps) / 1_000_000,
+            now: 0,
+            busy_until: 0,
         }
+    }
+
+    /// The machine reached cycle `now`.
+    pub(crate) fn advance(&mut self, now: u64) {
+        self.now = now;
+    }
+
+    /// The slow drive is still working on a command.
+    fn busy(&self) -> bool {
+        self.now < self.busy_until
     }
 
     /// /CLEAR: the latch and counter clear and the drive resets; the image stays.
@@ -79,6 +104,7 @@ impl MiniCf {
         self.dma_out_en = false;
         self.count = 0;
         self.intrq = false;
+        self.busy_until = 0;
     }
 
     /// The drive, for attaching images and for snapshots.
@@ -98,6 +124,7 @@ impl MiniCf {
             dma_out_en: self.dma_out_en,
             count: self.count,
             intrq: self.intrq,
+            busy_until: self.busy_until,
         }
     }
 
@@ -110,6 +137,7 @@ impl MiniCf {
         self.dma_out_en = r.dma_out_en;
         self.count = r.count.min(127 * SECTOR);
         self.intrq = r.intrq;
+        self.busy_until = r.busy_until;
         self.drive.a_out(self.reg);
     }
 
@@ -131,8 +159,12 @@ impl MiniCf {
         self.reg == 7
     }
 
-    /// `INP` of the data port.
+    /// `INP` of the data port. While the slow drive is busy every register reads
+    /// BSY alone and nothing moves.
     pub(crate) fn data_in(&mut self) -> u8 {
+        if self.busy() {
+            return 0x80;
+        }
         let v = self.drive.b_in();
         if self.status_selected() {
             self.intrq = false;
@@ -140,25 +172,32 @@ impl MiniCf {
         v
     }
 
-    /// `OUT` to the data port.
+    /// `OUT` to the data port. Ignored while the slow drive is busy; a command to a
+    /// drive that is there starts its busy time.
     pub(crate) fn data_out(&mut self, v: u8) {
+        if self.busy() {
+            return;
+        }
         self.drive.b_out(v);
         if self.status_selected() {
             // The command register shares the status register's address.
             self.intrq = true;
+            if self.busy_cycles > 0 && self.drive.present() {
+                self.busy_until = self.now + self.busy_cycles;
+            }
         }
     }
 
     // ------------------------------------------------------------- DMA
 
-    /// DMA-IN is asserted.
+    /// DMA-IN is asserted (not while the slow drive is busy).
     pub(crate) fn dma_in_request(&self) -> bool {
-        self.dma_in_en && self.count > 0
+        self.dma_in_en && self.count > 0 && !self.busy()
     }
 
-    /// DMA-OUT is asserted.
+    /// DMA-OUT is asserted (not while the slow drive is busy).
     pub(crate) fn dma_out_request(&self) -> bool {
-        self.dma_out_en && self.count > 0
+        self.dma_out_en && self.count > 0 && !self.busy()
     }
 
     fn dma_step(&mut self) {

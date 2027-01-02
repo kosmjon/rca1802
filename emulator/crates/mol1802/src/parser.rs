@@ -359,6 +359,13 @@ pub(crate) fn parse_statement_line_in(
 /// MOL1802 statement shapes `body` has. Callers only ever pass a `body`
 /// the line classifier already confirmed is one of these shapes.
 fn parse_statement_body(body: &str, aliases: &AliasTable) -> Result<Statement, String> {
+    // A bare call first: its inline arguments are data, so a `:` or `?` inside a
+    // quoted argument (`@PUTS 'TIME: ',0`) must not make it look like a chain.
+    if body.trim_start().starts_with('@') {
+        if let Some(stmt) = parse_call(body, aliases)? {
+            return Ok(stmt);
+        }
+    }
     if let Some(stmt) = parse_chain_then_condition(body, aliases)? {
         return Ok(stmt);
     }
@@ -417,6 +424,10 @@ fn parse_chain_then_condition(
 /// reaches here. A malformed guarded form (bad condition) is an error.
 fn parse_call(body: &str, aliases: &AliasTable) -> Result<Option<Statement>, String> {
     let body = body.trim();
+    // A bare `@L ...` call: a `?` in its arguments is data, not a guard.
+    if let Some(rest) = body.strip_prefix('@') {
+        return parse_call_action(rest, None).map(Some);
+    }
     // A guarded form: `cond? <action>`. Split on the first `?`.
     if let Some((cond_text, action)) = body.split_once('?') {
         let action = action.trim();
@@ -433,10 +444,6 @@ fn parse_call(body: &str, aliases: &AliasTable) -> Result<Option<Statement>, Str
             return Ok(Some(Statement::Return { cond }));
         }
         return Ok(None);
-    }
-    // A bare `@L ...` call.
-    if let Some(rest) = body.strip_prefix('@') {
-        return parse_call_action(rest, None).map(Some);
     }
     Ok(None)
 }
@@ -1320,6 +1327,17 @@ mod tests {
 
     fn reg(n: u8) -> RegRef {
         RegRef(n)
+    }
+
+    #[test]
+    fn a_call_argument_may_hold_a_colon_or_a_question_mark() {
+        for body in ["@PUTS 'TIME: ',0", "@PUTS 'OK?',0", "@PUTS 0x0D,'A:B?',0"] {
+            let line = parse_statement_line(None, body, None);
+            assert!(
+                matches!(&line, Ok(ParsedLine { statement: Statement::Call { target, args: Some(_), .. }, .. }) if target == "PUTS"),
+                "{body}: {line:?}"
+            );
+        }
     }
 
     #[test]
