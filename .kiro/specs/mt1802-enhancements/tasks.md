@@ -173,3 +173,9 @@ message.
     all time out), a_direct_load_boot_stops_on_a_damaged_catalog. MTBOOTLD now names FF
     for a catalog failure. bringup, ovdemo, ov1-3 and BOOT's memory detection rewritten
     in MOL1802 sugar; mol1802 fix: a call's quoted arguments may hold : and ?.
+
+- [x] 13. The Monitor modules in MOL1802 style
+  - Done: mtcf (CFPUT with an inline register byte, structured CFWAIT), mtcore's
+    MTPUBLISH and MTUNPUB, and all of mtload rewritten with chains, compares, blocks,
+    counted loops and local labels; interfaces unchanged. Tests collect the console
+    for 20 ms after a done flag (the 1854 may still be sending).

@@ -440,61 +440,38 @@ MTPUBLISH:  D:RE.1                  ; the segment
             FTNEXT:RA
             (RA++):R7.1
             (RA):R7.0               ; R7 = the copy
-            INC R8
-            LDN R8                  ; n
-            DEC R8
-            SHL
-            ADI 0x02
-            PLO RB
-            LDI 0x00
-            ADCI 0x00
-            PHI RB                  ; RB = the table's length, 2 + 2n
-            GLO R7
-            STR R2
-            GLO RB
-            ADD
-            PLO RA
-            GHI R7
-            STR R2
-            GHI RB
-            ADC
-            PHI RA                  ; RA = the end of the copy
-            GLO RA
-            STR R2
-            LDI LOW(FTAREAEND)
-            SM
-            GHI RA
-            STR R2
-            LDI HIGH(FTAREAEND)
-            SMB                     ; FTAREAEND - end: a borrow if it does not fit
-            LBNF MPFULL
-            GLO R9
-            STR R7                  ; the copy's bank
+            (++R8)<<1+2:RB.0        ; n
+            R8--
+            0:D
+            D+DF:RB.1               ; RB = the table's length, 2 + 2n
+            R7.0:(R2)
+            RB.0+(RX):RA.0
+            R7.1:(R2)
+            RB.1+(RX)+DF:RA.1       ; RA = the end of the copy
+            RA.0:(R2)
+            LOW(FTAREAEND):D
+            D-(RX):D
+            RA.1:(R2)
+            HIGH(FTAREAEND):D
+            D-(RX)~DF:D             ; FTAREAEND - end: a borrow if it does not fit
+            DF=0? //.full
+            R9.0:(R7)               ; the copy's bank
             R7:R9                   ; R9 = the copy
-            INC R7
-            INC R8
-            DEC RB
-MPCOPY:     LDA R8                  ; n and the entries
-            STR R7
-            INC R7
-            DEC RB
-            GLO RB
-            LBNZ MPCOPY
-            GHI RB
-            LBNZ MPCOPY
+            R7++
+            R8++
+            RB--
+.copy:      (R8++):(R7++)           ; n and the entries
+            RB--<>0? //.copy
             FTNEXT:R8
-            RA.1:(R8++)
-            RA.0:(R8)               ; FTNEXT := the end of the copy
+            RA:(R8++)               ; FTNEXT := the end of the copy
             HIGH(SEGFT):R8.1
             RE.1|#80:R8.0
             R9.0:(R8)               ; SEGFT+80H+s := the low byte,
             RE.1:R8.0
             R9.1:(R8)               ; then SEGFT+s := the high byte: present
-            LDI 0x00
-            SHR                     ; DF = 0
+            0:DF
             RETN
-MPFULL:     LDI 0x01
-            SHR                     ; DF = 1
+.full:      1:DF
             RETN
 ;
 ; MTUNPUB: take a segment out of FTAREA. Its SEGFT entry points at DROPFT, the later
@@ -511,98 +488,57 @@ MTUNPUB:    D:RE.1                  ; the segment
             RE.1|#80:R8.0
             (R8):R7.0               ; R7 = its table. R8 -> SEGFT+80H+s
             R7:R9                   ; R9 = the same, kept
-            INC R7
-            LDN R7                  ; n
-            DEC R7
-            SHL
-            ADI 0x02
-            PLO RB
-            LDI 0x00
-            ADCI 0x00
-            PHI RB                  ; RB = its length, 2 + 2n
+            (++R7)<<1+2:RB.0        ; n
+            R7--
+            0:D
+            D+DF:RB.1               ; RB = its length, 2 + 2n
             DROPFT:RA
             RA.0:(R8)               ; SEGFT+80H+s := DROPFT
             RE.1:R8.0
             RA.1:(R8)
-            GLO R7
-            STR R2
-            GLO RB
-            ADD
-            PLO RA
-            GHI R7
-            STR R2
-            GHI RB
-            ADC
-            PHI RA                  ; RA = the table after it
+            R7.0:(R2)
+            RB.0+(RX):RA.0
+            R7.1:(R2)
+            RB.1+(RX)+DF:RA.1       ; RA = the table after it
             FTNEXT:R8
             (R8++):RC.1
             (R8):RC.0               ; RC = FTNEXT. R8 -> its low byte
-            GLO RB
-            STR R2
-            GLO RC
-            SM
-            STR R8
-            DEC R8
-            GHI RB
-            STR R2
-            GHI RC
-            SMB
-            STR R8                  ; FTNEXT := FTNEXT - length
-            GLO RA
-            STR R2
-            GLO RC
-            SM
-            PLO RC
-            GHI RA
-            STR R2
-            GHI RC
-            SMB
-            PHI RC                  ; RC = the bytes after it
-MUCOPY:     GLO RC
-            LBNZ MUMOVE
-            GHI RC
-            LBZ MUFIX
-MUMOVE:     LDA RA                  ; move them down over it
-            STR R7
-            INC R7
-            DEC RC
-            LBR MUCOPY
+            RB.0:(R2)
+            RC.0-(RX):(R8--)
+            RB.1:(R2)
+            RC.1-(RX)~DF:(R8)       ; FTNEXT := FTNEXT - length
+            RA.0:(R2)
+            RC.0-(RX):RC.0
+            RA.1:(R2)
+            RC.1-(RX)~DF:RC.1       ; RC = the bytes after it
+.move:      RC.0:D<>0? //.byte      ; move them down over it
+            RC.1:D=0? //.fix
+.byte:      (RA++):(R7++)
+            RC--
+            //.move
 ;
 ; Every SEGFT entry past the table moves down by its length (DROPFT is below FTAREA).
-MUFIX:      0:RC.0                  ; RC.0 = a segment
+.fix:       0:RC.0                  ; RC.0 = a segment
             HIGH(SEGFT):R8.1
-MUFLOOP:    RC.0:R8.0
-            LDN R8
-            LBZ MUNEXT              ; absent
-            PHI RA
+.seg:       RC.0:R8.0
+            (R8):RA.1
+            D=0? //.next            ; absent
             RC.0|#80:R8.0
             (R8):RA.0               ; RA = its table. R8 -> SEGFT+80H+u
-            GLO R9
-            STR R2
-            GLO RA
-            SM
-            GHI R9
-            STR R2
-            GHI RA
-            SMB                     ; a borrow: below the dropped table
-            LBNF MUNEXT
-            GLO RB
-            STR R2
-            GLO RA
-            SM
-            PLO RA
-            GHI RB
-            STR R2
-            GHI RA
-            SMB
-            PHI RA                  ; RA = its new place
+            R9.0:(R2)
+            RA.0-(RX):D
+            R9.1:(R2)
+            RA.1-(RX)~DF:D          ; a borrow: below the dropped table
+            DF=0? //.next
+            RB.0:(R2)
+            RA.0-(RX):RA.0
+            RB.1:(R2)
+            RA.1-(RX)~DF:RA.1       ; RA = its new place
             RA.0:(R8)
             RC.0:R8.0
             RA.1:(R8)
-MUNEXT:     INC RC
-            GLO RC
-            XRI 0x80
-            LBNZ MUFLOOP
+.next:      RC.0+1:RC.0
+            D<>#80? //.seg
             RETN
             ENDP
 ;

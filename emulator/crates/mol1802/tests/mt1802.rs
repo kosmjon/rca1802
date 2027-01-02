@@ -1040,6 +1040,7 @@ fn run_bringup(m: &mut Machine, key: bool) -> (Vec<u8>, String) {
             typed = true;
         }
     }
+    out.extend(drain_console(m));
     let console = String::from_utf8_lossy(&out).into_owned();
     eprintln!("{console}");
     let r = m.peek(APPDATA, B_LEN);
@@ -1117,7 +1118,8 @@ fn the_bringup_disk_on_the_bank_card() {
 /// errors), the log (per call: 0 resident or 1 loaded, bank, base page, what the work
 /// area held) and the console.
 fn run_ovdemo(m: &mut Machine) -> ([u8; 4], Vec<[u8; 4]>, String) {
-    let console = run_until(m, APPDATA + 4, 0xA5, 60 * CPS);
+    let mut console = run_until(m, APPDATA + 4, 0xA5, 60 * CPS);
+    console.push_str(&String::from_utf8_lossy(&drain_console(m)));
     eprintln!("{console}");
     assert_eq!(m.peek(APPDATA + 4, 1)[0], 0xA5, "finished:\n{console}");
     let c = m.peek(APPDATA, 4);
@@ -1235,6 +1237,22 @@ fn rom_machine_on(disk: &[u8], file: &str) -> Option<Machine> {
     attach_disk(&mut m, disk);
     m.set_switch(Switch::Run, true);
     Some(m)
+}
+
+/// The console characters still on their way out: a program's done flag can be set
+/// while the 1854 is still shifting out its last characters (about 1 ms each at 9600
+/// baud), so run 20 ms more and collect them.
+fn drain_console(m: &mut Machine) -> Vec<u8> {
+    let (mut total, mut out) = (0u64, Vec::new());
+    while total < CPS / 50 {
+        total += m.run(1_000).cycles;
+        for e in m.events() {
+            if let Event::TermChar(c) = *e {
+                out.push(c);
+            }
+        }
+    }
+    out
 }
 
 /// Run until `addr` holds `value` or `cycles` pass; the console output.

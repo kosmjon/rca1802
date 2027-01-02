@@ -31,72 +31,32 @@ MTSECRD:    R2--                    ; the result's byte, above the saved registe
             @MTRESOURCE             ; one DMA user at a time
             0:RB.1
             @CFWAIT                 ; not busy, and ready
-            LBDF CFDONE
+            DF=1? //CFDONE
 ;
-; The registers: one sector at the LBA, then the read command.
-            SEX R3
-            OUT P_CFSEL
-            DB 0x02                 ; sector count
-            OUT P_CFDATA
-            DB 0x01
-            OUT P_CFSEL
-            DB 0x03                 ; LBA 7:0
-            SEX R2
-            GLO R7
-            STR R2
-            OUT P_CFDATA
-            DEC R2
-            SEX R3
-            OUT P_CFSEL
-            DB 0x04                 ; LBA 15:8
-            SEX R2
-            GHI R7
-            STR R2
-            OUT P_CFDATA
-            DEC R2
-            SEX R3
-            OUT P_CFSEL
-            DB 0x05                 ; LBA 23:16
-            SEX R2
-            GLO R9
-            STR R2
-            OUT P_CFDATA
-            DEC R2
-            SEX R3
-            OUT P_CFSEL
-            DB 0x06                 ; device/head: LBA mode, drive 0, LBA 27:24
-            SEX R2
-            GHI R9
-            ANI 0x0F
-            ORI 0xE0
-            STR R2
-            OUT P_CFDATA
-            DEC R2
-            SEX R3
-            OUT P_CFSEL
-            DB 0x07                 ; command
-            OUT P_CFDATA
-            DB 0x20                 ; read sectors
-            SEX R2
-            0x08:RB.1
+; The registers: one sector at the LBA, then the read command; then wait for DRQ.
+            1:D
+            @CFPUT 0x02             ; sector count
+            R7.0:D
+            @CFPUT 0x03             ; LBA 7:0
+            R7.1:D
+            @CFPUT 0x04             ; LBA 15:8
+            R9.0:D
+            @CFPUT 0x05             ; LBA 23:16
+            R9.1&#0F|#E0:D
+            @CFPUT 0x06             ; device/head: LBA mode, drive 0, LBA 27:24
+            #20:D
+            @CFPUT 0x07             ; command: read sectors
+            #08:RB.1
             @CFWAIT                 ; DRQ: the data is ready
-            LBDF CFDONE
+            DF=1? //CFDONE
             CFPIO:RA
-            LDN RA
-            LBNZ CFPIOR
+            (RA)<>0? //CFPIOR
 ;
 ; DMA: 512 bytes to M(R0). The CPU waits until the card has moved them.
-            GLO RF
-            PLO RA
-            GHI RF
-            ADI 0x02
-            PHI RA                  ; RA -> the byte after the buffer
-            LDN RA
-            PLO RB                  ; RB.0 = its value
-            GLO RF
-            PLO R0
-            GHI RF
-            PHI R0                  ; R0 = the buffer
+            RF.0:RA.0
+            RF.1+2:RA.1             ; RA -> the byte after the buffer
+            (RA):RB.0               ; RB.0 = its value
+            RF:R0                   ; R0 = the buffer
             SEX R3
             OUT P_CFSEL
             DB 0x81                 ; a count of one sector
@@ -105,54 +65,53 @@ MTSECRD:    R2--                    ; the result's byte, above the saved registe
             OUT P_CFSEL
             DB 0x07                 ; DMA off (a 513th byte stops here), the status
             SEX R2
-            GLO RB
-            STR RA                  ; the byte after the buffer, as it was
-            LBR CFSTATUS
+            RB.0:(RA)               ; the byte after the buffer, as it was
+            //CFSTATUS
 ;
 ; PIO: 512 reads of the data register.
-CFPIOR:     GLO RF
-            PLO RA
-            GHI RF
-            PHI RA                  ; RA = the buffer
-            LDI 0x00
-            PLO RB
-            LDI 0x02
-            PHI RB                  ; RB = 512
+CFPIOR:     RF:RA                   ; RA = the buffer
+            512:RB
             SEX R3
             OUT P_CFSEL
             DB 0x00                 ; the data register
             SEX RA
-CFPLOOP:    INP P_CFDATA            ; M(RA) := the next byte
-            INC RA
-            DEC RB
-            GLO RB
-            LBNZ CFPLOOP
-            GHI RB
-            LBNZ CFPLOOP
+.next:      INP P_CFDATA            ; M(RA) := the next byte
+            RA++
+            RB--<>0? //.next
             SEX R2
 ;
 ; The status after the transfer: ERR is a drive error.
 CFSTATUS:   @CFSTAT
-            ANI 0x01
-            LBZ CFDONE              ; D = 0: read
-            LDI CF_DRIVE
+            D&#01:D=0? //CFDONE     ; D = 0: read
+            CF_DRIVE:D
 ;
 ; D = the result code. Free the DMA, put the registers back, and return the code in
 ; D with DF = 1 if it is not 0.
-CFDONE:     PLO RB                  ; RB.0 = the result
+CFDONE:     D:RB.0                  ; RB.0 = the result
             DMALOCK:RA
             0:(RA)                  ; free the DMA
             R2:RA
             RA+=9                   ; RA -> the result's byte
-            GLO RB
-            STR RA
+            RB.0:(RA)
             STK:RB,RA,R9,R8
-            IRX                     ; R2 -> the result's byte
-            LDX
-            LBZ CFOK
-            SMI 0x00                ; DF = 1, D = the code
+            STK:D                   ; R2 -> the result's byte
+            D=0? //{
+                0:DF                ; DF = 0, D = 0
+                RETN
+            }
+            1:DF                    ; DF = 1, D = the code
             RETN
-CFOK:       ADI 0x00                ; DF = 0, D = 0
+;
+; CFPUT: write a byte to a CF register.
+; Entry:  D = the byte; the byte after the call = the register
+; Exit:   -
+; Uses:   D, M(R2)
+;
+CFPUT:      D:STK                   ; the byte, then the register below it
+            (R6++):(R2)
+            OUT P_CFSEL             ; the register (R2 moves up one)
+            OUT P_CFDATA            ; the byte (and up one more)
+            R2--
             RETN
 ;
 ; CFWAIT: wait until the card is not busy and, if RB.1 is not 0, until a status bit in
@@ -164,43 +123,33 @@ CFOK:       ADI 0x00                ; DF = 0, D = 0
 ;
 CFWAIT:     MTCLOCK3:RA
             (RA):RB.0               ; RB.0 = the tick it started on
-CFWLOOP:    @CFSTAT
-            PLO R8                  ; R8.0 = the status
-            ANI 0x80
-            LBNZ CFWBUSY            ; BSY
-            GLO R8
-            ANI 0x01
-            LBNZ CFWERR             ; ERR
-            GHI RB
-            LBZ CFWRDY              ; waiting for ready only
-            STR R2
-            GLO R8
-            AND
-            LBNZ CFWOK              ; the bit is set
-CFWBUSY:    GLO RB
-            STR R2
-            LDN RA
-            SM                      ; ticks since the start
-            SMI CFTICKS
-            LBDF CFWTIME            ; CFTICKS or more
-            @MTYIELD
-            LBR CFWLOOP
-;
-CFWRDY:     GLO R8
-            ANI 0x40
-            LBZ CFWNONE             ; not ready (no card reads 00)
-CFWOK:      GLO R8
-            ADI 0x00                ; DF = 0, D = the status
+            while //{
+                @CFSTAT
+                D:R8.0              ; R8.0 = the status
+                D&#80:D=0? //{      ; not busy
+                    R8.0&#01:D<>0? //.err
+                    RB.1:D=0? //{   ; waiting for ready only
+                        R8.0&#40:D=0? //.none  ; not ready (no card reads 00)
+                        //.ok
+                    }
+                    D:(R2)
+                    R8.0&(RX):D<>0? //.ok  ; the bit is set
+                }
+                RB.0:(R2)
+                (RA)-(RX):D         ; ticks since the start
+                D-CFTICKS:D
+                DF=1? //.time       ; CFTICKS or more
+                @MTYIELD
+            }
+.ok:        R8.0:D
+            0:DF                    ; DF = 0, D = the status
             RETN
-;
-CFWNONE:    LDI CF_NOCARD
-            LBR CFWFAIL
-;
-CFWTIME:    LDI CF_TIMEOUT
-            LBR CFWFAIL
-;
-CFWERR:     LDI CF_DRIVE
-CFWFAIL:    SMI 0x00                ; DF = 1, D = the code
+.none:      CF_NOCARD:D
+            //.fail
+.time:      CF_TIMEOUT:D
+            //.fail
+.err:       CF_DRIVE:D
+.fail:      1:DF                    ; DF = 1, D = the code
             RETN
 ;
 ; CFSTAT: read the status register.
