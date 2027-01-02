@@ -448,6 +448,45 @@ Mini/ROM: its RAM probe enables this memory and tests pages from 4000 up until o
 not RAM, and with 64K of RAM it never ends. Presets `mini-exp.json` and
 `mini-exp-rom.json`.
 
+## Deferred: bank data pages (MTALLOC 4 and 5)
+
+Not built: there is no use case yet. A segment's trailing `DS` already gives it
+zero-filled private storage in its own bank, sized at link time, which covers fixed work
+areas. Bank pages would only pay off for buffers whose size or number is known only at
+run time. This is the plan if one turns up.
+
+**Why the CPT's pools do not carry over.** The 8080 MTCORE.MOL keeps one pool per bank
+over a fixed range near the top of the bank (`MTBKCFG`, `BKINIT`), with segments at
+fixed addresses below it. In MT1802 the loader owns every window page through `LDMAP`
+and places and drops segments at run time, so a separate pool over the same pages would
+be a second allocator fighting the first. Giving the pool a fixed range of its own would
+take it away from segments, which hurts most on the Expander kit's one 28K bank. Task
+stacks and TCBs stay in the common pool regardless (`sample-code/mt/DESIGN.md` 3.2).
+
+**Plan.**
+
+1. **One allocator per bank: `LDMAP`.** A bank data page is a page marked used in the
+   running bank's map. MTALLOC 4 (and 5, with the reserve rule of command 1) takes a
+   page from the bank `MTBANKNO` names, from the top of the window down (segments are
+   placed first fit from the bottom, so the two grow toward each other), and falls back
+   to the common pool as the CPT does. MTALLOC 2 on a page at 8000 or above frees it in
+   the running bank's map. LOADLOCK guards the map for both.
+2. **The API is automatic.** "The running bank" already means the right thing: code in a
+   segment gets pages in its own bank (FARCALL selected it); code in common memory runs
+   with bank 0, gets no bank page and falls back to the common pool; a task switch
+   restores each task's bank, so an MTSTARTF task keeps seeing its pages.
+3. **A declared reserve for a guarantee.** A segment that must always get its working
+   pages declares them in SYSTEM.DEF (for example `reserve 4`). The loader places it
+   only in a bank with room for the segment plus its reserve (and holds the reserve for
+   it), and `mtdisk check` counts the reserve against `minimum banks`. Without a
+   reserve a segment may still ask, and may get common pages instead.
+4. **Lifetime: the segment frees its own pages.** A segment must give back its bank
+   pages before it can be dropped; MTDROP does not track them. (The alternative, an
+   owner byte per window page, up to 128 bytes per bank so that MTDROP could free them,
+   costs memory for little gain, and overlays already lose their data on a drop.) A
+   page handed to code in another bank means nothing there: bank pages are for data
+   used inside one bank only, as in the CPT.
+
 ## Testing (R9)
 
 | Test | Where |

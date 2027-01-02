@@ -179,3 +179,7 @@ message.
     MTPUBLISH and MTUNPUB, and all of mtload rewritten with chains, compares, blocks,
     counted loops and local labels; interfaces unchanged. Tests collect the console
     for 20 ms after a done flag (the 1854 may still be sending).
+
+- [ ] 14. (Deferred, no use case yet) Bank data pages: MTALLOC 4 and 5 from LDMAP, a
+  `reserve n` segment option, segments free their own pages before a drop. Plan: design.md
+  "Deferred: bank data pages".

@@ -7,3 +7,6 @@ I will handle all commit and push you are free to suggest when is a good time to
 # Terminal Execution Rules
 - Do NOT redirect stderr to stdout (`2>&1`) in PowerShell commands, as warnings trigger false exit code 1 failures.
 - Append `; exit 0` or inspect output text rather than relying solely on exit codes for commands that emit warnings to stderr.
+
+# MOL1802
+Write code in tight, expressive, idiomatic MOL1802 unless otherwise specified. The MT1802 source is offers good examples.
