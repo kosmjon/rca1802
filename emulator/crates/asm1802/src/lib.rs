@@ -836,8 +836,10 @@ fn rewrite_if(text: &str) -> String {
                     _ => word.to_string(),
                 });
                 // Keep a word operator apart from what follows it.
-                if matches!(word.to_ascii_uppercase().as_str(), "AND" | "OR" | "NOT" | "EQ" | "NE")
-                {
+                if matches!(
+                    word.to_ascii_uppercase().as_str(),
+                    "AND" | "OR" | "NOT" | "EQ" | "NE"
+                ) {
                     out.push(' ');
                 }
             }
@@ -1820,6 +1822,20 @@ impl Symbols for Lookup<'_> {
         }
         SymKind::Absolute
     }
+
+    fn same_proc_distance(&self, a: &str, b: &str) -> Option<i64> {
+        let get = |n: &str| {
+            let key = n.to_ascii_uppercase();
+            self.cur.get(&key).or_else(|| self.prev.get(&key))
+        };
+        let (sa, sb) = (get(a)?, get(b)?);
+        match (&sa.region, &sb.region) {
+            (Region::Proc(p), Region::Proc(q)) if p == q && self.foreign(sa) => {
+                Some(sa.value - sb.value)
+            }
+            _ => None,
+        }
+    }
 }
 
 fn builtin_register(key: &str) -> Option<i64> {
@@ -2014,9 +2030,11 @@ impl<'a, 'o> Pass<'a, 'o> {
         // name is always exported by its `{name` record.
         let refs = std::mem::take(&mut self.foreign_refs);
         for key in refs {
-            let exported = self.public.iter().any(|(k, _)| *k == key)
-                || self.public_done.contains(&key);
-            let Some(s) = self.cur.get(&key) else { continue };
+            let exported =
+                self.public.iter().any(|(k, _)| *k == key) || self.public_done.contains(&key);
+            let Some(s) = self.cur.get(&key) else {
+                continue;
+            };
             let Region::Proc(p) = &s.region else { continue };
             if exported || p.eq_ignore_ascii_case(&key) {
                 continue;
@@ -2025,9 +2043,7 @@ impl<'a, 'o> Pass<'a, 'o> {
             let idx = self.defined_at[&key];
             self.push_file_error(
                 idx,
-                format!(
-                    "`{name}` (in PROC `{p}`) is used outside that PROC; declare it PUBLIC"
-                ),
+                format!("`{name}` (in PROC `{p}`) is used outside that PROC; declare it PUBLIC"),
             );
         }
         let publics = std::mem::take(&mut self.public);
@@ -2038,12 +2054,15 @@ impl<'a, 'o> Pass<'a, 'o> {
             match self.cur.get(&key) {
                 // A `PROC` name: its `{name` record already exports it, and a
                 // second `=` would be a duplicate symbol in Link/02.
-                Some(s) if matches!(&s.region, Region::Proc(p) if p.eq_ignore_ascii_case(&key)) => {}
+                Some(s) if matches!(&s.region, Region::Proc(p) if p.eq_ignore_ascii_case(&key)) => {
+                }
                 // A proc-local label whose PUBLIC came after that proc's ENDP:
                 // it can no longer be exported inside `{ ... }`, where the
                 // linker would relocate it.
                 Some(s) if matches!(s.region, Region::Proc(_)) => {
-                    let Region::Proc(p) = &s.region else { unreachable!() };
+                    let Region::Proc(p) = &s.region else {
+                        unreachable!()
+                    };
                     let message = format!(
                         "PUBLIC `{}` must come before the ENDP of PROC `{p}`",
                         s.name
@@ -2279,7 +2298,11 @@ impl<'a, 'o> Pass<'a, 'o> {
             ));
             return;
         }
-        let spec = p.operand.map(str::trim).unwrap_or_default().to_ascii_lowercase();
+        let spec = p
+            .operand
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_ascii_lowercase();
         match obj::Align::parse(&spec) {
             Some(a) => self.emit_record(Record::Align(a)),
             None => self.errs.push(format!(

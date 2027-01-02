@@ -43,6 +43,14 @@ pub(crate) trait Symbols {
     fn kind(&self, _name: &str) -> SymKind {
         SymKind::Absolute
     }
+
+    /// `a - b` when `a` and `b` are both labels of one PROC other than the one
+    /// being assembled (so both read as external here). The linker places a PROC
+    /// as a whole, so the distance between two of its labels does not depend on
+    /// where it goes. `None` in every other case (the default).
+    fn same_proc_distance(&self, _a: &str, _b: &str) -> Option<i64> {
+        None
+    }
 }
 
 /// Which byte(s) of an address a (sub)expression represents, for byte-sized
@@ -412,6 +420,19 @@ impl Parser<'_> {
             }
             // module - module  ->  absolute (position-independent difference)
             (Module { .. }, Module { .. }, false) => Absolute,
+            // Two labels of another PROC of this module (an EQU outside the PROC,
+            // `(END-START)/2`): their distance is fixed too.
+            (External { name: a, .. }, External { name: b, .. }, false) => {
+                match self.syms.same_proc_distance(a, b) {
+                    Some(d) => return Ok(Term::abs(d)),
+                    None => {
+                        return Err(
+                            "cannot relocate this expression: it combines two relocatable symbols"
+                                .into(),
+                        )
+                    }
+                }
+            }
             // everything else (reloc + reloc, external +/- external/module) is
             // not expressible as a single relocation record.
             _ => {

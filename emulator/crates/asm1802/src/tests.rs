@@ -898,7 +898,8 @@ fn elseif_chains() {
     assert_eq!(a.byte(0), Some(1));
     assert_eq!(a.byte(1), None);
     // A chain inside a branch that is not kept is not evaluated at all.
-    let a = asm("  IF 0\n  IF 1\n  DB 1\n  ELSEIF NOSUCH\n  DB 2\n  ENDIF\n  ELSE\n  DB 3\n  ENDIF\n");
+    let a =
+        asm("  IF 0\n  IF 1\n  DB 1\n  ELSEIF NOSUCH\n  DB 2\n  ENDIF\n  ELSE\n  DB 3\n  ENDIF\n");
     assert_eq!(a.byte(0), Some(3));
 }
 
@@ -916,7 +917,7 @@ fn if_word_operators_leave_strings_and_numbers_alone() {
 fn logical_operators_in_any_expression() {
     let a = asm("X EQU (1&&0)+2*(1||0)+4*!0+8*!5\n  DB X\n");
     assert_eq!(a.byte(0), Some(6)); // 0 + 2 + 4 + 0
-    // `&` and `|` are still bitwise, and `&&` is not read as two of them.
+                                    // `&` and `|` are still bitwise, and `&&` is not read as two of them.
     let a = asm("  DB 6&3,6|1,1&&2,0||0,5!=4\n");
     assert_eq!(bytes_at(&a, 0, 5), vec![2, 7, 1, 0, 1]);
 }
@@ -1064,6 +1065,44 @@ fn proc_labels_are_module_relative_outside_labels_are_absolute() {
     assert_eq!(region(&a, "LOOP"), Region::Proc("sub".into()));
     // An EQU constant is absolute even inside the PROC.
     assert_eq!(region(&a, "INNER"), Region::Absolute);
+}
+
+#[test]
+fn the_distance_between_two_labels_of_one_proc_is_a_constant_outside_it() {
+    // message.asm's shape: the EQU comes before the PROC whose table it measures.
+    let a = obj(concat!(
+        "N   EQU (TE-TP)/2\n",
+        "    PROC msg\n",
+        "    LDI N\n",
+        "TP  DW 1, 2, 3\n",
+        "TE  DB 0\n",
+        "    ENDP\n",
+    ));
+    assert!(a.ok(), "errors: {:?}", a.errors);
+    let n = a
+        .symbols
+        .iter()
+        .find(|s| s.name.eq_ignore_ascii_case("N"))
+        .unwrap();
+    assert_eq!((n.value, n.region.clone()), (3, Region::Absolute));
+}
+
+#[test]
+fn labels_of_two_different_procs_still_cannot_be_subtracted() {
+    let errs = obj_errors(concat!(
+        "D   EQU B-A\n",
+        "    PROC one\n",
+        "A   DB 0\n",
+        "    ENDP\n",
+        "    PROC two\n",
+        "B   DB 0\n",
+        "    ENDP\n",
+    ));
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("combines two relocatable symbols")),
+        "{errs:?}"
+    );
 }
 
 #[test]
@@ -1305,7 +1344,9 @@ fn proc_local_high_low_bytes_emit_caret_and_v() {
         "tgt SEP R5\n",
         "    ENDP\n",
     ));
-    let hi = recs.iter().position(|r| *r == Record::ModuleHigh(0x0001, 0x04));
+    let hi = recs
+        .iter()
+        .position(|r| *r == Record::ModuleHigh(0x0001, 0x04));
     let lo = recs.iter().position(|r| *r == Record::ModuleLow(0x0003));
     let (hi, lo) = (hi.expect("^ record"), lo.expect("v record"));
     assert!(hi < lo, "high byte record must precede low byte record");
@@ -1360,7 +1401,7 @@ fn a_label_in_another_proc_is_referenced_through_its_public() {
         "B2  SEP R5\n",
         "    ENDP\n",
         "    PROC bq\n",
-        "    LBR B2\n",     // c0 00 00; !B2 0001
+        "    LBR B2\n",      // c0 00 00; !B2 0001
         "    LDI HIGH B2\n", // f8 00; /B2 0004
         "    LDI LOW B2\n",  // f8 00; \B2 0006
         "    DW B2\n",       // 00 00; ?B2 0007
@@ -1368,10 +1409,23 @@ fn a_label_in_another_proc_is_referenced_through_its_public() {
     ));
     let name = || "B2".to_string();
     for want in [
-        Record::ExternLongBranch { name: name(), addr: 0x0001 },
-        Record::ExternHigh { name: name(), addr: 0x0004, low: 0 },
-        Record::ExternLow { name: name(), addr: 0x0006 },
-        Record::ExternRef { name: name(), addr: 0x0007 },
+        Record::ExternLongBranch {
+            name: name(),
+            addr: 0x0001,
+        },
+        Record::ExternHigh {
+            name: name(),
+            addr: 0x0004,
+            low: 0,
+        },
+        Record::ExternLow {
+            name: name(),
+            addr: 0x0006,
+        },
+        Record::ExternRef {
+            name: name(),
+            addr: 0x0007,
+        },
     ] {
         assert!(recs.contains(&want), "missing {want:?} in {recs:?}");
     }
@@ -1434,7 +1488,8 @@ fn a_private_label_used_from_another_proc_is_an_error() {
         "    ENDP\n",
     ));
     assert!(
-        errs.iter().any(|e| e.contains("`L` (in PROC `p`) is used outside that PROC")),
+        errs.iter()
+            .any(|e| e.contains("`L` (in PROC `p`) is used outside that PROC")),
         "{errs:?}"
     );
 }
@@ -1582,7 +1637,9 @@ fn procalign_emits_an_align_record_before_the_proc() {
         "    DB 1\n",
         "    ENDP\n",
     ));
-    let a = recs.iter().position(|r| *r == Record::Align(obj::Align::Page));
+    let a = recs
+        .iter()
+        .position(|r| *r == Record::Align(obj::Align::Page));
     let p = recs
         .iter()
         .position(|r| *r == Record::ProcBegin("tables".into()));
@@ -1593,10 +1650,16 @@ fn procalign_emits_an_align_record_before_the_proc() {
 fn procalign_errors() {
     // Absolute mode.
     let errs = errors("    PROCALIGN PAGE\n");
-    assert!(errs.iter().any(|e| e.contains("needs object mode")), "{errs:?}");
+    assert!(
+        errs.iter().any(|e| e.contains("needs object mode")),
+        "{errs:?}"
+    );
     // Unknown spec.
     let errs = obj_errors("    PROCALIGN 256\n");
-    assert!(errs.iter().any(|e| e.contains("unknown PROCALIGN spec")), "{errs:?}");
+    assert!(
+        errs.iter().any(|e| e.contains("unknown PROCALIGN spec")),
+        "{errs:?}"
+    );
     // Inside a PROC.
     let errs = obj_errors("    PROC p\n    PROCALIGN PAGE\n    ENDP\n");
     assert!(errs.iter().any(|e| e.contains("before a PROC")), "{errs:?}");
@@ -1654,6 +1717,10 @@ fn high_byte_of_a_relocatable_value_carries_its_low_byte() {
     ));
     assert!(text.lines().any(|l| l == "/ext 2001 80"), "{text}");
     // A zero low byte is not written (matches Asm/02 and older objects).
-    let text = object_text(concat!("    ORG 0x2000\n", "    EXTRN ext\n", "    LDI HIGH ext\n"));
+    let text = object_text(concat!(
+        "    ORG 0x2000\n",
+        "    EXTRN ext\n",
+        "    LDI HIGH ext\n"
+    ));
     assert!(text.lines().any(|l| l == "/ext 2001"), "{text}");
 }
