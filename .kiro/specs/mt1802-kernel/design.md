@@ -1,0 +1,275 @@
+# Design: MT1802 kernel (System 2)
+
+Requirements: `requirements.md`. Builds on `mt1802-enhancements` (the loader, the CF
+driver, the one-bank mode) and `sample-code/mt1802`.
+
+## Principle: compatible where it helps, our own where it does not (DK6)
+
+The Elf/OS API and file system are the starting point because rebuilt Mini/DOS commands
+and disks made by real Mini/DOS then work. They were designed for one program at a time
+at a fixed address, so parts of them do not fit a multitasking system. **Where an Elf/OS
+interface or the file system format gets in the way, we are free to replace it with our
+own enhanced version.** The rule for each change:
+
+1. Keep the call's address and register interface if a rebuilt program can still use it
+   unchanged; change only what happens inside.
+2. If a program must change, the change goes in the porting note (R7.2) and is small and
+   mechanical (a call instead of reading a kernel variable, say).
+3. The on-disk format stays readable and writable by real Mini/DOS unless a change buys
+   something large; any such change is recorded here with what Mini/DOS loses.
+
+The places this design already departs are marked **(own)**.
+
+## Sources
+
+The API and the format below were read from David Madole's Mini/DOS kernel (the
+continuation of Elf/OS 4): [`kernel.inc`](https://github.com/dmadole/MiniDOS-kernel/blob/main/kernel.inc)
+for the call table and kernel variables, and the comments and data layouts of
+[`kernel.asm`](https://github.com/dmadole/MiniDOS-kernel/blob/main/kernel.asm) for the
+file descriptor, directory entry, lump table and error codes. We consult them for
+interfaces and formats only; no code is copied (licensing, DK3). Each fact marked
+**(verify)** is checked in task 1 against a disk made by real Mini/DOS in the emulator
+(the Mini/ROM's ROM disk has Mini/DOS; `.kiro/specs/mini/os-to-cf.md` shows the
+sequence).
+
+## 1. Memory map
+
+The common 32K is already full: the Monitor and loader end near 1C40, the fixed areas
+are 3000-36FF and the page pool is 3700-77FF (65 pages). The kernel and file system add
+an estimated 6-8K, so the map moves up and the pool shrinks to 48 pages (R1.1 asks for
+at least 32).
+
+| Range | Contents |
+|---|---|
+| 0000-00FF | reset stub, mbios variables (0030-004A), boot scratch, as now |
+| 0100-02FF | boot sector while booting |
+| 0300-03FF | **the Elf/OS call table** (0300-0377, `lbr` slots at their Elf/OS addresses) |
+| 0400-04FF | **Elf/OS kernel variables** at their addresses (`k_ver` 0400, `k_himem` 0442, `k_lowmem` 0465, `k_retval` 0467, `k_heap` 0468, `k_clkfreq` 0470, date and time 0475-047E) and the current path (0480-04FF) |
+| 0500-05FF | MT1802 jump table, globals, application globals, as now |
+| 0600-3FFF | code: Monitor, loader, kernel, file system, shell (14.5K) |
+| 4000-46FF | fixed areas (LDMAP, SEGFT, FTAREA, the first stack, SECBUF), moved from 3000 |
+| 4700-77FF | page pool: 48 pages |
+| 7800-7FFF | reserved: the RAM copy of mbios (R10) |
+| 8000-EFFF | the window: programs (the Expander RAM) |
+| F000-FFFF | the Mini/ROM (BIOS routines) |
+
+The kernel variables at 0400-04FF are **system-wide**. The ones that must differ per task
+(`k_retval`, the heap, the path) have per-task copies in the job block (section 4); the
+globals hold the foreground job's values, updated when the foreground changes. Programs
+that read them are the ones the porting note covers.
+
+## 2. Kernel calls
+
+The call table at 0300 keeps every Elf/OS slot address. Each slot is an `LBR` to our
+routine, or to a stub returning DF = 1 ("not supported") for slots we do not implement.
+
+| Calls | Implementation |
+|---|---|
+| `o_open`, `o_read`, `o_write`, `o_seek`, `o_close`, `o_opendir`, `o_delete`, `o_rename`, `o_mkdir`, `o_chdir`, `o_rmdir` | the file system (section 3), under FSLOCK |
+| `o_type`, `o_msg`, `o_inmsg`, `o_readkey`, `o_input`, `o_inputl`, `o_brktest` | **(own)** through the task's handles (section 5), not passed through to the BIOS |
+| `o_exec`, `o_execbin` | **(own)** load a relocatable program into the window and run it as a job (section 6) |
+| `o_wrmboot`, `o_cldboot` | **(own)** `o_wrmboot` ends the calling job (Mini/DOS programs jump there to exit); `o_cldboot` restarts the system |
+| `o_alloc`, `o_dealloc` | **(own)** pages from the page pool, recorded in the job and freed when it ends (section 6.4) |
+| `o_gettod`, `o_settod` | the RTC, through the clock task's values |
+| `o_rdlump`, `o_wrlump` | the lump table (file system), for `chkdsk`-style tools |
+| `o_devctrl`, `o_termctrl`, `o_memctrl`, `o_prtstat`, `o_print`, `o_setbd`, `o_initcall`, `o_boot`, `o_getdev` | stubs first (DF = 1); added when a ported command needs one |
+
+Registers and results follow Elf/OS: SCRT with D kept in RE.0, arguments in RF, RD (the
+file descriptor), RC (counts), R8:R7 (seek offsets); DF = 1 and D = an error code on
+failure. The error codes are the kernel's (`e_notfound`, `e_exists`, `e_notdir`,
+`e_deverror` 8, `e_readonly` 9, `e_invname` 10, `e_notopen` 11, ...) (verify the full
+list). Calls that wait (the file system, the console) let the other tasks run.
+
+## 3. File system
+
+### On disk (Elf/OS 4 / Mini/DOS 4.3)
+
+- 512-byte sectors, addressed by LBA. Space is allocated in **lumps** of 8 sectors (4K)
+  (verify: the kernel's fixed lump shift of 3).
+- **Sector 0** holds the boot loader (its first bytes) and the system data: the disk size
+  in lumps (at 10Bh) and the master (root) directory's entry (at 12Ch) (verify the other
+  fields).
+- Sectors 1-16 are outside the file system (Elf/OS keeps its kernel there).
+- The **lump allocation table** (LAT) starts at sector 17: one 16-bit entry per lump,
+  256 per sector. An entry is 0 for a free lump, the next lump of the file, or an
+  end-of-chain mark (verify the value, FEFEh in Elf/OS).
+- A **directory** is a file of 32-byte entries: the first lump (4 bytes), the bytes used
+  in the last lump (the EOF, 2), flags (1: directory 01h, executable 02h, write-protect
+  04h, hidden 08h, archive 10h), date and time (4), an auxiliary byte (1) and the name
+  (20, zero-terminated). An entry with lump 0 is unused (verify the field offsets).
+
+### Model
+
+- One **system buffer** (512 bytes, common memory) for directory and LAT sectors, with
+  the sector it holds and a dirty flag; written back before it is reused.
+- **File descriptors** are Elf/OS's: a block the caller provides in RD (the current
+  offset 4, the DTA pointer 2, the EOF 2, flags 1, the directory entry's sector 4 and
+  offset 2, the current sector 4: 19 bytes) and a 512-byte DTA it points to. The kernel
+  works on them only during a call, with the caller's bank in the window (DK2), which
+  is what a rebuilt program already provides.
+- **FSLOCK** (a resource byte) is held for the whole of every file system call, including
+  its sector reads and writes (MTSECRD and MTSECWR wait with MTYIELD, so the other tasks
+  run; only tasks that want the file system wait). One lock is simple and enough for a
+  few jobs; finer locks are a later enhancement.
+- Paths: `/` the root, `//n/` a drive number as Mini/DOS writes it (only drive 0, the CF
+  card, at first), relative paths from the task's current directory.
+- Writes: a dirty DTA is written back when the file moves to another sector and on close;
+  close updates the directory entry (EOF, flags, date and time) as Mini/DOS does.
+- `MTSECWR`: the write counterpart of MTSECRD (PIO at first; DMA out later), serialized by
+  DMALOCK, with the same timeouts and codes.
+
+## 4. Jobs
+
+A **job** is a loaded program with its task. Each job has a **job block** in common
+memory (at the top of its stack page, below the TCB, so it is freed with the page):
+
+| Field | |
+|---|---|
+| the job number and state | running, stopped, done |
+| the foreground flag | one job at a time holds the keyboard |
+| the handles | stdin, stdout, stderr: each the console, a kernel file, or empty |
+| the program | its segment-like slot: bank and pages (for freeing) |
+| the allocations | up to 8 pool pages from `o_alloc` |
+| the current directory | its first lump and its path |
+| `k_retval` | the program's exit code |
+| the stop flag | set by the stop key or `kill` |
+
+Up to 8 jobs, numbered as the shell shows them. The shell is job 0 and never ends.
+
+**Stopping (R2.4, R6.3; open question 4).** The stop key (Ctrl-C) and `kill` only set the
+job's stop flag. A job is stopped at its next **safe point**: entering or leaving a
+kernel call, or reading the console. FSLOCK is never held at a safe point, so a killed
+job never leaves the file system half-changed. Its open kernel files are closed (so their
+data and directory entries are written), its pages and allocations freed, and its task
+ended. A job that never calls the kernel (a compute loop) cannot be stopped this way;
+`kill -9` ends its task at once and is documented as unsafe while it holds FSLOCK
+(refused in that case).
+
+## 5. Console and redirection
+
+- **Input.** `MTGETC` waits for the 1854's DA with MTYIELD, then reads the key. Only the
+  foreground job reads the console; a background job reading a console handle gets end
+  of file at once (R2.2). `o_input` and `o_inputl` are the line editor (backspace,
+  length limit, Ctrl-C).
+- **Output.** A console handle writes with MTPUTC. Each `o_msg` and `o_inmsg` takes
+  CONLOCK for the whole string, and `o_type` of a carriage return or line feed ends a
+  line, so lines from different jobs do not mix (R2.3). **Background jobs may write to
+  the console** (open question 3, decided: as Unix allows; redirect to avoid it).
+- **Redirection (DK5).** `o_type`, `o_msg`, `o_inmsg`, `o_readkey` and `o_input` look at
+  the calling task's handle. A file handle is a **kernel file**: a file descriptor and DTA
+  that the kernel owns. **(own)** It lives in the job's own window pages (the loader
+  reserves 2 pages per redirected stream beside the program), not in common memory, so
+  redirection costs no common RAM; it is used only while that job's bank is in the
+  window, which is always true inside the job's own calls. The shell opens and closes
+  these files for the job through the kernel, selecting the job's bank with MTBANK.
+- Pipes later: a handle kind "pipe" with a ring buffer; nothing above assumes only two
+  kinds.
+
+## 6. Programs
+
+### 6.1 The program file **(own)** (open question 1, decided)
+
+A program file holds:
+
+1. a 6-byte Elf/OS-style header: load address, size, start address. Our files have
+   **load address 0000**, which marks them relocatable (real Mini/DOS cannot run them,
+   which is intended: they call our kernel);
+2. the program image in the program disk's segment format (the `SG` header, the code and
+   data, zero-filled space at the end not stored) and its fixups.
+
+The file has the directory's executable flag. A tool (`mtdisk prog`, built on `mtdisk
+link`) makes it from Link/02 objects: the command wrapped in `proc`/`endp`, linked with
+our `kernel.inc` and `bios.inc`.
+
+### 6.2 Loading (R5.2)
+
+The loader gains a **file source** (a new `SRC_FILE` kind, as the program disk design
+DP3 anticipated): it reads the image through the file system instead of by LBA. So one
+loader places the program in the window (first fit in LDMAP, the Expander RAM on the
+kit), zero-fills, relocates and records its pages, with the job's redirection pages
+reserved next to it. A program that does not fit returns `LD_NOROOM` and nothing
+changes (R5.3).
+
+### 6.3 Running
+
+`o_exec` starts a task at the program's start address (MTSTART, a new stack page) with
+RA = the argument line (copied into the job block, common memory), as Mini/DOS passes
+it. The program returns with `sep sret`, or jumps to `o_wrmboot`; either ends the job
+(its D becomes `k_retval`). A foreground `o_exec` waits for the job to end, as a shell
+expects; the shell's `&` starts it without waiting.
+
+### 6.4 Memory for programs **(own)**
+
+Elf/OS's heap (`o_alloc` below `k_himem`, `k_heap`) assumes one program. Here `o_alloc`
+takes whole pages from the page pool (rounding up), records them in the job block and
+`o_dealloc` returns them; all are freed when the job ends. Requests of more than a page
+take contiguous pages (a run allocation added to MTALLOC). `k_himem` and `k_heap` read
+as the top of the foreground job's window area. This is where the deferred bank data
+pages plan (`mt1802-enhancements` design, "Deferred") would later move `o_alloc` into the
+window.
+
+## 7. Shell
+
+Job 0, in common memory. It reads a line with `o_input`, splits it into the command, its
+arguments and `<file`, `>file`, `>>file`, `&`, opens the redirections, and calls the
+exec path with the handles. It looks a command up as given, then in `/bin` (verify the
+directory Mini/DOS uses). Built-ins: `cd`, `jobs`, `wait [n]`, `kill [-9] n`, `exit`
+(restart). Errors name the command and the reason (R6.4).
+
+## 8. Boot
+
+The OS disk is a file system disk, so the program disk's layout (catalog at LBA 1) does
+not apply. The Mini/ROM still loads sector 0 to 0100 and enters at 0106.
+
+1. Sector 0's first part is our boot loader; it keeps the system data (10Bh onwards)
+   intact, so the disk stays a valid Mini/DOS disk. It loads stage 2 from sectors 1-16
+   (outside the file system, where Elf/OS keeps its kernel).
+2. Stage 2 is the system image (Monitor, loader, kernel, file system, shell) if it fits
+   in 8K; otherwise stage 2 is a small read-only file system reader that loads
+   `/os/mt1802` and enters BOOT. (Decided in task 2 from the measured size.)
+3. BOOT runs as now (memory detection, pool, tick, the one-bank mode), mounts the CF card
+   and starts the shell.
+
+A tool writes the boot loader and stage 2 into a disk image without touching its file
+system, the counterpart of Mini/DOS's `sys`.
+
+## 9. Host tools and tests
+
+- **`mtfs`** (in the `mtdisk` crate): make an empty file system image, put and get files,
+  list a directory, check the LAT against the directories. It follows section 3 and is
+  checked against disks made by real Mini/DOS (R3.5).
+- Cross-checks in the emulator: real Mini/DOS (the Mini/ROM's ROM disk) formats a card and
+  writes files; our system reads them; our system writes files; Mini/DOS reads them, and
+  `mtfs check` passes on the result.
+- Emulator tests (R9.1): console input, each file call and its errors, redirection both
+  ways, a background job printing while the foreground job reads keys, `kill` at a safe
+  point, a job that does not fit, a full disk. The slow CF drive option (`busy_us`) tests
+  FSLOCK under contention.
+
+## 10. Stages (outline for tasks.md)
+
+1. **Facts.** Confirm every (verify) item on disks made by real Mini/DOS in the emulator;
+   `mtfs` read-only (list, get, check).
+2. **Memory map and boot.** The new map, the Elf/OS table at 0300 with stubs, the boot
+   loader and stage 2, the shell as a task with built-ins and `o_input`.
+3. **Console and jobs.** MTGETC, the handles, the job blocks, `jobs`/`wait`/`kill`, the
+   stop key.
+4. **File system, read.** Open, read, seek, close, opendir, chdir; `mtfs put` for test
+   disks.
+5. **Programs.** The program file, `mtdisk prog`, the file source, `o_exec`, `&`, the
+   first ported command (`type`).
+6. **File system, write.** MTSECWR, create, write, close, delete, rename, mkdir, rmdir;
+   `>`, `>>`, `<`.
+7. **Porting.** `dir`, `copy`, `del`, `mkdir`, `rmdir`; the porting note; the README.
+8. **Later (R10).** The bank card: the RAM copy of mbios, a bank per job.
+
+## Risks
+
+- **Size.** If the kernel and file system pass 8K, the pool shrinks below 48 pages or
+  the shell moves into the window as a program. Measured at stage 4.
+- **Elf/OS details not in `kernel.inc`** (flags, reserved fields, drive handling). The
+  verify items and the cross-checks with real Mini/DOS catch them; where the format is
+  awkward for us, DK6 allows our own version.
+- **Commands that bypass the kernel** (calling the BIOS console directly, reading kernel
+  variables, assuming the 2000h load address). The porting note covers them; each ported
+  command gets a test.

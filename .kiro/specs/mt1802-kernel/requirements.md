@@ -41,6 +41,10 @@ loader, its relocation, the CF driver and the one-bank mode.
   `o_input`) go through them, so a program that uses the kernel's console calls is
   redirectable without change.
 
+- **DK6. Compatible where it helps, our own where it does not.** If an Elf/OS API or the
+  file system format has problems for a multitasking system, we are free to replace it
+  with our own enhanced version (design.md, "Principle").
+
 ## Non-goals
 
 - Pipes (`a | b`). The handle design must not rule them out.
