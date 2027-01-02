@@ -30,6 +30,11 @@
 //!   `the_bringup_disk_on_the_bank_card`: the bring-up disk (bringup.def, bringup.m18)
 //!   on the Expander presets (direct load and ROM boot, a key typed) and on mini.json
 //!   (no ROM/RAM switch to test, no key): every part passes.
+//! * `overlays_are_dropped_least_recently_used_on_the_expander_ram`,
+//!   `the_rom_boots_the_overlay_demo_on_the_expander_ram` and
+//!   `overlays_all_fit_in_bank_1_of_the_bank_card`: the overlay demo (ovdemo.def, its
+//!   own numbering, generated into build\ovdemo). On one bank its OVLOAD drops the
+//!   least recently used overlay; with the bank card nothing is dropped.
 //! * `core_region_is_whole_pages_after_relaxation`: the clock handler's core test needs
 //!   CORE0 and COREEND page-aligned, whatever the linker's branch shortening did.
 use elf2::{Config, Event, Machine, Switch};
@@ -158,6 +163,26 @@ fn build_mods(apps: &[&str], disk: Option<&str>, tag: &str) -> Option<Image> {
     for (name, text) in mtdisk::gen::files(&sys) {
         std::fs::write(dir.join(name), text).unwrap();
     }
+    // A disk with its own numbering (its own .def and .lock, as ovdemo.def) gets its
+    // generated files in build\<stem>, as the makefile's `mtdisk gen -o` puts them.
+    let mut gen_dir = dir.clone();
+    if let Some(name) = disk.filter(|d| d.ends_with(".def") && !d.contains('\n')) {
+        let stem = name.trim_end_matches(".def");
+        let lock_name = format!("{stem}.lock");
+        if name != "segdemo.def" && dir.join(&lock_name).is_file() {
+            let own = mtdisk::def::load(&dir.join(name)).unwrap();
+            let text = std::fs::read_to_string(dir.join(&lock_name)).unwrap();
+            let lock = mtdisk::lock::parse(&lock_name, &text).unwrap();
+            if let Err(e) = mtdisk::lock::check(&own, &lock, &lock_name, false) {
+                panic!("{name} breaks its lock: {e:?}");
+            }
+            gen_dir = dir.join("build").join(stem);
+            std::fs::create_dir_all(&gen_dir).unwrap();
+            for (file, text) in mtdisk::gen::files(&own) {
+                std::fs::write(gen_dir.join(file), text).unwrap();
+            }
+        }
+    }
     let mut objs = Vec::new();
     for m in MONITOR.iter().chain(apps) {
         objs.push(object(&dir, m));
@@ -199,7 +224,7 @@ fn build_mods(apps: &[&str], disk: Option<&str>, tag: &str) -> Option<Image> {
         let mut images = Vec::new();
         for seg in ddef.present() {
             for m in [format!("FT_{}", seg.name), format!("END_{}", seg.name)] {
-                let obj = object(&dir, &m);
+                let obj = object(&gen_dir, &m);
                 std::fs::rename(&obj, build.join(obj.file_name().unwrap())).unwrap();
             }
             for o in &seg.objects {
@@ -993,6 +1018,102 @@ fn the_bringup_disk_on_the_bank_card() {
     assert_eq!(r[0], 1, "MTMEM: the bank card");
     // Banks 1-7, 80H pages each; SEG1 has one.
     assert_eq!(&r[14..16], [0x03, 0x7F], "window pages tested");
+}
+
+/// Run the overlay demo (ovdemo.m18) to its end: the counts (loads, drops, resident,
+/// errors), the log (per call: 0 resident or 1 loaded, bank, base page, what the work
+/// area held) and the console.
+fn run_ovdemo(m: &mut Machine) -> ([u8; 4], Vec<[u8; 4]>, String) {
+    let console = run_until(m, APPDATA + 4, 0xA5, 60 * CPS);
+    eprintln!("{console}");
+    assert_eq!(m.peek(APPDATA + 4, 1)[0], 0xA5, "finished:\n{console}");
+    let c = m.peek(APPDATA, 4);
+    let log = m
+        .peek(APPDATA + 16, 24)
+        .chunks(4)
+        .map(|e| [e[0], e[1], e[2], e[3]])
+        .collect();
+    ([c[0], c[1], c[2], c[3]], log, console)
+}
+
+/// The Expander RAM holds two overlays: the script 1, 2, 3, 1, 3, 2 drops the least
+/// recently used one three times, and each comes back zero-filled where the last left.
+fn check_ovdemo_one_bank(counts: [u8; 4], log: &[[u8; 4]], console: &str) {
+    assert_eq!(
+        counts,
+        [5, 3, 1, 0],
+        "loads, drops, resident, errors\n{console}"
+    );
+    assert_eq!(
+        log,
+        [
+            [1, 0x81, 0x80, 0],
+            [1, 0x81, 0xA9, 0],
+            [1, 0x81, 0x80, 0], // OV1 dropped, OV3 in its place
+            [1, 0x81, 0xA9, 0], // OV2 dropped
+            [0, 0x81, 0x80, 3], // OV3 resident, its work area as pass 3 left it
+            [1, 0x81, 0xA9, 0], // OV1 dropped
+        ],
+        "console:\n{console}"
+    );
+    assert!(
+        console.contains("CALL OV3: DROPPED OV1, LOADED IN 81:8000, FRESH, PASS 03 OK\r\n"),
+        "console:\n{console}"
+    );
+    assert!(
+        console.ends_with("DONE: 05 LOADS, 03 DROPS, 01 RESIDENT, 00 ERRORS\r\n"),
+        "console:\n{console}"
+    );
+}
+
+#[test]
+fn overlays_are_dropped_least_recently_used_on_the_expander_ram() {
+    let Some(img) = build_mods(&["ovdemo"], Some("ovdemo.def"), "ov1") else {
+        return;
+    };
+    let mut m = machine_on(&img, "mini-exp.json");
+    attach_disk(&mut m, &img.disk);
+    let (counts, log, console) = run_ovdemo(&mut m);
+    check_ovdemo_one_bank(counts, &log, &console);
+}
+
+#[test]
+fn the_rom_boots_the_overlay_demo_on_the_expander_ram() {
+    let Some(img) = build_mods(&["ovdemo"], Some("ovdemo.def"), "ov2") else {
+        return;
+    };
+    let Some(mut m) = rom_machine_on(&img.disk, "mini-exp-rom.json") else {
+        return;
+    };
+    let (counts, log, console) = run_ovdemo(&mut m);
+    check_ovdemo_one_bank(counts, &log, &console);
+}
+
+#[test]
+fn overlays_all_fit_in_bank_1_of_the_bank_card() {
+    let Some(img) = build_mods(&["ovdemo"], Some("ovdemo.def"), "ov3") else {
+        return;
+    };
+    let mut m = machine(&img);
+    attach_disk(&mut m, &img.disk);
+    let (counts, log, console) = run_ovdemo(&mut m);
+    assert_eq!(
+        counts,
+        [3, 0, 3, 0],
+        "loads, drops, resident, errors\n{console}"
+    );
+    assert_eq!(
+        log,
+        [
+            [1, 0x81, 0x80, 0],
+            [1, 0x81, 0xA9, 0],
+            [1, 0x81, 0xD2, 0],
+            [0, 0x81, 0x80, 1],
+            [0, 0x81, 0xD2, 3],
+            [0, 0x81, 0xA9, 2],
+        ],
+        "console:\n{console}"
+    );
 }
 
 /// The `mini-rom.json` machine (the Mini/ROM in the HI socket, booting from the CF card)

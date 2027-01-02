@@ -3,8 +3,8 @@
 # application are linked into an Intel HEX image.
 #
 #   nmake           build\mtdemo.hex, build\mtstress.hex, build\mtcftest.hex, the
-#                   demo program disk build\CARD.IMG and the bring-up disk
-#                   build\BRINGUP.IMG
+#                   demo program disk build\CARD.IMG, the bring-up disk
+#                   build\BRINGUP.IMG and the overlay demo disk build\OVDEMO.IMG
 #   nmake clean     remove build\ and the files mtdisk gen writes
 #
 # Tools: mol1802 and mtdisk from this repository (cargo build --release -p mol1802
@@ -27,7 +27,8 @@ MTOBJS   = $(B)\mtvec.obj $(B)\mtsys.obj $(B)\mtcore.obj $(B)\mtserv.obj $(B)\mt
 .SUFFIXES:
 .SUFFIXES: .m18 .obj
 
-all: $(B)\mtdemo.hex $(B)\mtstress.hex $(B)\mtcftest.hex $(B)\CARD.IMG $(B)\BRINGUP.IMG
+all: $(B)\mtdemo.hex $(B)\mtstress.hex $(B)\mtcftest.hex $(B)\CARD.IMG $(B)\BRINGUP.IMG \
+     $(B)\OVDEMO.IMG
 
 {.\}.m18{$(B)\}.obj:
 	@if not exist "$(B)" mkdir "$(B)"
@@ -96,6 +97,37 @@ $(B)\bringup.hex: $(MTOBJS) $(B)\bringup.obj
 
 $(B)\BRINGUP.IMG: $(B)\bringup.hex $(B)\segs.stamp $(B)\mtboot0.bin
 	$(MTDISK) image bringup.def -b $(B) -o $@ --boot $(B)\mtboot0.bin
+	$(MTDISK) check $@
+
+# The overlay demo disk, build\OVDEMO.IMG (README.md, "Overlays"). ovdemo.def has its
+# own segment numbers, so mtdisk gen writes its FARDEFS.INC, FT_ and END_ modules into
+# build\ovdemo (ovdemo.m18 includes build/ovdemo/FARDEFS.INC) and keeps ovdemo.lock;
+# mtdisk link and image work in build\ovdemo too.
+OV       = $(B)\ovdemo
+OVFTOBJS = $(OV)\FT_OV1.obj $(OV)\END_OV1.obj $(OV)\FT_OV2.obj $(OV)\END_OV2.obj \
+           $(OV)\FT_OV3.obj $(OV)\END_OV3.obj
+
+$(OV)\gen.stamp: ovdemo.def
+	@if not exist "$(OV)" mkdir "$(OV)"
+	$(MTDISK) gen ovdemo.def -o $(OV)
+	@echo gen > $@
+
+$(OVFTOBJS): $(OV)\gen.stamp
+	$(M18) $(M18FLAGS) -o $(@R).asm $(@R).m18
+
+$(B)\ovdemo.obj: $(OV)\gen.stamp mtdefs.inc
+
+$(B)\ov1.obj $(B)\ov2.obj $(B)\ov3.obj: mtdefs.inc
+
+$(OV)\segs.stamp: ovdemo.def $(OVFTOBJS) $(B)\ov1.obj $(B)\ov2.obj $(B)\ov3.obj
+	$(MTDISK) link ovdemo.def -b $(OV)
+	@echo link > $@
+
+$(B)\ovdemo.hex: $(MTOBJS) $(B)\ovdemo.obj
+	$(LNK) $(LDFLAGS) -o $@ $(MTOBJS) $(B)\ovdemo.obj
+
+$(B)\OVDEMO.IMG: $(B)\ovdemo.hex $(OV)\segs.stamp $(B)\mtboot0.bin
+	$(MTDISK) image ovdemo.def -b $(OV) -o $@ --boot $(B)\mtboot0.bin
 	$(MTDISK) check $@
 
 clean:

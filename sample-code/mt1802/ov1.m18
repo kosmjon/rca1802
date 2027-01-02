@@ -1,0 +1,52 @@
+; OV1.M18: overlay 1 of the overlay demo (ovdemo.def). A relocatable demand segment
+; with a 10K work area, so only two of the three overlays fit in the Expander RAM's
+; 8000-EFFF at once. ov2.m18 and ov3.m18 are the same but for their number.
+;
+            INCLUDE "mtdefs.inc"
+;
+            PUBLIC OV1_RUN_E
+OVNUM       EQU 1                   ; this overlay's number
+WORKLEN     EQU 0x2800              ; its work area: 10K
+;
+            PROC OV1CODE
+;
+; OV1_RUN_E (OV1_RUN): note what the work area holds, fill it with the pass number and
+; check it took it. The loader zero-fills the work area (trailing DS) on every load.
+; Entry:  D = the pass (1-FF)
+; Exit:   D = OVNUM if the work area took the pass, FFH if not. R9.0 = the work
+;         area's first byte on entry: 0 if just loaded, else the pass that last ran it
+; Uses:   R7, R8, R9, M(R2)
+;
+OV1_RUN_E:  PHI R9                  ; R9.1 = the pass
+            WORK:R8
+            LDN R8
+            PLO R9                  ; R9.0 = what the last run left
+            WORKLEN:R7
+ORFILL:     GHI R9
+            STR R8
+            INC R8
+            DEC R7
+            GLO R7
+            LBNZ ORFILL
+            GHI R7
+            LBNZ ORFILL
+            WORK:R8
+            WORKLEN:R7
+ORCHK:      GHI R9
+            STR R2
+            LDN R8
+            XOR
+            LBNZ ORBAD
+            INC R8
+            DEC R7
+            GLO R7
+            LBNZ ORCHK
+            GHI R7
+            LBNZ ORCHK
+            LDI OVNUM
+            RETN
+ORBAD:      LDI 0xFF
+            RETN
+;
+WORK:       DS WORKLEN              ; last: not stored on the disk, zero-filled at load
+            ENDP

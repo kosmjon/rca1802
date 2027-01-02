@@ -112,8 +112,8 @@ message.
     - Done: BOOT sets `BOOTSRC` (the CF card from the disk's base LBA; 0 for a direct
       load) and calls MTBOOTLD after the clock starts. No card or `LD_NODISK` (a new
       code: no "MTCD") runs APPMAIN without segments; another failure is printed and the
-      boot stops (`IDL` loop). `BOOTLBA` is the boot sector's entry (P = 0, RC.0:RD = the
-      base LBA). Tests: `a_direct_load_boot_loads_the_boot_segments`,
+      boot stops (`IDL` loop). (A `BOOTLBA` entry with another base LBA was removed
+      later as unused: the disk is always at LBA 0.) Tests: `a_direct_load_boot_loads_the_boot_segments`,
       `a_boot_segment_that_cannot_load_stops_the_boot`.
   - [x] 7.2 The boot sector (`mtboot0.m18`): ROM `f_ideread`, catalog checks, the system
     image from 0500, errors with `f_msg`. Emulator test on `mini-rom.json` with the
@@ -158,3 +158,10 @@ message.
     DMA/PIO and timing, RTC, UART key, speaker tone; PASS/FAIL/SKIP per line, results
     at APPDATA. Uses the demo's SEG1 and SEG3. Tests: the_bringup_disk_passes_on_the_expander_kit,
     the_rom_boots_the_bringup_disk_on_the_expander_kit, the_bringup_disk_on_the_bank_card.
+
+- [x] 11. An overlay demo (ovdemo.m18, ov1-ov3.m18, ovdemo.def, build\OVDEMO.IMG)
+  - Done: the root's OVLOAD (MTLOAD; on LD_NOROOM MTDROP the least recently used other
+    overlay and retry) and three 41-page demand overlays. The disk numbers its own
+    segments, generated into build\ovdemo. BOOTLBA removed (the disk is always at LBA 0).
+    Tests: overlays_are_dropped_least_recently_used_on_the_expander_ram,
+    the_rom_boots_the_overlay_demo_on_the_expander_ram, overlays_all_fit_in_bank_1_of_the_bank_card.

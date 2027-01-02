@@ -1,0 +1,5 @@
+; The lock: every published function number, written by mtdisk gen.
+; Keep it in version control; do not edit.
+OV1_RUN 0100h
+OV2_RUN 0200h
+OV3_RUN 0300h

@@ -30,6 +30,7 @@ Each `.m18` file is one Link/02 module. Link order is the makefile's.
 | `seg1.m18`, `seg2.m18`, `seg3.m18` | PROC S1CODE, S2CODE, S3CODE | the demo disk's segments: 1 and 2 at boot (8000 in banks 1 and 2), 3 on demand |
 | `segdemo.def`, `segdemo.lock` | | the demo disk's definition for `mtdisk`, and the record of its published function numbers (keep it in git) |
 | `FARDEFS.INC`, `FT_SEG*.m18`, `END_SEG*.m18` | generated | written by `mtdisk gen` from `segdemo.def` (not in git) |
+| `ovdemo.m18`, `ov1.m18`-`ov3.m18`, `ovdemo.def`, `ovdemo.lock` | PROC APPMAIN; OV1CODE-OV3CODE | the overlay demo disk (`OVDEMO.IMG`): a root with an overlay manager (OVLOAD) and three 10K demand overlays (see "Overlays"). Its generated files go to `build\ovdemo` |
 | `bringup.m18`, `bringup.def` | PROC APPMAIN | the bring-up disk (`BRINGUP.IMG`): checks the kit part by part (see "Bring-up disk"); uses the demo's SEG1 and SEG3 |
 | `ldtest.m18`, `bltest.m18` | PROC APPMAIN | loader tests (MTLOAD, MTDROP, MTSEGINFO; MTBOOTLD), run by `mt1802.rs` with disks it builds; not in the makefile |
 
@@ -42,7 +43,7 @@ are page-aligned PROCs, so the region stays whole pages after Link/02 shortens b
 cd ..\..\emulator
 cargo build --release -p mol1802 -p mtdisk -p elf2-cli
 cd ..\sample-code\mt1802
-nmake                     (build\mtdemo.hex, mtstress.hex, mtcftest.hex, CARD.IMG and BRINGUP.IMG; nmake clean)
+nmake                     (build\mtdemo.hex, mtstress.hex, mtcftest.hex, CARD.IMG, BRINGUP.IMG and OVDEMO.IMG; nmake clean)
 ```
 
 - The console demo, loaded straight into RAM:
@@ -57,7 +58,8 @@ nmake                     (build\mtdemo.hex, mtstress.hex, mtcftest.hex, CARD.IM
   build\segdemo.hex --ide build\CARD.IMG`. BOOT finds the disk on the card by itself.
 
 `build\` gets each module's `.asm`, `.lst` and `.obj`, each image's `.hex` and `.sym`,
-the segments' `.seg` files, `mtboot0.bin`, `CARD.IMG` and `BRINGUP.IMG`.
+the segments' `.seg` files, `mtboot0.bin`, `CARD.IMG`, `BRINGUP.IMG` and `OVDEMO.IMG`
+(the overlay disk's generated modules and `.seg` files in `build\ovdemo`).
 
 Tests: `cargo test -p mol1802 --test mt1802` (in `emulator`; needs Link/02; the ROM
 boot tests also need `reference/mini/mini.bin`) and `cargo test -p mtdisk`.
@@ -88,6 +90,38 @@ console itself (the 1854's baud jumpers, 9600 in the presets). Results are also 
 0580-0594 (`bringup.m18`). Run it in the emulator with
 `elf2-cli --config ..\..\emulator\config\mini-exp-rom.json --rom
 ..\..\emulator\reference\mini\mini.bin@8000 --ide build\BRINGUP.IMG`.
+
+## Overlays
+
+With one bank (the Expander RAM, 8000-EFFF) a program can still be larger than the
+window: its parts become overlays, demand segments that take turns in the window.
+`build\OVDEMO.IMG` shows it. The root (`ovdemo.m18`, in common memory) calls three
+overlays of 41 pages each (a 10K work area apiece), in the order 1, 2, 3, 1, 3, 2.
+Before each far call, OVLOAD makes the overlay resident. It calls MTLOAD, and when
+that gives `LD_NOROOM` it drops the least recently used other resident overlay with
+MTDROP and tries again. On the Expander RAM:
+
+```
+CALL OV1: LOADED IN 81:8000, FRESH, PASS 01 OK
+CALL OV2: LOADED IN 81:A900, FRESH, PASS 02 OK
+CALL OV3: DROPPED OV1, LOADED IN 81:8000, FRESH, PASS 03 OK
+CALL OV1: DROPPED OV2, LOADED IN 81:A900, FRESH, PASS 04 OK
+CALL OV3: RESIDENT IN 81:8000, LEFT BY PASS 03, PASS 05 OK
+CALL OV2: DROPPED OV1, LOADED IN 81:A900, FRESH, PASS 06 OK
+DONE: 05 LOADS, 03 DROPS, 01 RESIDENT, 00 ERRORS
+```
+
+With the bank card all three fit in bank 1 and nothing is dropped. The rules that
+keep this safe: only the root calls overlays, one call at a time, and an overlay calls
+no other overlay, so OVLOAD never drops one that is running. An overlay's data does not
+survive a drop: its trailing DS comes back zero-filled (`FRESH`). OVLOAD's use clock is
+one byte, so it orders at most 255 calls correctly; a long-running program would need
+a wider one.
+
+`ovdemo.def` numbers its own segments (1-3, with `ovdemo.lock`), so its generated
+`FARDEFS.INC`, FT_ and END_ modules go to `build\ovdemo` (`mtdisk gen ovdemo.def -o
+build\ovdemo`), and `ovdemo.m18` includes `build/ovdemo/FARDEFS.INC`. A new disk with
+its own segments can follow the same pattern.
 
 ## Banks, segments and far calls
 

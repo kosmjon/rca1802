@@ -1,0 +1,19 @@
+; OVDEMO.DEF: the overlay demo disk (ovdemo.m18, ov1.m18-ov3.m18, build\OVDEMO.IMG).
+; Three demand overlays of 41 pages each: two fit in the Expander RAM's one bank, the
+; third only after OVLOAD drops one. mtdisk gen writes this disk's FARDEFS.INC, FT_ and
+; END_ modules into build\ovdemo (so they never meet segdemo.def's) and keeps
+; ovdemo.lock; mtdisk link and image use build\ovdemo too.
+;
+segment 01h OV1 demand
+  objects build\ov1.obj
+  functions OV1_RUN
+segment 02h OV2 demand
+  objects build\ov2.obj
+  functions OV2_RUN
+segment 03h OV3 demand
+  objects build\ov3.obj
+  functions OV3_RUN
+;
+; The system image: the Monitor and ovdemo, entered at BOOT.
+system  build\ovdemo.hex
+minimum banks 1

@@ -414,9 +414,10 @@ Applications pass `BOOTSRC` to MTLOAD for their demand segments. Two results are
 errors, so the same system runs without a program disk: CF_NOCARD, and `LD_NODISK` (9,
 no "MTCD" where the catalog would be; a damaged catalog is still `LD_NOCAT`). Any other
 failure has been printed by MTBOOTLD, and BOOT stops (an `IDL` loop) rather than run
-with far calls that would be NOPs. The boot sector enters at `BOOTLBA` with P = 0 (R0
-the program counter, so BOOT can move to P = 3 as from RESET) and RC.0:RD = the disk's
-base LBA.
+with far calls that would be NOPs. The boot sector enters at `BOOT` with P = 0 (R0
+the program counter, so BOOT can move to P = 3 as from RESET). The disk always starts
+at LBA 0 (the only disk the ROM boots). A `BOOTLBA` entry taking another base LBA was
+built and then removed as unused; add it back if a disk ever starts elsewhere.
 
 ## Stage 7: services (R8)
 

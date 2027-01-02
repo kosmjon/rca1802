@@ -5,8 +5,8 @@
 ;
 ; The application provides APPMAIN, and may keep globals at APPDATA (cleared here).
 ;
-; Then the boot disk (design.md stage 6): BOOTSRC is the CF card from the disk's base
-; LBA, and MTBOOTLD loads its boot segments before APPMAIN runs. No card, or a card that
+; Then the boot disk (design.md stage 6): BOOTSRC is the CF card from LBA 0, and
+; MTBOOTLD loads its boot segments before APPMAIN runs. No card, or a card that
 ; is not a program disk, is a plain direct load: APPMAIN runs without segments. Any
 ; other failure is printed by MTBOOTLD, and the boot stops there.
 ;
@@ -21,20 +21,13 @@
             EXTRN APPMAIN
 ;
             PUBLIC BOOT
-            PUBLIC BOOTLBA
 FIRSTSLICE  EQU 1                   ; the first task's time slice
 ;
             PROC BOOT
 ;
-; BOOT: reached from RESET (a direct load) with X = P = 0 and interrupts off. The disk
-; starts at LBA 0.
-            0:RC.0
-            0:RD                    ; RC.0:RD = the disk's base LBA
-;
-; BOOTLBA: the entry from the boot sector, with P = 0 (R0 the program counter) and
-; interrupts off.
-; Entry:  RC.0:RD = the disk's base LBA (23:0)
-BOOTLBA:    STACKTOP:R2
+; BOOT: reached from RESET (a direct load) or from the boot sector, with P = 0 (R0 the
+; program counter), X = 0 and interrupts off. The disk starts at LBA 0.
+            STACKTOP:R2
             SEX R2
             SCALL:R4
             SRET:R5
@@ -58,13 +51,8 @@ BOOT3:      MTDATA:R7
                 RB.0-1:RB.0
             } while //D<>0?
 ;
-; The boot disk's source block: the CF card (SRC_CF is 0, and the clear made the rest
-; 0) from the base LBA.
-            BOOTSRC:R7
-            R7+=2                   ; SRC_BASE
-            RC.0:(R7++)
-            RD.1:(R7++)
-            RD.0:(R7)
+; The boot disk's source block, BOOTSRC: the CF card from LBA 0. SRC_CF is 0 and the
+; clear above made the whole block 0, so there is nothing to set.
 ;
 ; The window's memory. First the bank card: on (the enable is write-once: the HI socket
 ; ROM is gone until reset), MTBANKNO first, then the port. If 8000 keeps a different

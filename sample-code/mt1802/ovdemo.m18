@@ -1,0 +1,333 @@
+; OVDEMO.M18: the overlay demo (ovdemo.def, build\OVDEMO.IMG). The root, in common
+; memory, calls three demand overlays in the order of SCRIPT. OVLOAD makes each one
+; resident before the far call: MTLOAD, and when the window has no room, MTDROP of the
+; least recently used other overlay, then MTLOAD again. On the Expander RAM (one bank,
+; 8000-EFFF) two overlays fit, so the third call drops one; with the bank card all
+; three fit in bank 1 and nothing is dropped.
+;
+; The overlay rules: only the root calls overlays, one call at a time, and an overlay
+; calls no other overlay. So OVLOAD never drops an overlay that is running. An
+; overlay's work area is lost when it is dropped (it comes back zero-filled).
+;
+; Results are at APPDATA (below) for the emulator test; O_DONE is A5H at the end.
+;
+            INCLUDE "mtdefs.inc"
+            INCLUDE "build/ovdemo/FARDEFS.INC"
+;
+            PUBLIC APPMAIN
+;
+OVCOUNT     EQU 3                   ; the overlays are segments 1 to OVCOUNT
+O_LOADS     EQU APPDATA+0           ; loads
+O_DROPS     EQU APPDATA+1           ; drops
+O_HITS      EQU APPDATA+2           ; calls that found the overlay resident
+O_ERRS      EQU APPDATA+3           ; load errors and bad answers
+O_DONE      EQU APPDATA+4           ; A5H when the demo has finished
+O_CLK       EQU APPDATA+5           ; OVLOAD's clock: one tick per call
+OVUSE       EQU APPDATA+8           ; OVUSE+n: the clock at overlay n's last call
+O_LOG       EQU APPDATA+16          ; 4 bytes per call: 0 resident, 1 loaded or FFH
+;                                   ; error; bank latch value; base page; what the
+;                                   ; work area held
+;
+            PROC APPMAIN
+;
+; APPMAIN: the first task, reached from BOOT.
+            @PRINTI
+            DB 0x0D, 0x0A, 'MT1802 OVERLAY DEMO', 0x0D, 0x0A, 0
+            SCRIPT:RD               ; RD -> the next overlay to call
+            0:RF                    ; RF.1 = the pass
+OMNEXT:     LDA RD
+            LBZ OMDONE
+            PLO RF                  ; RF.0 = the overlay
+            GHI RF
+            ADI 0x01
+            PHI RF
+            @PRINTI
+            DB 'CALL OV', 0
+            GLO RF
+            @HEXDIG
+            @PRINTI
+            DB ': ', 0
+            GLO RF
+            @OVLOAD
+            LBDF OMERR
+            PLO RB                  ; RB.0 = 0 resident, 1 loaded
+            @LOGAT
+            GLO RB
+            STR R7
+            LBZ OMRES
+            O_LOADS:R7
+            LDN R7
+            ADI 0x01
+            STR R7
+            @PRINTI
+            DB 'LOADED IN ', 0
+            LBR OMWHERE
+OMRES:      O_HITS:R7
+            LDN R7
+            ADI 0x01
+            STR R7
+            @PRINTI
+            DB 'RESIDENT IN ', 0
+OMWHERE:    GLO RF
+            @V_MTSEGINFO            ; R8 = the base, R9.0 = the bank latch value
+            @LOGAT
+            INC R7
+            GLO R9
+            STR R7
+            INC R7
+            GHI R8
+            STR R7
+            GLO R9
+            @PHEX
+            @PRINTI
+            DB ':', 0
+            GHI R8
+            @PHEX
+            GLO R8
+            @PHEX
+            @PRINTI
+            DB ', ', 0
+            GHI RF
+            @OVRUN                  ; D = its number, R9.0 = what its work area held
+            PLO RB                  ; RB.0 = the answer
+            @LOGAT
+            INC R7
+            INC R7
+            INC R7
+            GLO R9
+            STR R7
+            GLO R9
+            LBZ OMFRESH
+            @PRINTI
+            DB 'LEFT BY PASS ', 0
+            GLO R9
+            @PHEX
+            LBR OMPASS
+OMFRESH:    @PRINTI
+            DB 'FRESH', 0
+OMPASS:     @PRINTI
+            DB ', PASS ', 0
+            GHI RF
+            @PHEX
+            GLO RB
+            STR R2
+            GLO RF
+            XOR
+            LBNZ OMBAD
+            @PRINTI
+            DB ' OK', 0x0D, 0x0A, 0
+            LBR OMNEXT
+OMBAD:      @PRINTI
+            DB ' BAD', 0x0D, 0x0A, 0
+            LBR OMCOUNT
+OMERR:      PLO RB                  ; RB.0 = the error code
+            @LOGAT
+            LDI 0xFF
+            STR R7
+            @PRINTI
+            DB 'LOAD ERROR ', 0
+            GLO RB
+            @PHEX
+            @PRINTI
+            DB 0x0D, 0x0A, 0
+OMCOUNT:    O_ERRS:R7
+            LDN R7
+            ADI 0x01
+            STR R7
+            LBR OMNEXT
+;
+OMDONE:     @PRINTI
+            DB 'DONE: ', 0
+            O_LOADS:R7
+            LDN R7
+            @PHEX
+            @PRINTI
+            DB ' LOADS, ', 0
+            O_DROPS:R7
+            LDN R7
+            @PHEX
+            @PRINTI
+            DB ' DROPS, ', 0
+            O_HITS:R7
+            LDN R7
+            @PHEX
+            @PRINTI
+            DB ' RESIDENT, ', 0
+            O_ERRS:R7
+            LDN R7
+            @PHEX
+            @PRINTI
+            DB ' ERRORS', 0x0D, 0x0A, 0
+            O_DONE:R7
+            LDI 0xA5
+            STR R7
+            while //{               ; idle
+                @V_MTYIELD
+            }
+;
+; The overlays to call, in order; 0 ends it. With two resident at most: 1 and 2 load,
+; 3 drops 1, 1 drops 2, 3 is resident, 2 drops 1.
+SCRIPT:     DB 1, 2, 3, 1, 3, 2, 0
+;
+; OVLOAD: make an overlay resident. If MTLOAD finds no room, drop the least recently
+; used other resident overlay (printing "DROPPED OVn, ") and try again.
+; Entry:  D = the overlay (1 to OVCOUNT)
+; Exit:   DF = 0: D = 0 if it was resident, 1 if loaded now. DF = 1: D = MTLOAD's
+;         code (LD_NOROOM if dropping every other overlay did not make room)
+; Uses:   R7, R8, R9, RA, RB, RC
+;
+OVLOAD:     PLO RA                  ; RA.0 = the overlay
+            O_CLK:R7
+            LDN R7
+            ADI 0x01
+            STR R7
+            PHI RA                  ; RA.1 = the time of this call
+            GLO RA
+            ADI LOW(OVUSE)
+            PLO R7
+            LDI HIGH(OVUSE)
+            PHI R7
+            GHI RA
+            STR R7                  ; used now
+            GLO RA
+            @V_MTSEGINFO
+            LBDF OLTRY              ; not resident
+            LDI 0x00
+            SHR                     ; DF = 0, D = 0
+            RETN
+OLTRY:      BOOTSRC:R9
+            GLO RA
+            @V_MTLOAD
+            LBDF OLNOLD
+            LDI 0x01                ; loaded (DF = 0)
+            RETN
+OLNOLD:     PLO RB                  ; RB.0 = the code
+            XRI LD_NOROOM
+            LBNZ OLFAIL
+            LDI 0xFF
+            PHI RB                  ; RB.1 = the oldest time so far
+            LDI 0x00
+            PLO RB                  ; RB.0 = its overlay: none yet
+            LDI OVCOUNT
+            PLO RC                  ; RC.0 = the overlay looked at
+OLSCAN:     GLO RC
+            STR R2
+            GLO RA
+            XOR
+            LBZ OLSKIP              ; the one wanted
+            GLO RC
+            @V_MTSEGINFO
+            LBDF OLSKIP             ; not resident
+            GLO RC
+            ADI LOW(OVUSE)
+            PLO R7
+            LDI HIGH(OVUSE)
+            PHI R7
+            LDN R7
+            STR R2
+            GHI RB
+            SM                      ; oldest - its time
+            LBNF OLSKIP             ; used later
+            LDN R7
+            PHI RB
+            GLO RC
+            PLO RB
+OLSKIP:     DEC RC
+            GLO RC
+            LBNZ OLSCAN
+            GLO RB
+            LBZ OLFULL              ; nothing left to drop
+            @V_MTDROP
+            O_DROPS:R7
+            LDN R7
+            ADI 0x01
+            STR R7
+            @PRINTI
+            DB 'DROPPED OV', 0
+            GLO RB
+            @HEXDIG
+            @PRINTI
+            DB ', ', 0
+            LBR OLTRY
+OLFULL:     LDI LD_NOROOM
+            PLO RB
+OLFAIL:     GLO RB
+            SMI 0x00                ; DF = 1
+            RETN
+;
+; OVRUN: far-call overlay RF.0's OVn_RUN with the pass.
+; Entry:  RF.0 = the overlay (1 to OVCOUNT), resident; D = the pass
+; Exit:   as OVn_RUN: D = n if its work area took the pass, R9.0 = what it held
+; Uses:   RC.1, and the overlay's R7, R8, R9
+;
+OVRUN:      PHI RC                  ; RC.1 = the pass
+            GLO RF
+            XRI 0x01
+            LBZ ORUN1
+            GLO RF
+            XRI 0x02
+            LBZ ORUN2
+            GHI RC
+            FCALL OV3_RUN
+            RETN
+ORUN1:      GHI RC
+            FCALL OV1_RUN
+            RETN
+ORUN2:      GHI RC
+            FCALL OV2_RUN
+            RETN
+;
+; LOGAT: this call's log entry, O_LOG + (pass - 1) * 4.
+; Entry:  RF.1 = the pass (1-24)
+; Exit:   R7 -> the entry
+; Uses:   D, R7
+;
+LOGAT:      GHI RF
+            SMI 0x01
+            SHL
+            SHL
+            ADI LOW(O_LOG)
+            PLO R7
+            LDI HIGH(O_LOG)
+            PHI R7
+            RETN
+;
+; PRINTI: print the 0-terminated string that follows the call.
+; Entry:  R6 -> the string (the SCALL's return address)
+; Exit:   returns after the string's 0, D = 0
+; Uses:   D
+;
+PRINTI:     LDA R6
+            LBZ PIEND
+            @V_MTPUTC
+            LBR PRINTI
+PIEND:      RETN
+;
+; PHEX: print a byte as two hex digits.
+; Entry:  D = the byte
+; Exit:   -
+; Uses:   D, RB.1
+;
+PHEX:       PHI RB
+            SHR
+            SHR
+            SHR
+            SHR
+            @HEXDIG
+            GHI RB
+            @HEXDIG
+            RETN
+;
+; HEXDIG: print the low nibble of D as a hex digit.
+; Entry:  D = the nibble (the high nibble is ignored)
+; Exit:   -
+; Uses:   D
+;
+HEXDIG:     ANI 0x0F
+            SMI 0x0A
+            LBNF HDNUM              ; 0-9
+            ADI 0x07                ; A-F
+HDNUM:      ADI 0x3A
+            @V_MTPUTC
+            RETN
+            ENDP
