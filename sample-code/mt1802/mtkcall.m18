@@ -26,10 +26,16 @@
             EXTRN KSEEK
             EXTRN KCLOSE
             EXTRN KCHDIR
+            EXTRN KWRMBOOT
+            EXTRN KOEXEC
+            EXTRN KOEXECB
+            EXTRN KSRCRD
+            EXTRN KALLOC
+            EXTRN KDEALLOC
 ;
             ORG O_CLDBOOT
             LBR KCLDBOOT            ; O_CLDBOOT
-            LBR KNOSUP              ; O_WRMBOOT
+            LBR KWRMBOOT            ; O_WRMBOOT
             LBR KOPEN               ; O_OPEN
             LBR KREAD               ; O_READ
             LBR KNOSUP              ; O_WRITE
@@ -38,7 +44,7 @@
             LBR KOPENDIR            ; O_OPENDIR
             LBR KNOSUP              ; O_DELETE
             LBR KNOSUP              ; O_RENAME
-            LBR KNOSUP              ; O_EXEC
+            LBR KOEXEC              ; O_EXEC
             LBR KNOSUP              ; O_MKDIR
             LBR KCHDIR              ; O_CHDIR
             LBR KNOSUP              ; O_RMDIR
@@ -50,7 +56,7 @@
             LBR KINPUT              ; O_INPUT
             LBR KNOSUP              ; O_PRTSTAT
             LBR KNOSUP              ; O_PRINT
-            LBR KNOSUP              ; O_EXECBIN
+            LBR KOEXECB             ; O_EXECBIN
             LBR KNOSUP              ; O_SETDEF
             LBR KNOSUP              ; O_KINIT
             LBR KINMSG              ; O_INMSG
@@ -64,11 +70,12 @@
             LBR KNOSUP              ; O_INITCALL
             LBR KBRKTEST            ; O_BRKTEST
             LBR KNOSUP              ; O_DEVCTRL
-            LBR KNOSUP              ; O_ALLOC
-            LBR KNOSUP              ; O_DEALLOC
+            LBR KALLOC              ; O_ALLOC
+            LBR KDEALLOC            ; O_DEALLOC
             LBR KNOSUP              ; O_TERMCTRL
             LBR KNBREAD             ; O_NBREAD
             LBR KNOSUP              ; O_MEMCTRL
+            LBR KSRCRD              ; SRCFILEV (mtdefs.inc): the loader's file source
 ;
 ; ---- The kernel variables that have a value before the first program runs.
             ORG K_VER

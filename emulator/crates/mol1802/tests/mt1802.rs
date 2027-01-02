@@ -120,6 +120,34 @@ fn object(dir: &Path, m: &str) -> PathBuf {
     dir.join(format!("{m}.obj"))
 }
 
+/// One build at a time, to be safe: Link/02's relaxation passes can keep temporary
+/// files of fixed names (its RLX_KEEP_TEMP option), so links are not run at once.
+static BUILD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// An MT1802 program file (`mtdisk prog`) from the modules `mods`, entered at MAIN, or
+/// None without Link/02.
+fn build_program(mods: &[&str], tag: &str) -> Option<Vec<u8>> {
+    let link = link02()?;
+    let _one = BUILD.lock().unwrap_or_else(|e| e.into_inner());
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../sample-code/mt1802");
+    let dir = std::env::temp_dir().join(format!("mt1802-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in ["mtdefs.inc", "kernel.inc"] {
+        std::fs::copy(src.join(f), dir.join(f)).unwrap();
+    }
+    let mut objs = Vec::new();
+    for m in mods {
+        let f = format!("{m}.m18");
+        std::fs::copy(src.join(&f), dir.join(&f)).unwrap();
+        objs.push(object(&dir, m));
+    }
+    let p = mtdisk::prog::link_program(&objs, "MAIN", &dir, &link)
+        .unwrap_or_else(|e| panic!("{mods:?}: {e:?}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    Some(p.file())
+}
+
 /// Build the Monitor with the application modules `apps` (linked after it, in order),
 /// as the makefile does: `mtdisk gen` on segdemo.def first (its lock checked, not
 /// changed), so FARDEFS.INC is there. The sources are copied to a scratch folder
@@ -133,9 +161,6 @@ fn build_mods(apps: &[&str], disk: Option<&str>, tag: &str) -> Option<Image> {
         eprintln!("skipped: Link/02 not found (set LINK02 or put link02 on PATH)");
         return None;
     };
-    // One build at a time, to be safe: Link/02's relaxation passes can keep temporary
-    // files of fixed names (its RLX_KEEP_TEMP option), so links are not run at once.
-    static BUILD: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = BUILD.lock().unwrap_or_else(|e| e.into_inner());
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../sample-code/mt1802");
     let dir = std::env::temp_dir().join(format!("mt1802-{tag}-{}", std::process::id()));
@@ -1242,9 +1267,9 @@ fn every_kernel_call_slot_answers_at_its_elf_os_address() {
         table.chunks(3).all(|s| s[0] == 0xC0),
         "every slot is an LBR: {table:02X?}"
     );
-    // The 25 slots still stubs (kctest skips the console calls, O_BRKTEST, O_CLDBOOT and
-    // the file system's calls).
-    let res = m.peek(0x6000, 25 * 2);
+    // The 20 slots still stubs (kctest skips the console, file system, program and
+    // memory calls, O_BRKTEST and O_CLDBOOT).
+    let res = m.peek(0x6000, 20 * 2);
     for (i, r) in res.chunks(2).enumerate() {
         assert_eq!(r, [12, 1], "stub {i}: D = E_NOTSUP, DF = 1");
     }
@@ -1836,6 +1861,129 @@ fn the_shell_changes_directory_and_jobs_list_and_print_files() {
     );
     assert_eq!(t("cd"), "cd\r\n/\r\n> ");
     assert_eq!(m.peek(FSLOCK, 1)[0], 0, "FSLOCK is free");
+}
+
+#[test]
+fn the_shell_runs_programs_by_path_and_from_bin() {
+    let Some(hello) = build_program(&["hello"], "pg1") else {
+        return;
+    };
+    let p = mtdisk::prog::Program::from_file(&hello).unwrap();
+    assert_eq!(
+        p.entry() as usize,
+        mtdisk::prog::PROG_HEADER_LEN,
+        "MAIN is first"
+    );
+    use mtdisk::elfs::FF_EXEC;
+    let Some(mut m) = shell_machine_with("psh1", &preset("mini-exp-rom.json"), |img| {
+        img.put("/hello", &hello, FF_EXEC).unwrap();
+        img.put("/bin/hi", &hello, FF_EXEC).unwrap();
+        img.put("/noexec", &hello, 0).unwrap();
+        img.put("/text", b"not a program", FF_EXEC).unwrap();
+    }) else {
+        return;
+    };
+    let (map, pool) = (m.peek(LDMAP, 0x20), m.peek(PLCOUNT, 1)[0]);
+    let retval = |m: &Machine| m.peek(0x0467, 1)[0];
+    // By its path, from the current directory, and from /bin; its arguments in RA.
+    assert_eq!(
+        type_line(&mut m, "hello world\r", "> "),
+        "hello world\r\nhello world #1\r\n> "
+    );
+    assert_eq!(retval(&m), 42, "K_RETVAL: hello's");
+    let mut t = |line: &str| type_line(&mut m, &format!("{line}\r"), "> ");
+    assert_eq!(t("/hello"), "/hello\r\nhello #1\r\n> ");
+    assert_eq!(t("hi  there "), "hi  there \r\nhello there #1\r\n> ");
+    // Ended through O_WRMBOOT; run by another program (O_EXEC, its result back).
+    assert_eq!(t("hello !"), "hello !\r\n> ");
+    assert_eq!(
+        t("hello @/bin/hi x"),
+        "hello @/bin/hi x\r\nhello x #1\r\nback 42\r\n> "
+    );
+    assert_eq!(
+        t("hello @hi"),
+        "hello @hi\r\nback 2\r\n> ",
+        "O_EXEC: as given"
+    );
+    // O_ALLOC: 300 bytes are two pages, freed by O_DEALLOC or at the program's end.
+    assert_eq!(t("hello m"), "hello m\r\nmem 2\r\n> ");
+    assert_eq!(t("hello M"), "hello M\r\nmem 2\r\n> ");
+    assert_eq!(
+        t("noexec"),
+        "noexec\r\nnoexec: not a program\r\n> ",
+        "no FF_EXEC"
+    );
+    assert_eq!(t("text"), "text\r\ntext: not a program\r\n> ", "not ours");
+    assert_eq!(t("nothing"), "nothing\r\nnothing: not found\r\n> ");
+    // In the background, two at once (each its own page in the window).
+    let mut t = |line: &str| type_line(&mut m, &format!("{line}\r"), "> ");
+    let mut all = t("hello . &");
+    all += &t("hi . &");
+    let jobs = t("jobs");
+    assert!(
+        jobs.contains("  1  running  hello &\r\n") && jobs.contains("  2  running  hi &\r\n"),
+        "{jobs}"
+    );
+    let busy = m.peek(LDMAP + 0x10, 0x10);
+    assert_ne!(busy, map[0x10..], "their pages are taken");
+    while !all.contains("[1] done\r\n") || !all.contains("[2] done\r\n") {
+        let more = run_until_text(&mut m, "done\r\n", 5 * CPS);
+        assert!(!more.is_empty(), "the programs never ended:\n{all}");
+        all += &more;
+    }
+    assert!(all.contains("hello . #1\r\n"), "{all}");
+    run_secs(&mut m, 2);
+    assert_eq!(m.peek(LDMAP, 0x20), map, "every window page back");
+    assert_eq!(m.peek(PLCOUNT, 1)[0], pool, "every pool page back");
+}
+
+#[test]
+fn the_ported_type_runs_in_the_foreground_and_beside_other_jobs() {
+    let Some(ty) = build_program(&["type"], "pg2") else {
+        return;
+    };
+    let lines: String = (1..=20).map(|i| format!("line {i:02}\r\n")).collect();
+    let Some(mut m) = shell_machine_with("psh2", &preset("mini-exp-rom.json"), |img| {
+        img.put("/bin/type", &ty, mtdisk::elfs::FF_EXEC).unwrap();
+        img.put("/lines.txt", lines.as_bytes(), 0).unwrap();
+        put_fs_test_files(img);
+    }) else {
+        return;
+    };
+    let (map, pool) = (m.peek(LDMAP, 0x20), m.peek(PLCOUNT, 1)[0]);
+    let mut t = |line: &str| type_line(&mut m, &format!("{line}\r"), "> ");
+    assert_eq!(t("type hello.txt"), "type hello.txt\r\nhello, world\n> ");
+    assert_eq!(t("type"), "type\r\nUsage: type filename\n\r> ");
+    assert_eq!(t("type nothere"), "type nothere\r\nFile not found\n\r> ");
+    assert_eq!(t("type lines.txt"), format!("type lines.txt\r\n{lines}> "));
+    // In the background, while a ticker prints too: every line whole.
+    let mut all = t("ticker 20 &");
+    all += &t("type lines.txt &");
+    while !all.contains("[1] done\r\n") || !all.contains("[2] done\r\n") {
+        let more = run_until_text(&mut m, "done\r\n", 5 * CPS);
+        assert!(!more.is_empty(), "the jobs never ended:\n{all}");
+        all += &more;
+    }
+    // (A line may follow the prompt, or keys echoed between two lines.)
+    let got: Vec<&str> = all
+        .split("\r\n")
+        .filter_map(|l| l.find("line ").map(|i| &l[i..]))
+        .collect();
+    let want: Vec<&str> = lines.split("\r\n").filter(|l| !l.is_empty()).collect();
+    assert_eq!(got, want, "type's lines, whole and in order:\n{all}");
+    let ticks = all
+        .split("\r\n")
+        .filter(|l| l.contains("tick ") && !l.contains("ticker"))
+        .count();
+    assert_eq!(ticks, 20, "the ticker's lines:\n{all}");
+    assert!(
+        all.contains("[2]\r\n"),
+        "type ran beside the ticker:\n{all}"
+    );
+    assert_eq!(m.peek(0x0467, 1)[0], 0, "K_RETVAL: type's 0");
+    run_secs(&mut m, 2);
+    assert_eq!(m.peek(LDMAP, 0x20), map, "every window page back");
+    assert_eq!(m.peek(PLCOUNT, 1)[0], pool, "every pool page back");
 }
 
 #[test]

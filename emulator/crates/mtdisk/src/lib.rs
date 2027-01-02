@@ -10,6 +10,7 @@
 //!   minimum-configuration check, and reading a disk back.
 //! - [`elfs`]: the Elf/OS 4 file system as Mini/DOS writes it (the MT1802 kernel's
 //!   disks), read-only for now.
+//! - [`prog`]: an MT1802 program file (the kernel's `o_exec`) from Link/02 objects.
 
 pub mod def;
 pub mod elfs;
@@ -18,5 +19,6 @@ pub mod gen;
 pub mod image;
 pub mod link;
 pub mod lock;
+pub mod prog;
 
 pub use def::{parse, DefError, Function, Load, Segment, SystemDef};

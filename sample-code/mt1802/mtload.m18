@@ -30,6 +30,9 @@
             PUBLIC MTDROP
             PUBLIC MTSEGINFO
             PUBLIC MTBOOTLD
+            PUBLIC MTPLOAD
+            PUBLIC MTPFREE
+            PUBLIC MTPALLOC
             PUBLIC LDSEG                    ; the work area, for the tests and the debugger
 ;
             PROC LOADER
@@ -100,7 +103,7 @@ MTSEGINFO:  D:(R2)
                 //LDRET
             }
             @LDWHERE
-            R2:RA
+LDINFO:     R2:RA                   ; (MTPLOAD's end too)
             RA+=11                  ; RA -> the caller's R9.0, then R9.1, R8.0, R8.1
             LDBANK:R7
             (R7)|BANKON:(RA++)      ; R9.0 := the bank latch value
@@ -110,6 +113,115 @@ MTSEGINFO:  D:(R2)
             LDSTART:R7
             (R7)+#80:(RA)           ; R8.1 := its page in the window
             //LDOK
+;
+; MTPLOAD: load a program (MT1802 kernel spec, design 6.2): an image in the segment
+; format (its header's segment FFH) from a source, placed, read, zero-filled and
+; relocated as a segment is, with extra pages taken after it, but found by no catalog
+; and put in no table. Its pages stay taken until MTPFREE.
+; Entry:  D = the extra pages, R9 -> the source, R8 -> its entry (24 bytes, a catalog
+;         entry's layout: first sector, image sectors, size and stored length are used)
+; Exit:   DF = 0: R8 = its base address, R9.0 = its bank latch value, R9.1 = its pages
+;         (the extra ones too). DF = 1: D = an error code (MTSECRD's, LD_NOROOM, LD_BAD)
+; Uses:   D, DF, and R8 and R9 on success. R7, RA-RD and RF kept
+;
+MTPLOAD:    D:(R2)                  ; the extra pages, in the result's byte
+            R2--*2
+            R7,R8,R9,RA,RB,RC,RD,RF:STK
+            R8:RB                   ; RB -> the entry (LDLOCK uses R8)
+            @LDLOCK                 ; (LDSEG := the extra pages)
+            LDSEG:RA
+            (RA):R7.0
+            #FF:(RA)                ; a program, not a segment
+            LDEXTRA:RA
+            R7.0:(RA)
+            LDFORB:RA
+            0:(RA)                  ; no bank kept apart
+            MINE:RA
+            24:R7.0
+.copy:      (RB++):(RA++)
+            R7.0--<>0? //.copy
+            @LDPLACE
+            DF=1? //LDRET
+            @LDREAD
+            DF=1? //.undo
+            @LDFIX
+            DF=1? //.undo
+            LDOLDBK:RA
+            (RA):D
+            @MTBANK                 ; the caller's bank again
+            //LDINFO
+.undo:      @LDUNDO
+            //LDRET
+;
+; MTPALLOC: take a run of free pages in a bank's window (the loader's map, first fit,
+; as MTPLOAD places a program), for a program's data. MTPFREE gives them back.
+; Entry:  D = the pages (1-128), R9.0 = the bank latch value
+; Exit:   DF = 0: R8 = the first page's address. DF = 1: D = LD_NOROOM
+; Uses:   D, DF, R8
+;
+MTPALLOC:   D:(R2)                  ; the pages, in the result's byte
+            R2--
+            R7,R9,RA,RB,RC:STK
+            R2:RA
+            RA+=11
+            (RA):RB.0               ; RB.0 = the pages
+            LOADLOCK:R8
+            RES_TAKE:D
+            @MTRESOURCE
+            R9.0&#07:RC.0           ; RC.0 = the bank
+            @LDRUN
+            DF=1? //{
+                LD_NOROOM:RB.0
+                1:RB.1
+                //.out
+            }
+            D:RC.1                  ; RC.1 = the first page
+            LDSTART:RA
+            RC.1:(RA)
+            LDBANK:RA
+            RC.0:(RA)
+            LDPAGES:RA
+            RB.0:(RA)
+            1:D
+            @LDMARK                 ; taken
+            RC.1+#80:R8.1
+            0:R8.0                  ; R8 = the address
+            0:RB                    ; D = 0, DF = 0
+.out:       LOADLOCK:RA
+            0:(RA)
+            R2:RA
+            RA+=11
+            RB.0:(RA)               ; in the result's byte
+            RB.1:D
+            D>>1:D                  ; DF
+            STK:RC,RB,RA,R9,R7
+            STK:D
+            RETN
+;
+; MTPFREE: give a program's pages back (MTPLOAD's, MTPALLOC's).
+; Entry:  R8.1 = its base address's high byte, R9.0 = its bank latch value, R9.1 = its
+;         pages
+; Exit:   -
+; Uses:   D
+;
+MTPFREE:    R7,R8,RA,RB:STK
+            R8.1-#80:RB.0           ; RB.0 = its first page
+            LOADLOCK:R8
+            RES_TAKE:D
+            @MTRESOURCE
+            LDBANK:RA
+            R9.0&#07:(RA)
+            LDSTART:RA
+            RB.0:(RA)
+            LDPAGES:RA
+            R9.1:(RA)
+            0:D
+            @LDMARK                 ; free
+            LOADLOCK:R8
+            RES_FREE:D
+            @MTRESOURCE
+            STK:RB,RA,R8,R7
+            RETN
 ;
 ; MTBOOTLD: load a disk's "boot" segments, largest first (ties in catalog order). A
 ; failure ends the loading and is printed on the console ("SEG nn: error ee", nn = FF
@@ -202,6 +314,8 @@ LDLOCK:     LOADLOCK:R8
 ;
 LDLOAD:     LDMODE:RA
             0:(RA)
+            LDEXTRA:RA
+            0:(RA)                  ; no pages past the image
             LDSEG:RA
             (RA)&#80:D<>0? //.segnum
             (RA):D
@@ -217,9 +331,9 @@ LDLOAD:     LDMODE:RA
             @LDPLACE                ; LDBANK, LDSTART, LDPAGES, marked in LDMAP
             DF=1? //.ret
             @LDREAD                 ; its bank selected, the image in, zero-filled
-            DF=1? //.undo
+            DF=1? //LDUNDO
             @LDFIX                  ; relocated
-            DF=1? //.undo
+            DF=1? //LDUNDO
             R9:STK
             LDBANK:RA
             (RA)|BANKON:R9.0        ; R9.0 = the latch value for the copy
@@ -232,7 +346,7 @@ LDLOAD:     LDMODE:RA
             STK:R9
             DF=1? //{
                 LD_NOROOM:D         ; FTAREA is full
-                //.undo
+                //LDUNDO
             }
             LDSEG:RA
             (RA)+LOW(SEGPG):RA.0
@@ -252,8 +366,12 @@ LDLOAD:     LDMODE:RA
             1:DF
             RETN
 ;
-; A failure after the pages were taken: the caller's bank again, the pages free.
-.undo:      D:R7.0
+; LDUNDO: a failure after the pages were taken: the caller's bank again, the pages free.
+; Entry:  D = the error code, LDOLDBK, LDBANK, LDSTART, LDPAGES
+; Exit:   DF = 1, D = the code
+; Uses:   D, R7, R8, RA, RB.1
+;
+LDUNDO:     D:R7.0
             LDERR:RA
             R7.0:(RA)               ; keep the code
             LDOLDBK:RA
@@ -412,16 +530,19 @@ LDFORBID:   @LDISIN
 ; LDPLACE: choose a bank and the lowest run of free pages, and mark them (first fit).
 ; The banks are LDBANKS, never bank 0; the hint's bank only, if the entry has one;
 ; none in LDFORB.
-; Entry:  MINE = the entry, LDFORB
+; Entry:  MINE = the entry, LDFORB, LDEXTRA = pages wanted past the image
 ; Exit:   DF = 0: LDBANK, LDSTART, LDPAGES, the pages marked. DF = 1: D = LD_NOROOM
 ; Uses:   R7, R8, RA, RB, RC
 ;
 LDPLACE:    MSIZE:RA
             (RA++):RB.0             ; pages = the high byte,
             (RA)<>0? //{
-                RB.0+1:RB.0         ; plus one for a part page
+                RB.0+1:RB.0         ; plus one for a part page,
             }
-            RB.0:D
+            LDEXTRA:RA
+            (RA):(R2)
+            RB.0+(RX):RB.0          ; plus the extra ones
+            DF=1? //.fail
             D>=129? //.fail         ; more than the window
             LDPAGES:RA
             RB.0:(RA)
@@ -783,14 +904,16 @@ GETB:       RD.1<>HIGH(SECEND)? //.have
             R7.0:D
             RETN
 ;
-; SRCREAD: read a sector of a source.
+; SRCREAD: read a sector of a source (SRC_FILE: the file's sector, by the kernel's
+; reader at SRCFILEV).
 ; Entry:  R9 -> the source block, R8.0:R7 = the sector, RF = the buffer
 ; Exit:   DF = 0: read. DF = 1: D = MTSECRD's code. RF kept
 ; Uses:   D, R7, R8
 ;
 SRCREAD:    RA:STK
             R9:RA
-            (RA)<>SRC_CF? //.ram    ; SRC_KIND
+            (RA)=SRC_FILE? //.file  ; SRC_KIND
+            (RA)<>SRC_CF? //.ram
             RA+=4                   ; SRC_BASE+2: the base LBA's low byte
             (RA--):(R2)
             R7.0+(RX):R7.0
@@ -815,6 +938,8 @@ SRCREAD:    RA:STK
             STK:RA
             0:DF
             RETN
+.file:      STK:RA                  ; a file: the kernel's reader, through its slot
+            //SRCFILEV
 ;
 ; LDHEX: print D as two hex digits.
 ; Entry:  D = a byte
@@ -857,6 +982,7 @@ LDBANK:     DS 1                    ; the chosen bank (1-7)
 LDSTART:    DS 1                    ; its first page (0-127)
 LDPAGES:    DS 1                    ; its pages
 LDOLDBK:    DS 1                    ; the caller's bank latch value
+LDEXTRA:    DS 1                    ; pages to take past the image (MTPLOAD)
 ;
 ; The catalog header, the entry being read and the loading segment's entry.
 HDR:        DS 6                    ; the catalog header: magic, version, sectors,

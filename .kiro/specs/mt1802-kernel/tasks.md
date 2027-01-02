@@ -121,23 +121,30 @@ the design.
     - Done: the image ends at 30AC (kernel 2077, file system 2389, shell 1241 bytes);
       no change needed.
 
-- [ ] 5. Programs (stage 5)
-  - [ ] 5.1 The program file (design 6.1) and `mtdisk prog` to build it from Link/02
+- [x] 5. Programs (stage 5)
+  - [x] 5.1 The program file (design 6.1) and `mtdisk prog` to build it from Link/02
     objects; tests of the format. (M)
     - _Requirements: 5.1_
-  - [ ] 5.2 The loader's file source (`SRC_FILE`), so MTLOAD's placement and relocation
+    - Done: `mtdisk::prog`, sector-aligned (design 6, "As built (task 5)").
+  - [x] 5.2 The loader's file source (`SRC_FILE`), so MTLOAD's placement and relocation
     load a program from a file into the window, with its job's extra pages reserved. (M)
     - _Requirements: 5.2, 5.3_
-  - [ ] 5.3 `o_exec` and `o_execbin`: a job per program, RA = the argument line, the end by
+    - Done: SRC_FILE through SRCFILEV (037B) to the kernel's KSRCRD; MTPLOAD (extra
+      pages as a parameter), MTPFREE.
+  - [x] 5.3 `o_exec` and `o_execbin`: a job per program, RA = the argument line, the end by
     return or `o_wrmboot` (`k_retval`), the pages freed; the shell runs programs by path
     and from `/bin`, in the foreground and with `&`. (M)
     - _Requirements: 4.3, 5.2, 5.4, 6.1, 6.2_
-  - [ ] 5.4 `o_alloc` and `o_dealloc` from the pool (with a contiguous run allocation in
+    - Done: KEXEC; the job block records the program's pages (name now 15 characters).
+  - [x] 5.4 `o_alloc` and `o_dealloc` from the pool (with a contiguous run allocation in
     MTALLOC), freed when the job ends. (S)
     - _Requirements: 5.4_
-  - [ ] 5.5 The first ported command, `type`, with its licence header kept; a test that
+    - Done, changed: from the window of the job's bank through the loader's map
+      (MTPALLOC), not the pool; a 15-block kernel table (design 6, "As built").
+  - [x] 5.5 The first ported command, `type`, with its licence header kept; a test that
     runs it in the foreground and with `&` while another job uses the console. (S)
     - _Requirements: 7.1, 7.3_
+    - Done: `type.m18` from Mike Riley's Elf/OS source.
 
 - [ ] 6. File system, write, and redirection (stage 6)
   - [ ] 6.1 `MTSECWR` (PIO, then DMA out), under DMALOCK, with timeouts; tests with a card

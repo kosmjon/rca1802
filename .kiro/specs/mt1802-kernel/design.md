@@ -298,6 +298,53 @@ as the top of the foreground job's window area. This is where the deferred bank 
 pages plan (`mt1802-enhancements` design, "Deferred") would later move `o_alloc` into the
 window.
 
+### As built (task 5)
+
+- **The program file** (`mtdisk prog`, `mtdisk::prog`). Sector 0 holds the 6-byte Elf/OS
+  header (load address 0000, size, start: the entry's offset) and then "MP", version 1
+  and the stored length. The image follows from sector 1, in the segment format with
+  segment byte FFh and the entry address at +8, relocated with the image. Its fixups
+  start at the next sector boundary. Keeping to sector boundaries lets the loader read a
+  program exactly as it reads a segment. The cost is up to two part-filled sectors per
+  program. `mtdisk prog -o FILE [-e ENTRY] OBJ...` links a header and an end module
+  around the objects (entry label `MAIN` by default) and checks the fixups by a second
+  link one page higher, as `mtdisk link` does for segments. Put the file on a disk with
+  `mtfs put ... -x`.
+- **The file source.** `SRC_FILE` (2) in the loader: the source block holds the file's
+  first lump. SRCREAD sends the file's sector n to the kernel's reader, KSRCRD, through
+  a slot at 037B (SRCFILEV) right after the Elf/OS table, so the Monitor needs no link
+  to the kernel. KSRCRD follows the lump chain under FSLOCK and reads straight into
+  the window (DMA). `MTPLOAD` (D = extra pages, R9 = the source, R8 = a catalog-style
+  entry) places, reads, zero-fills and relocates the image as MTLOAD does, without a
+  catalog or the function tables. It returns the base, the bank and the pages.
+  `MTPFREE` gives the pages back.
+- **Running** (`KEXEC`, under EXLOCK). It looks the path up (or `/bin/` + the name), and
+  needs FF_EXEC and the "MP" header (else `e_notexec`). It loads the program and starts
+  a job in the program's bank, so the job's task has that bank. The job block records
+  the pages (JB_LBANK, JB_LPAGE, JB_LPAGES; the name is now 15 characters), and KJEND
+  frees them. `o_exec` and `o_execbin` (RF = the command line) run the program in the
+  foreground and wait, returning its D (K_RETVAL). `o_wrmboot` ends the calling job
+  with D = 0. The shell runs any other command as a program, as given and then from
+  `/bin`. Errors: "not found", "not a program", "no room". **(own)** A program that
+  runs another gets the keyboard back only when the shell is in the foreground again
+  (KFG goes to 0 when the inner job ends).
+- **Memory (own, changed from 6.4).** `o_alloc` takes whole pages from the **window** of
+  the job's bank, using the loader's map (MTPALLOC: first fit, contiguous runs, as
+  programs are placed), not from the page pool. The pool stays for stacks, MTALLOC
+  needs no run allocator in core code, and the 28K window is larger than the 45-page
+  pool. Blocks are page-aligned, so every alignment request is met. RC returns the
+  rounded size. "Permanent" blocks are freed when the job ends like the others. A
+  kernel table (KATAB, 15 blocks in all) records the owner; `o_dealloc` frees one block
+  and the job's end frees the rest. A job without a program gets the window's first
+  bank (on the bank card such a job must select that bank to use the block).
+- **kill -9** is also refused while the job holds EXLOCK.
+- **The first port.** `type` (Mike Riley's Elf/OS source, its copyright notice kept), in
+  `type.m18` with only mechanical changes. It runs by path or from `/bin`, in the
+  foreground and in the background, beside a job that prints, with every line whole.
+- **Tests.** `hello.m18` (arguments, relocated data, `o_wrmboot`, `o_exec` of another
+  program, `o_alloc`/`o_dealloc`), two programs at once, every window and pool page back
+  afterwards; the `type` test; the format's unit tests in `mtdisk`.
+
 ## 7. Shell
 
 Job 0, in common memory. It reads a line with `o_input`, splits it into the command, its
@@ -368,7 +415,11 @@ mounts the card in task 4.
   visible rather than a fixed count.
 - **Size.** If the kernel and file system pass 8K, the pool shrinks below 45 pages or
   the shell moves into the window as a program. Measured at stage 4: 4.4K with reading
-  (section 3, "As built"), so no change yet; writing (task 6) is measured again.
+  (section 3, "As built"), so no change yet. After stage 5 the image ends at 37F4: the
+  kernel 3017 bytes, the file system 2824, the shell 1308, the loader about 420 more.
+  That leaves 2060 bytes below 4000, which writing and redirection (task 6) will likely
+  pass; decide at the start of task 6 (the shell as a program in the window is the
+  cheapest: about 1.3K back).
 - **Elf/OS details not in `kernel.inc`** (flags, reserved fields, drive handling). The
   verify items and the cross-checks with real Mini/DOS catch them; where the format is
   awkward for us, DK6 allows our own version.

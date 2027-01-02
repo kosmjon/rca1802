@@ -145,9 +145,25 @@ $(B)\mtos.hex: $(B)\mtkcall.obj $(MTOBJS) $(KOBJS)
 $(B)\mtfsboot.bin: $(B)\mtfsboot.obj
 	$(LNK) -b -be -r -o $@ $(B)\mtfsboot.obj
 
-$(B)\OS.IMG: $(B)\mtos.hex $(B)\mtfsboot.bin
+# Programs (the kernel's o_exec), linked by `mtdisk prog` and put in /bin: the ported
+# type, and the test program hello.
+PROGS    = $(B)\type.prg $(B)\hello.prg
+
+$(B)\type.obj $(B)\hello.obj: kernel.inc mtdefs.inc
+
+$(B)\type.prg: $(B)\type.obj
+	@if not exist "$(B)\prg" mkdir "$(B)\prg"
+	$(MTDISK) prog -o $@ -b $(B)\prg $(B)\type.obj
+
+$(B)\hello.prg: $(B)\hello.obj
+	@if not exist "$(B)\prg" mkdir "$(B)\prg"
+	$(MTDISK) prog -o $@ -b $(B)\prg $(B)\hello.obj
+
+$(B)\OS.IMG: $(B)\mtos.hex $(B)\mtfsboot.bin $(PROGS)
 	$(MTFS) format $@ 1M
 	$(MTFS) sys $@ $(B)\mtfsboot.bin $(B)\mtos.hex
+	$(MTFS) put $@ $(B)\type.prg /bin/type -x
+	$(MTFS) put $@ $(B)\hello.prg /bin/hello -x
 	$(MTFS) check $@
 
 clean:

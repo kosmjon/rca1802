@@ -16,6 +16,7 @@
 ;   spin          a loop that never calls the kernel (for kill -9)
 ;   cat file      a file to the console
 ;   ls [dir]      a directory's names (a directory's with a '/')
+; Any other command is a program (KEXEC): its path as given, else /bin/<name>.
 ; A foreground job holds the keyboard; Ctrl-C asks it to stop, and after a second ends it.
 ;
             INCLUDE "mtdefs.inc"
@@ -28,6 +29,7 @@
             EXTRN KJLIST
             EXTRN KDEC
             EXTRN KMYJOB
+            EXTRN KEXEC
 ;
             PUBLIC APPMAIN
 ;
@@ -113,14 +115,28 @@ PROMPT:     @O_INMSG '> ', 0
                 } while //D<>0?
                 RA+=2
             }
-            while //{               ; not found: its name, then why
+            0:RC.0                  ; a program: the path as given, then from /bin
+            RC.1:D
+            @KEXEC
+            DF=0? //JOBRUN
+            D:RD.0
+            RD.0:D=E_NOTFOUND? //{
+                1:RC.0
+                RC.1:D
+                @KEXEC
+                DF=0? //JOBRUN
+                D:RD.0
+            }
+            while //{               ; neither: its name, then why
                 (RF++):R7.0
                 D=0? //break
                 D=' '? //break
                 R7.0:D
                 @O_TYPE
             }
-            @O_INMSG ': not found', 0x0D, 0x0A, 0
+            @O_INMSG ': ', 0
+            RD.0:D
+            @FSERR
             //PROMPT
 ;
 ; DOJOB: start the job. RA -> its name in the table, its start after the name's 0.
@@ -129,13 +145,16 @@ DOJOB:      do //{
             } while //D<>0?
             (RA++):R9               ; R9 = its start
             RF:RA                   ; its name, from the line
+            0:R8.0                  ; no pages in the window
             RC.1:D
             @KJSTART
             DF=1? //{
                 @O_INMSG 'no room for the job', 0x0D, 0x0A, 0
                 //PROMPT
             }
-            D:RD.0                  ; RD.0 = its number
+;
+; JOBRUN: a job has started (D = its number): "[n]" in the background, else wait.
+JOBRUN:     D:RD.0                  ; RD.0 = its number
             RC.1:D<>0? //{          ; in the background: "[n]"
                 @O_INMSG '[', 0
                 RD.0:D
@@ -258,12 +277,16 @@ TJOBS:      DB 'ticker', 0
 ; Uses:   D, R7
 ;
 FSERR:      D:R7.0
-            D? { 2://.nf  3://.nd  4://.df  10://.bn  else://.num }
+            D? { 2://.nf  3://.nd  4://.df  6://.nx  7://.ns  10://.bn  else://.num }
 .nf:        @O_INMSG 'not found', 0
             //.end
 .nd:        @O_INMSG 'not a directory', 0
             //.end
 .df:        @O_INMSG 'a directory', 0
+            //.end
+.nx:        @O_INMSG 'not a program', 0
+            //.end
+.ns:        @O_INMSG 'no room', 0
             //.end
 .bn:        @O_INMSG 'bad name', 0
             //.end

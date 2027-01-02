@@ -198,6 +198,10 @@ SRC_BASE    EQU 2
 SRC_LEN     EQU 8
 SRC_CF      EQU 0
 SRC_RAM     EQU 1
+SRC_FILE    EQU 2                   ; a file (the MT1802 kernel): SRC_BASE = its first
+;                                   ; lump (2 bytes); sector n is the file's sector n,
+;                                   ; read by the kernel's reader through SRCFILEV
+SRCFILEV    EQU 0x037B              ; an LBR to it, after the kernel's call table
 ; MTLOAD, MTDROP and MTBOOTLD error codes (DF = 1), after MTSECRD's 1-3.
 LD_NOCAT    EQU 4                   ; a damaged catalog: version or checksum wrong
 LD_NOTIN    EQU 5                   ; the segment is not in the catalog

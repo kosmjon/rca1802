@@ -27,6 +27,12 @@
             EXTRN MTEXIT
             EXTRN BOOT
             EXTRN KFSINIT
+            EXTRN KPROGHDR
+            EXTRN MTPLOAD
+            EXTRN MTPFREE
+            EXTRN MTPALLOC
+            EXTRN FSRET
+            EXTRN MTBANK
 ;
             PUBLIC KNOSUP
             PUBLIC KCLDBOOT
@@ -45,6 +51,12 @@
             PUBLIC KJLIST
             PUBLIC KDEC
             PUBLIC KMYJOB
+            PUBLIC KEXEC
+            PUBLIC KOEXEC
+            PUBLIC KOEXECB
+            PUBLIC KWRMBOOT
+            PUBLIC KALLOC
+            PUBLIC KDEALLOC
 ;
             PROC KERNEL
 ;
@@ -466,7 +478,7 @@ KISFG:      R8,R9:STK
 ; foreground job, no key waiting.
 ; Entry:  the caller's page's top 96 bytes free (the first task's: above STACKTOP)
 ; Exit:   -
-; Uses:   D, R8
+; Uses:   D, R7, R8
 ;
 KJINIT:     @KFSINIT
             MTCUR:R8
@@ -483,6 +495,9 @@ KJINIT:     @KFSINIT
             'l':(R8++)
             'l':(R8++)
             0:(R8)
+            JBPAGE+JB_LBANK:R8.0
+            0:(R8++)*2
+            0:(R8)                  ; no program pages (and R8 stays on the page)
             JPATH:R8.0              ; its current directory: "/"
             '/':(R8++)
             0:(R8)
@@ -495,12 +510,15 @@ KJINIT:     @KFSINIT
 ; its argument line (as Mini/DOS runs a command). A foreground job holds the keyboard
 ; until it ends.
 ; Entry:  D = JF_BG (a background job) or 0, R9 = the program's start, RA -> its name
-;         (ended by a space or 0), RB -> the argument line (0-terminated; 0: none)
+;         (ended by a space or 0), RB -> the argument line (0-terminated; 0: none),
+;         R8.0 = its pages in the window (MTPLOAD's, freed when it ends; 0: none) with
+;         R7.1 = their bank latch value and R7.0 = their address's high byte
 ; Exit:   DF = 0: D = the job's number. DF = 1: D = E_NOSPACE (no page or no number)
 ; Uses:   D, R7, R8, RC, RD
 ;
 KJSTART:    D:RC.1                  ; RC.1 = the flags
             R9,RA,RB:STK
+            R7,R8:STK               ; the program's pages, for the block
             KJLOCK:R8
             RES_TAKE:D
             @MTRESOURCE
@@ -512,6 +530,12 @@ KJSTART:    D:RC.1                  ; RC.1 = the flags
             @KJNEWNUM
             D=0? //.nonum
             D:RC.0                  ; RC.0 = the number
+            STK:R8,R7
+            JBPAGE+JB_LBANK:RD.0
+            R7.1:(RD++)
+            R7.0:(RD++)
+            R8.0:(RD)               ; JB_LBANK, JB_LPAGE, JB_LPAGES
+            JBPAGE:RD.0             ; RD -> the job block
             RD:R7
             'J':(R7++)
             'B':(R7++)
@@ -589,6 +613,7 @@ KJSTART:    D:RC.1                  ; RC.1 = the flags
 .full:      KJLOCK:R8
             RES_FREE:D
             @MTRESOURCE
+            STK:R8,R7
             STK:RB,RA,R9
             E_NOSPACE:D
             1:DF
@@ -686,6 +711,27 @@ KJEND:      D:RC.0                  ; the result
 .notfg:     KJLOCK:R8
             RES_FREE:D
             @MTRESOURCE
+            RB:R7
+            R7+=29                  ; JB_LBANK
+            (R7++):R9.0
+            (R7++):R8.1
+            (R7):R9.1
+            R9.1:D<>0? //{
+                @MTPFREE            ; the program's pages
+            }
+            RB:R7
+            R7+=2                   ; JB_NUM
+            (R7):R7.1
+            0:R7.0
+            EXLOCK:R8
+            RES_TAKE:D
+            @MTRESOURCE
+            RB:STK
+            @KAFREE                 ; its O_ALLOC blocks
+            STK:RB
+            EXLOCK:R8
+            RES_FREE:D
+            @MTRESOURCE
             RD+=4                   ; JB_FLAGS
             (RD)&JF_BG:D=0? //.quiet
             CONLOCK:R8
@@ -773,6 +819,8 @@ KJKILL:     D:RB.1                  ; (KJFINDL takes it in D)
             (R8)^(RX):D=0? //.busy
             FSLOCK:R8
             (R8)^(RX):D=0? //.busy
+            EXLOCK:R8
+            (R8)^(RX):D=0? //.busy
             RB.1:R8.1
             JSTACK-TCBLEN+2:R8.0    ; its TCB_SP (the TCB is below the stack's top)
             (R8++):R7               ; R7 = its saved stack: the frame from R7+1
@@ -841,4 +889,295 @@ KJLIST:     @KINMSG '  0  running  shell', 0x0D, 0x0A, 0
             RES_FREE:D
             @MTRESOURCE
             RETN
+;
+; ---- Programs (design section 6).
+;
+; KEXEC: run a program as a job: its file looked up (the path as given, or in /bin),
+; loaded into the window (MTPLOAD) and started in its bank with RA -> its arguments.
+; Its pages are freed when it ends (KJEND).
+; Entry:  D = JF_BG or 0, RC.0 = 1 to look in /bin, RF -> the command line: the
+;         program's path, then its arguments
+; Exit:   DF = 0: D = the job's number. DF = 1: D = E_NOTFOUND, E_NOTDIR, E_INVNAME,
+;         E_NOTEXEC, E_DEVERROR or E_NOSPACE (no room in the window, no page, no number)
+; Uses:   D
+;
+KEXEC:      D:(R2)                  ; the flags, in the result's byte
+            R2--
+            R7,R8,R9,RA,RB,RC,RD,RF:STK
+            R2:R7
+            R7+=17
+            (R7):RC.1               ; RC.1 = the flags
+            EXLOCK:R8
+            RES_TAKE:D
+            @MTRESOURCE
+            EXNAME:R7               ; the path: "/bin/" first,
+            RC.0:D<>0? //{
+                BINDIR:R8
+                while //{
+                    (R8++):D
+                    D=0? //break
+                    D:(R7++)
+                }
+            }
+            RF:RA                   ; (RA -> the name, the job's)
+            while //{               ; then the name
+                (RF)=0? //break
+                (RF)=' '? //break
+                R7.0:D>=LOW(EXNAME+EXNAMELEN-1)? //.long
+                (RF++):(R7++)
+            }
+            0:(R7)
+            while (RF)=' '? //{
+                RF++
+            }
+            RF:RB                   ; RB -> the arguments
+            EXNAME:RF
+            @KPROGHDR
+            DF=1? //.fail
+            EXSRC:R9
+            EXENT:R8
+            0:D
+            @MTPLOAD                ; R8 = its base, R9.0 = its bank, R9.1 = its pages
+            DF=1? //{
+                D? { 6://.nospace  7://.notexec  else://.dev }
+            }
+            EXENT:R7                ; its pages, kept (EXENT is done with)
+            R9.0:(R7++)
+            R8.1:(R7++)
+            R9.1:(R7)
+            R8.1:R7.0               ; and for KJSTART
+            R9.0:R7.1
+            R9.1:R8.0
+            R7.0:RD.1
+            PRG_ENTRY:RD.0          ; RD -> the entry's address, in the image
+            R7.1:D
+            @MTBANK                 ; its bank: the job's task starts in it
+            D:RC.0                  ; RC.0 = ours
+            (RD++):R9               ; R9 = the entry
+            RC.1:D
+            @KJSTART
+            D:RD.0
+            0:D
+            D<<DF:RD.1              ; RD.0 = the result, RD.1 = DF
+            RC.0:D
+            @MTBANK                 ; our bank again
+            RD.1:D=0? //{
+                RD.0:D
+                D:RB.0              ; started: D = its number
+                0:RB.1
+                //.out
+            }
+            EXENT:R7                ; no job: the pages back
+            (R7++):R9.0
+            (R7++):R8.1
+            (R7):R9.1
+            @MTPFREE
+.nospace:   E_NOSPACE:D
+            //.fail
+.notexec:   E_NOTEXEC:D
+            //.fail
+.long:      E_INVNAME:D
+            //.fail
+.dev:       E_DEVERROR:D
+.fail:      D:RB.0
+            1:RB.1
+.out:       EXLOCK:R8
+            RES_FREE:D
+            @MTRESOURCE
+            R2:R9
+            R9+=17
+            RB.0:(R9)               ; in the result's byte
+            RB.1:D
+            D>>1:D                  ; DF
+            STK:RF,RD,RC,RB,RA,R9,R8,R7
+            STK:D
+            RETN
+BINDIR:     DB '/bin/', 0
+;
+; KOEXEC (O_EXEC): run a program (KEXEC) in the foreground and wait for it to end.
+; (own: the program is a job of its own; a program that runs another gets the keyboard
+; back only when the shell is in the foreground again.)
+; Entry:  RF -> the command line: the program's path, then its arguments
+; Exit:   DF = 0: D = its result (K_RETVAL). DF = 1: D = KEXEC's error
+; Uses:   D, R8
+;
+KOEXEC:     R9,RB,RC:STK
+            0:RC.0
+            //KOWAIT
+;
+; KOEXECB (O_EXECBIN): KOEXEC, the program from /bin.
+; Entry:  RF -> the command line: the program's name, then its arguments
+; Exit:   as KOEXEC
+; Uses:   D, R8
+;
+KOEXECB:    R9,RB,RC:STK
+            1:RC.0
+KOWAIT:     0:D                     ; the foreground
+            @KEXEC
+            DF=1? //.ret
+            D:RC.0                  ; its number
+            while //{
+                @MTYIELD
+                @KMYJOB
+                DF=0? //{
+                    @KSAFE          ; a job asked to stop ends here
+                }
+                RC.0:D
+                @KJFIND
+                DF=1? //break       ; it has ended
+            }
+            K_RETVAL:R8
+            (R8):D
+            0:DF
+.ret:       D:R8.0
+            STK:RC,RB,R9
+            R8.0:D
+            RETN
+;
+; KALLOC (O_ALLOC): memory for the calling job. (own) Whole pages in the window of the
+; job's bank (its program's; the window's first bank for a job without a program), so
+; every block is page-aligned whatever alignment was asked; every block is freed when
+; the job ends, a "permanent" one too.
+; Entry:  RC = the bytes (up to 8000H), R7 = the flags and alignment (not needed)
+; Exit:   DF = 0: RF -> the block, RC = its size (whole pages). DF = 1: D = E_NOSPACE
+;         (no room, or KATABN blocks out) or E_NOTSUP (the caller is not a job)
+; Uses:   D, RC, RF
+;
+KALLOC:     R2--                    ; the result's byte
+            R7,R8,R9,RA,RB:STK
+            RC.1:D>=#81? //.nospace
+            RC.1:RA.0               ; RA.0 = the pages: the bytes / 256, rounded up
+            RC.0:D<>0? //{
+                RA.0+1:RA.0
+            }
+            RA.0:D=0? //{
+                1:RA.0
+            }
+            RA.0:D>=129? //.nospace
+            @KMYJOB
+            DF=1? //.nosup
+            RB:R9
+            R9+=29                  ; JB_LBANK
+            (R9++):R7.0             ; R7.0 = the bank: its program's,
+            R9++                    ; JB_LPAGES
+            (R9)=0? //{
+                BANKON+1:R7.0       ; or the window's first
+            }
+            RB+=2                   ; JB_NUM
+            (RB):R7.1               ; R7.1 = the job's number
+            EXLOCK:R8
+            RES_TAKE:D
+            @MTRESOURCE
+            KATAB+3:RB              ; a free entry
+            KATABN:R9.1
+            while (RB)<>0? //{
+                RB+=4
+                R9.1-1:R9.1
+                D=0? //.full
+            }
+            RB-=3                   ; RB -> it
+            R7.0:R9.0
+            RA.0:D
+            @MTPALLOC               ; R8 = the address
+            DF=1? //.full
+            R7.1:(RB++)             ; the entry: the job,
+            R9.0:(RB++)             ; the bank,
+            R8.1:(RB++)             ; the address,
+            RA.0:(RB)               ; the pages
+            R8:RF
+            RA.0:RC.1
+            0:RC.0                  ; RC = the size
+            0:D
+            //.end
+.full:      E_NOSPACE:D
+.end:       D:RA.1
+            EXLOCK:R8
+            RES_FREE:D
+            @MTRESOURCE
+            RA.1:D
+            //.out
+.nosup:     E_NOTSUP:D
+            //.out
+.nospace:   E_NOSPACE:D
+.out:       D:RB.0
+            R2:R9
+            R9+=11
+            RB.0:(R9)               ; in the result's byte
+            STK:RB,RA,R9,R8,R7
+            STK:D
+            //FSRET
+;
+; KDEALLOC (O_DEALLOC): give back a block of O_ALLOC's.
+; Entry:  RF -> the block
+; Exit:   DF = 0: freed. DF = 1: D = E_NOTFOUND (not a block of the calling job's)
+; Uses:   D
+;
+KDEALLOC:   R2--                    ; the result's byte
+            R7,R8,R9,RB,RC:STK
+            @KMYJOB
+            DF=1? //.none
+            RB+=2                   ; JB_NUM
+            (RB):R7.1
+            RF.1:R7.0
+            EXLOCK:R8
+            RES_TAKE:D
+            @MTRESOURCE
+            @KAFREE
+            D:RC.0                  ; the blocks freed
+            EXLOCK:R8
+            RES_FREE:D
+            @MTRESOURCE
+            RC.0:D<>0? //{
+                0:D
+                //.out
+            }
+.none:      E_NOTFOUND:D
+.out:       D:RB.0
+            R2:R9
+            R9+=11
+            RB.0:(R9)               ; in the result's byte
+            STK:RC,RB,R9,R8,R7
+            STK:D
+            //FSRET
+;
+; KAFREE: free a job's O_ALLOC blocks: one, or all of them (EXLOCK held).
+; Entry:  R7.1 = the job's number, R7.0 = the block's address high byte, or 0: all
+; Exit:   D = the blocks freed
+; Uses:   D, R8, R9, RB, RC
+;
+KAFREE:     KATAB:RB
+            KATABN:RC.0
+            0:RC.1                  ; RC.1 = the blocks freed
+            do //{
+                RB:R8
+                R8+=3               ; its pages
+                (R8)=0? //.next     ; a free entry
+                R7.1:(R2)
+                (RB)^(RX):D<>0? //.next  ; another job's
+                R7.0:D=0? //.free   ; all of them
+                RB:R8
+                R8+=2               ; its address
+                R7.0:(R2)
+                (R8)^(RX):D<>0? //.next
+.free:          RB:R8
+                R8+=3
+                (R8):R9.1           ; the pages,
+                0:(R8--)            ; (the entry free)
+                R8--
+                (R8++):R9.0         ; the bank,
+                (R8):R8.1           ; the address
+                @MTPFREE
+                RC.1+1:RC.1
+.next:          RB+=4
+                RC.0-1:RC.0
+            } while //D<>0?
+            RC.1:D
+            RETN
+;
+; KWRMBOOT (O_WRMBOOT): the calling program ends (jumped to, as Mini/DOS programs do).
+; Entry:  -
+; Exit:   into KJEND with D = 0
+;
+KWRMBOOT:   0:D
+            //KJEND
             ENDP

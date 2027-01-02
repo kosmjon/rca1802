@@ -228,7 +228,7 @@ pub fn check_image(
 
 /// The check link: `shifted` is the image linked one page higher. The same length, and
 /// only the fixups differ, each by 1 (the size field aside).
-fn check_shift(image: &[u8], fixups: &[u16], shifted: &[u8], errs: &mut Vec<String>) {
+pub(crate) fn check_shift(image: &[u8], fixups: &[u16], shifted: &[u8], errs: &mut Vec<String>) {
     let size = image.len();
     if shifted.len() != size {
         errs.push(format!(
@@ -277,6 +277,12 @@ pub fn find_link02(def: &SystemDef) -> PathBuf {
     if let Some(p) = &def.link02 {
         return def.resolve(p);
     }
+    find_link02_default()
+}
+
+/// The Link/02 to run without a definition: `$LINK02`, else `link02` on the PATH, else
+/// `c:\tools\link02.exe`.
+pub fn find_link02_default() -> PathBuf {
     if let Some(p) = std::env::var_os("LINK02") {
         return PathBuf::from(p);
     }
@@ -297,7 +303,7 @@ pub fn find_link02(def: &SystemDef) -> PathBuf {
 }
 
 /// Run Link/02 with `flags` on `objects`, writing `out`; returns the binary.
-fn run_link02(
+pub(crate) fn run_link02(
     link02: &Path,
     flags: &[&str],
     out: &Path,

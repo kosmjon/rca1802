@@ -1,0 +1,139 @@
+; *******************************************************************
+; *** This software is copyright 2004 by Michael H Riley          ***
+; *** You have permission to use, modify, copy, and distribute    ***
+; *** this software so long as this copyright notice is retained. ***
+; *** This software may not be used in commercial applications    ***
+; *** without express written permission from the author.         ***
+; *******************************************************************
+;
+; TYPE.M18: the Elf/OS `type` command (github.com/rileym65/Elf-Elfos-type, type.asm),
+; ported to the MT1802 kernel (MT1802 kernel spec, task 5.5). The changes: a PROC for
+; `mtdisk prog` (no ORG 2000H; entered at MAIN, relocated when it loads), asm1802
+; spelling (CALL for SEP SCALL, RETN for SEP SRET, long branches only), our kernel.inc,
+; and the version macro (eever) left out. The logic is the original's.
+;
+            INCLUDE "mtdefs.inc"
+            INCLUDE "kernel.inc"
+;
+            PUBLIC MAIN
+;
+            PROC TYPE
+;
+MAIN:       LBR START
+;
+            DB 'Written by Michael H. Riley', 0
+;
+START:      LDA RA                  ; move past any spaces
+            SMI ' '
+            LBZ START
+            DEC RA                  ; move back to non-space character
+            GHI RA                  ; copy argument address to rf
+            PHI RF
+            GLO RA
+            PLO RF
+LOOP1:      LDA RF                  ; look for first less <= space
+            SMI 33
+            LBDF LOOP1
+            DEC RF                  ; backup to char
+            LDI 0                   ; need proper termination
+            STR RF
+            GHI RA                  ; back to beginning of name
+            PHI RF
+            GLO RA
+            PLO RF
+            LDN RF                  ; get byte from argument
+            LBNZ GOOD               ; jump if filename given
+            CALL O_INMSG            ; otherwise display usage message
+            DB 'Usage: type filename', 10, 13, 0
+            LDI 0AH
+            RETN                    ; and return to os
+;
+GOOD:       LDI HIGH(FILDES)        ; get file descriptor
+            PHI RD
+            LDI LOW(FILDES)
+            PLO RD
+            LDI 0                   ; flags for open
+            PLO R7
+            CALL O_OPEN             ; attempt to open file
+            LBNF MAINLP0            ; jump if file was opened
+            LDI HIGH(ERRMSG)        ; get error message
+            PHI RF
+            LDI LOW(ERRMSG)
+            PLO RF
+            CALL O_MSG              ; display it
+            LDI 0CH
+            RETN                    ; and return to os
+;
+MAINLP0:    LDI 0                   ; clear out skip character
+            PHI R9
+            LDI 23                  ; 23 lines before pausing
+            PLO R9
+MAINLP:     LDI 0                   ; want to read 16 bytes
+            PHI RC
+            LDI 16
+            PLO RC
+            LDI HIGH(BUFFER)        ; buffer to retrieve data
+            PHI RF
+            LDI LOW(BUFFER)
+            PLO RF
+            CALL O_READ             ; read the header
+            GLO RC                  ; check for zero bytes read
+            LBZ DONE                ; jump if so
+            LDI HIGH(BUFFER)        ; buffer to retrieve data
+            PHI R8
+            LDI LOW(BUFFER)
+            PLO R8
+LINELP:     LDA R8                  ; get next byte
+            STXD                    ; save a copy
+            CALL O_TYPE
+            IRX                     ; recover character
+            GHI R9                  ; get skip character
+            LBZ CONT                ; continue on if no skip character
+            SM                      ; check if this is skip character
+            LBZ SKIPPED             ; jump if skipped
+CONT:       LDX                     ; get character to check for eol
+            SMI 10                  ; check for lf (0ah)
+            LBNZ CHK_CR             ; if not lf check for cr
+            LDI 13                  ; skip next char if cr  (eol: lf,cr)
+            PHI R9
+            LBR NEWLINE             ; process new line
+CHK_CR:     SMI 3                   ; check for cr (0dh - 0ah = 3)
+            LBNZ LINELP2            ; jump if not cr
+            LDI 10                  ; skip next char if lf (eol: cr,lf)
+            PHI R9
+NEWLINE:    DEC R9                  ; decrement line count
+            GLO R9                  ; see if full page
+            LBNZ LINELP2            ; jump if not
+            CALL O_INMSG            ; display more message
+            DB 10, '-MORE-', 0
+            CALL O_READKEY          ; check keys
+            SMI 3                   ; check for <CTRL><C>
+            LBZ DONE                ; exit if <ESC> is pressed
+            CALL O_INMSG            ; display cr/lf
+            DB 10, 13, 0
+            LDI 23                  ; reset line count
+            PLO R9
+SKIPPED:    LDI 0
+            PHI R9
+LINELP2:    DEC RC                  ; decrement read count
+            GLO RC                  ; see if done
+            LBNZ LINELP             ; loop back if not
+            LBR MAINLP              ; and loop back til done
+;
+DONE:       CALL O_CLOSE            ; close the file
+            LDI 0
+            RETN                    ; return to os
+;
+ERRMSG:     DB 'File not found', 10, 13, 0
+FILDES:     DB 0, 0, 0, 0
+            DW DTA
+            DB 0, 0
+            DB 0
+            DB 0, 0, 0, 0
+            DW 0, 0
+            DB 0, 0, 0, 0
+;
+BUFFER:     DS 20
+CBUFFER:    DS 80
+DTA:        DS 512
+            ENDP

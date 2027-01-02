@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use mtdisk::{def, gen, image, link, lock, DefError};
+use mtdisk::{def, gen, image, link, lock, prog, DefError};
 
 const USAGE: &str = "\
 usage:
@@ -24,7 +24,11 @@ usage:
   mtdisk check CARD.IMG
       read a disk back: the catalog and every segment image
   mtdisk list SYSTEM.DEF
-      every segment and function with its number";
+      every segment and function with its number
+  mtdisk prog -o FILE [-e ENTRY] [-b BUILDDIR] OBJ...
+      link an MT1802 program (for the kernel's o_exec) from the objects, entered at
+      the label ENTRY (default MAIN), check its fixups by a second link one page
+      higher, and write the program file (put it on a disk with `mtfs put -x`)";
 
 fn fail(errors: &[DefError]) -> ExitCode {
     for e in errors {
@@ -229,6 +233,60 @@ fn run_image(args: &[String]) -> ExitCode {
     }
 }
 
+fn run_prog(args: &[String]) -> ExitCode {
+    let (mut out, mut build, mut entry) = (None, PathBuf::from("."), prog::DEFAULT_ENTRY);
+    let mut objects = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-o" | "-b" | "-e" => {
+                let Some(v) = it.next() else {
+                    return usage(&format!("{a} needs a value"));
+                };
+                match a.as_str() {
+                    "-o" => out = Some(PathBuf::from(v)),
+                    "-b" => build = PathBuf::from(v),
+                    _ => entry = v.as_str(),
+                }
+            }
+            s if s.starts_with('-') => return usage(&format!("unknown option `{s}`")),
+            s => objects.push(PathBuf::from(s)),
+        }
+    }
+    let Some(out) = out else {
+        return usage("prog needs -o FILE");
+    };
+    if objects.is_empty() {
+        return usage("prog needs objects");
+    }
+    let link02 = link::find_link02_default();
+    match prog::link_program(&objects, entry, &build, &link02) {
+        Ok(p) => match gen::write_if_changed_bytes(&out, &p.file()) {
+            Ok(_) => {
+                println!(
+                    "{}: {:04X}h bytes, {:04X}h stored, entry {:04X}h, {} fixups",
+                    out.display(),
+                    p.size(),
+                    p.stored,
+                    p.entry(),
+                    p.fixups.len()
+                );
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("{}: {e}", out.display());
+                ExitCode::FAILURE
+            }
+        },
+        Err(errs) => {
+            for e in errs {
+                eprintln!("{}: {e}", out.display());
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn run_check(args: &[String]) -> ExitCode {
     let [path] = args else {
         return usage("check needs CARD.IMG");
@@ -275,6 +333,7 @@ fn main() -> ExitCode {
         Some("link") => run_link(&args[1..]),
         Some("image") => run_image(&args[1..]),
         Some("check") => run_check(&args[1..]),
+        Some("prog") => run_prog(&args[1..]),
         Some("list") => run_list(&args[1..]),
         Some("-h" | "--help") => {
             println!("{USAGE}");

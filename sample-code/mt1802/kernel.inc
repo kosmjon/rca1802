@@ -88,7 +88,7 @@ JARGLEN     EQU 32
 JPATH       EQU 0xA0                ; (own) the current directory: an absolute path, "/" or
 JPATHLEN    EQU 32                  ; "/a/b" (31 characters and a 0)
 JSTACK      EQU 0xA0                ; the stack's top (the TCB is just below)
-JNAMELEN    EQU 19                  ; the name, with its 0
+JNAMELEN    EQU 16                  ; the name, with its 0
 ; Job block fields (offsets from the block; the code steps a pointer by these numbers).
 JB_MAGIC    EQU 0                   ; 2 bytes: 'J', 'B'
 JB_NUM      EQU 2                   ; the job number (0 the shell, 1-255)
@@ -103,6 +103,9 @@ JB_ERR      EQU 8
 JB_NEXT     EQU 9                   ; 2 bytes: the next job block in the list
 JB_ENTRY    EQU 11                  ; 2 bytes: where the program starts
 JB_NAME     EQU 13                  ; the command's name (JNAMELEN bytes)
+JB_LBANK    EQU 29                  ; its program's pages in the window (MTPLOAD): the
+JB_LPAGE    EQU 30                  ; bank latch value, the first page's address high
+JB_LPAGES   EQU 31                  ; byte, the pages (0: none, a built-in job)
 JF_BG       EQU 0x01                ; a background job
 JF_STOP     EQU 0x02                ; asked to stop (the stop key, kill)
 JF_CON      EQU 0x04                ; holds CONLOCK (inside a line of output)
@@ -127,6 +130,29 @@ FSTGT       EQU FSAREA+0x26D        ; 4 bytes: a seek's target
 FSOFS       EQU FSAREA+0x271        ; 4 bytes: a seek's offset
 FSTMP       EQU FSAREA+0x275        ; 4 bytes: a number to add (FSADD4)
 FSOFLG      EQU FSAREA+0x279        ; O_OPEN's flags, across the path's lookup
+;
+; ---- Running programs (design section 6), in FSAREA too, used only while EXLOCK is
+; held. A program file (mtdisk prog): sector 0 holds the Elf/OS header (load address
+; 0000: relocatable, size, start) and "MP", version 1, the stored length (PH_*); the
+; image (the segment format, segment FFH) from sector 1, then its fixups.
+EXLOCK      EQU FSAREA+0x27A        ; resource byte: KEXEC
+EXSRC       EQU FSAREA+0x27B        ; 8 bytes: the program's source (SRC_FILE)
+EXENT       EQU FSAREA+0x283        ; 24 bytes: its entry for MTPLOAD
+EXNAME      EQU FSAREA+0x29B        ; 40 bytes: its path
+EXNAMELEN   EQU 40
+PH_LOAD     EQU 0                   ; the program file's sector 0: 0000,
+PH_SIZE     EQU 2                   ; the size,
+PH_START    EQU 4                   ; the entry's offset,
+PH_MAGIC    EQU 6                   ; "MP", version 1,
+PH_STORED   EQU 9                   ; the stored length
+PRG_ENTRY   EQU 8                   ; the entry address in the loaded image
+;
+; (own) O_ALLOC's blocks: whole pages in the window of the job's bank (MTPALLOC), each
+; recorded here (under EXLOCK) and freed by O_DEALLOC or when the job ends. An entry:
+; the job's number, the bank latch value, the address's high byte, the pages (0: free).
+KATAB       EQU FSAREA+0x2C3        ; 15 entries
+KATABN      EQU 15
+KA_LEN      EQU 4
 LATSEC      EQU 17                  ; the LAT's first sector
 SYSROOT     EQU 0x012C              ; the master directory's entry, in sector 0
 ;

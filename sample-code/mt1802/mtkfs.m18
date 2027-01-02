@@ -32,18 +32,126 @@
             PUBLIC KSEEK
             PUBLIC KCLOSE
             PUBLIC KCHDIR
+            PUBLIC KPROGHDR
+            PUBLIC KSRCRD
+            PUBLIC FSRET
 ;
             PROC KFS
 ;
-; KFSINIT: the file system's state at the system's start.
+; KFSINIT: the file system's and the programs' state at the system's start.
 ; Entry:  -
 ; Exit:   -
-; Uses:   D, R8
+; Uses:   D, R7, R8
 ;
 KFSINIT:    FSSEC:R8
             #FF:(R8++)*3            ; FSBUF holds no sector
             FSLOCK:R8
             0:(R8)
+            EXLOCK:R8
+            0:(R8)
+            KATAB:R8
+            KATABN*KA_LEN:R7.0
+.clear:     0:(R8++)                ; no O_ALLOC blocks
+            R7.0--<>0? //.clear
+            RETN
+;
+; ---- Programs (design section 6).
+;
+; KPROGHDR: look a program file up and read its header: the source and the entry that
+; MTPLOAD loads it from.
+; Entry:  RF -> the path
+; Exit:   DF = 0: EXSRC, EXENT. DF = 1: D = E_NOTFOUND, E_NOTDIR, E_INVNAME, E_DEVERROR
+;         or E_NOTEXEC (a directory, a file without FF_EXEC, or not an MT1802 program)
+; Uses:   D
+;
+KPROGHDR:   R2--                    ; the result's byte
+            R7,R8,R9,RA,RB,RC,RF:STK
+            @FSBEGIN
+            @FSFIND
+            DF=1? //.end
+            ENTBUF+6:R9
+            (R9)&(FF_DIR|FF_EXEC):D<>FF_EXEC? //.notexec
+            ENTBUF+2:R9
+            (R9++):RB               ; its first lump
+            EXSRC:R9
+            SRC_FILE:(R9++)
+            0:(R9++)
+            RB:(R9++)               ; SRC_BASE
+            0:D
+            @FSLBA
+            @FSRD                   ; its sector 0
+            DF=1? //.end
+            FSBUF+PH_LOAD:R9
+            (R9++)<>0? //.notexec   ; load address 0000: relocatable
+            (R9)<>0? //.notexec
+            FSBUF+PH_MAGIC:R9
+            (R9++)<>'M'? //.notexec
+            (R9++)<>'P'? //.notexec
+            (R9++)<>1? //.notexec
+            (R9++):RC.1
+            (R9):RC.0               ; RC = the stored length
+            EXENT:R8                ; the entry, as a catalog's:
+            #FF:(R8++)              ; no segment,
+            0:(R8++)*5              ; no hints, LBA 23:8 0,
+            1:(R8++)                ; the image from the file's sector 1,
+            RC.1>>1:R7.0            ; its sectors: the stored length / 512, rounded up
+            RC.0:D<>0? //.part
+            RC.1&#01:D=0? //.whole
+.part:      R7.0+1:R7.0
+.whole:     R7.0:(R8++)
+            0:(R8++)*2
+            FSBUF+PH_SIZE:R9
+            (R9++):(R8++)*2         ; the size,
+            RC:(R8++)               ; the stored length
+            0:(R8++)*10
+            0:D
+            //.end
+.notexec:   E_NOTEXEC:D
+.end:       @FSEND
+            D:RB.0
+            R2:R9
+            R9+=15
+            RB.0:(R9)               ; in the result's byte
+            STK:RF,RC,RB,RA,R9,R8,R7
+            STK:D
+            //FSRET
+;
+; KSRCRD: the loader's reader for a file source (SRCFILEV, mtdefs.inc): a sector of the
+; file, found along its lump chain.
+; Entry:  R9 -> the source (SRC_BASE: the first lump), R8.0:R7 = the sector in the file
+;         (below 2048), RF -> the buffer
+; Exit:   DF = 0: read. DF = 1: D = MTSECRD's code, CF_DRIVE (the LAT unreadable) or
+;         LD_BAD (past the file's chain). RF kept
+; Uses:   D, R7, R8
+;
+KSRCRD:     RB,RC:STK
+            @FSBEGIN
+            R9:RC
+            RC+=2                   ; SRC_BASE
+            (RC++):RB               ; RB = the first lump
+            R7.0&#07:RC.0           ; RC.0 = the sector in its lump
+            R7.1<<5:(R2)
+            R7.0>>3|(RX):RC.1       ; RC.1 = the lump's place in the chain
+            while RC.1<>0? //{
+                @FSLAT
+                DF=1? //.dev
+                RB.1^#FE:D<>0? //.on
+                RB.0^#FE:D=0? //.bad
+.on:            RC.1-1:RC.1
+            }
+            RC.0:D
+            @FSLBA
+            0:R8.1
+            @MTSECRD
+            //.end
+.bad:       LD_BAD:D
+            1:DF
+            //.end
+.dev:       CF_DRIVE:D
+.end:       @FSEND
+            D:R7.0
+            STK:RC,RB
+            R7.0:D
             RETN
 ;
 ; ---- The calls.

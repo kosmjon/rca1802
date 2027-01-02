@@ -1,0 +1,108 @@
+; HELLO.M18: a test program (MT1802 kernel spec, task 5), built by `mtdisk prog` and run
+; by the kernel's o_exec: "hello" and its arguments, then its run count (data of its
+; own, relocated with it); it returns 42. Its first argument may ask for more:
+;   !        end through O_WRMBOOT instead (D = 0)
+;   @line    run the command line after the '@' (O_EXEC), then "back n" (its result)
+;   .        wait two seconds first (so a test can see it running)
+;   m, M     memory from O_ALLOC (MEM, below)
+;
+            INCLUDE "mtdefs.inc"
+            INCLUDE "kernel.inc"
+;
+            PUBLIC MAIN
+;
+            PROC HELLO
+;
+; MAIN: the program. RA -> its arguments.
+MAIN:       (RA)='!'? //O_WRMBOOT
+            (RA)='m'? //MEM
+            (RA)='M'? //MEM
+            (RA)='.'? //{
+                2:R8.1
+                0:R8.0
+                @V_MTWAIT
+            }
+            (RA)='@'? //{
+                RA:RF
+                RF++
+                @O_EXEC
+                D:RB.0
+                @O_INMSG 'back ', 0
+                RB.0:D
+                @PUTDEC
+                @O_INMSG 0x0D, 0x0A, 0
+                0:D
+                RETN
+            }
+            GREET:RF
+            @O_MSG
+            (RA)<>0? //{
+                ' ':D
+                @O_TYPE
+                RA:RF
+                @O_MSG
+            }
+            RUNS:R7
+            (R7)+1:(R7)
+            @O_INMSG ' #', 0
+            (R7):D
+            @PUTDEC
+            @O_INMSG 0x0D, 0x0A, 0
+            42:D
+            RETN
+;
+; MEM: 300 bytes from O_ALLOC: "mem n" (its size in pages), a byte written and read
+; back in it; then (m) freed with O_DEALLOC, which a second time must refuse, or (M)
+; kept, for the kernel to free when the program ends.
+MEM:        (RA):RB.0               ; 'm' or 'M'
+            300:RC
+            0:R7
+            @O_ALLOC
+            DF=1? //{
+                @O_INMSG 'no memory', 0x0D, 0x0A, 0
+                1:D
+                RETN
+            }
+            #5A:(RF)
+            @O_INMSG 'mem ', 0
+            RC.1:D
+            @PUTDEC
+            (RF)<>#5A? //{
+                @O_INMSG ' bad', 0
+            }
+            RB.0:D<>'M'? //{
+                @O_DEALLOC
+                DF=1? //{
+                    @O_INMSG ' not freed', 0
+                }
+                @O_DEALLOC
+                DF=0? //{
+                    @O_INMSG ' freed twice', 0
+                }
+            }
+            @O_INMSG 0x0D, 0x0A, 0
+            0:D
+            RETN
+;
+; PUTDEC: a number (0-99) in decimal.
+; Entry:  D = the number
+; Exit:   -
+; Uses:   D, R8
+;
+PUTDEC:     D:R8.0
+            0:R8.1                  ; the tens
+            while R8.0>=10? //{
+                R8.0-10:R8.0
+                R8.1+1:R8.1
+            }
+            R8.1:D<>0? //{
+                R8.1+'0':D
+                @O_TYPE
+            }
+            R8.0+'0':D
+            @O_TYPE
+            RETN
+;
+GREET:      DB 'hello', 0
+RUNS:       DB 0
+            ENDP
